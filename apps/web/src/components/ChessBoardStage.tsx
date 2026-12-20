@@ -86,14 +86,14 @@ function squareToPercentPosition(
   const col = orientation === 'white' ? file : 7 - file;
   const row = orientation === 'white' ? 7 - rank : rank;
 
-  // Anchor the medallion's centre on the square's top-right corner so it sits on the
-  // tip of the corner (straddling it like Chess.com). On the board's outer edges the
-  // offset flips to keep the whole badge inside the board instead of clipping it.
+  // Anchor the medallion's centre on the square's top-right corner so it straddles
+  // the tip like Chess.com. On the board's outer edges (col 7 / row 0), tuck the
+  // badge inside the square with a crisp 3px inset so it never touches or clips the frame.
   return {
     left: `${(col + 1) * 12.5}%`,
     top: `${row * 12.5}%`,
-    translateX: col === 7 ? '-100%' : '-50%',
-    translateY: row === 0 ? '0%' : '-50%',
+    translateX: col === 7 ? 'calc(-100% - 3px)' : '-50%',
+    translateY: row === 0 ? '3px' : '-50%',
   };
 }
 
@@ -629,10 +629,11 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
   const renderedHighlights = useMemo<string[]>(() => annotations.highlights, [annotations.highlights]);
 
   const badgePos = badge ? squareToPercentPosition(badge.square, orientation) : null;
-  // Board medallion scales with the square so it stays proportionate on phones
-  // (~21px on a 372px board) while staying 28px on a 64px desktop square.
+  // Board medallion scales proportionally with the square (~39% of square width,
+  // matching the Chess.com reference: ~20px on a 372px phone board, ~34px on an
+  // 87px square, ~40px on a 102px square, capped at 44px).
   const squarePx = boardBox ? boardBox.width / 8 : 0;
-  const badgeSizePx = squarePx > 0 ? Math.max(16, Math.min(28, Math.round(squarePx * 0.44))) : 28;
+  const badgeSizePx = squarePx > 0 ? Math.max(20, Math.min(44, Math.round(squarePx * 0.39))) : 36;
 
   return (
     <div
