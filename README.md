@@ -16,11 +16,13 @@
   </p>
 
   <p>
+    <a href="https://project-brilliant-chess.web.app"><strong>Launch Web App</strong></a> ·
+    <a href="https://github.com/90377Sednaaa/project-brilliant/releases/latest"><strong>Download Android APK</strong></a> ·
     <a href="#features">Features</a> ·
     <a href="#screenshots">Screenshots</a> ·
     <a href="#architecture">Architecture</a> ·
     <a href="#local-development">Quickstart</a> ·
-    <a href="#contributing">Contributing</a>
+    <a href="#deployment--cicd">CI/CD</a>
   </p>
 </div>
 
@@ -188,6 +190,16 @@ Optional asset refresh helper (fetches open-licensed piece sets & sound packs):
 ```bash
 npm run setup:assets
 ```
+
+---
+
+## Deployment & CI/CD
+
+- **Live Web App:** Deployed to Firebase Hosting at [project-brilliant-chess.web.app](https://project-brilliant-chess.web.app).
+- **Android Releases:** Signed `arm64-v8a` APKs are published under [GitHub Releases](https://github.com/90377Sednaaa/project-brilliant/releases/latest).
+- **GitHub Actions Workflows:**
+  - [`.github/workflows/ci-deploy.yml`](.github/workflows/ci-deploy.yml) — runs `npm test` and `npm run build` on every push/PR to `main`, and automatically deploys to Firebase Hosting on pushes to `main` once the `FIREBASE_SERVICE_ACCOUNT` repository secret is configured.
+  - [`.github/workflows/android-release.yml`](.github/workflows/android-release.yml) — builds and attaches the Android APK automatically when a `v*` tag is pushed (or via manual dispatch). Add `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD` secrets for signed release builds (falls back to a debug APK otherwise).
 
 ---
 

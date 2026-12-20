@@ -21,6 +21,9 @@ Thumbs.db
 .env
 .env*.local
 
+# Firebase CLI deploy cache
+.firebase/
+
 # WorkBuddy workspace memory
 .workbuddy-ai/
 
