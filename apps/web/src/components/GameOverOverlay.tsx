@@ -53,8 +53,29 @@ interface GameOverOverlayProps {
   coachGender?: CoachGender;
 }
 
-/** How long the evaluation bar sweeps before the outcome is revealed. */
-const RESULT_EVAL_REVEAL_MS = 1250;
+/** How long the classification badges shuffle before the outcome is revealed. */
+const RESULT_EVAL_REVEAL_MS = 1350;
+/** Cadence of the badge shuffle during the evaluating phase. */
+const EVAL_SHUFFLE_MS = 165;
+
+/**
+ * Triples of classifications the loading state flips through (Great / Best /
+ * Excellent / Brilliant … with the occasional blunder for suspense) before the
+ * real result chips settle in.
+ */
+const EVAL_SHUFFLE_FRAMES: ReadonlyArray<
+  readonly [MoveClassification, MoveClassification, MoveClassification]
+> = [
+  ['great', 'best', 'excellent'],
+  ['brilliant', 'great', 'best'],
+  ['excellent', 'brilliant', 'best'],
+  ['best', 'great', 'excellent'],
+  ['great', 'excellent', 'brilliant'],
+  ['inaccuracy', 'mistake', 'blunder'],
+  ['excellent', 'best', 'great'],
+  ['brilliant', 'excellent', 'best'],
+  ['best', 'brilliant', 'great'],
+];
 
 const PILL_ORDER: MoveClassification[] = [
   'brilliant',
@@ -156,10 +177,11 @@ function AnimatedCount({ value }: { value: number }) {
 }
 
 /**
- * Post-game result modal: Chess.com-inspired dark dialog that first sweeps an
- * evaluation bar back and forth, then reveals the outcome (custom flat-2D emblem,
- * 64px avatar + pure-white speech bubble, three dark stat cards with staggered
- * entrance, and tactile 3D CTAs).
+ * Post-game result modal: Chess.com-inspired dark dialog that first shuffles
+ * classification badges (Great / Best / Excellent …) back and forth as its
+ * loading state, then reveals the outcome (custom flat-2D emblem, 64px avatar +
+ * pure-white speech bubble, three dark stat cards with staggered entrance, and
+ * tactile 3D CTAs).
  */
 export function GameOverOverlay({
   summary,
@@ -180,18 +202,32 @@ export function GameOverOverlay({
   const [shared, setShared] = useState(false);
   const [closing, setClosing] = useState(false);
   const [phase, setPhase] = useState<'evaluating' | 'result'>('evaluating');
+  const [shuffleFrame, setShuffleFrame] = useState(0);
   const shareTimerRef = useRef<number | null>(null);
   const closeTimerRef = useRef<number | null>(null);
   const closingRef = useRef(false);
 
-  // Let the evaluation bar swing back and forth before revealing the outcome.
+  // Flip through classification badges for a beat before revealing the outcome.
   useEffect(() => {
     if (phase !== 'evaluating') return;
-    const timer = window.setTimeout(() => setPhase('result'), RESULT_EVAL_REVEAL_MS);
-    return () => window.clearTimeout(timer);
+    const revealTimer = window.setTimeout(() => setPhase('result'), RESULT_EVAL_REVEAL_MS);
+    const reduceMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const shuffleTimer = reduceMotion
+      ? null
+      : window.setInterval(
+          () => setShuffleFrame((frame) => (frame + 1) % EVAL_SHUFFLE_FRAMES.length),
+          EVAL_SHUFFLE_MS
+        );
+    return () => {
+      window.clearTimeout(revealTimer);
+      if (shuffleTimer !== null) window.clearInterval(shuffleTimer);
+    };
   }, [phase]);
 
   const evaluating = phase === 'evaluating';
+  const shuffleSlot = EVAL_SHUFFLE_FRAMES[shuffleFrame % EVAL_SHUFFLE_FRAMES.length]!;
 
   const requestDismiss = React.useCallback(() => {
     if (closingRef.current) return;
@@ -297,30 +333,39 @@ export function GameOverOverlay({
         </div>
 
         {evaluating ? (
-          /* Phase 1: Chess.com-style evaluation bar sweeping back and forth */
+          /* Phase 1: classification chips shuffle back and forth while the final result is read */
           <div className="px-5 pb-6 pt-1.5" aria-live="polite">
-            <div className="mb-2 flex items-center justify-between">
-              <span className="font-mono text-[10.5px] font-bold uppercase tracking-[0.12em] text-ink-dim">
-                Evaluating position
-              </span>
-              <span
-                className="animate-pulse font-mono text-[13px] font-bold leading-none tracking-[0.18em] text-ink-muted"
-                aria-hidden="true"
-              >
-                ···
-              </span>
+            <span className="sr-only">Evaluating final position…</span>
+            {/* Preload every medallion so shuffled tiles never flash on first appearance. */}
+            <div className="hidden" aria-hidden="true">
+              {PILL_ORDER.map((classification) => (
+                <ClassificationBadge key={classification} classification={classification} size="md" />
+              ))}
             </div>
-            <div
-              role="meter"
-              aria-label="Position evaluation"
-              aria-valuetext="Evaluating"
-              className="relative h-4 w-full overflow-hidden rounded-[5px] border border-white/10 bg-[#403d39]"
-            >
-              <div className="pb-eval-swing absolute inset-y-0 right-0 bg-[#f0eee9]" />
+            <div aria-hidden="true" className="grid grid-cols-3 gap-2.5">
+              {shuffleSlot.map((classification, idx) => {
+                const meta = CLASSIFICATION_META[classification];
+                return (
+                  <div
+                    key={idx}
+                    className="flex min-w-0 flex-col items-center justify-center rounded-[10px] border border-white/[0.05] bg-[#312e2b] px-2 py-3"
+                  >
+                    <div
+                      key={`${shuffleFrame}-${idx}`}
+                      className="pb-eval-swap flex min-w-0 flex-col items-center justify-center gap-1.5"
+                    >
+                      <ClassificationBadge classification={classification} size="md" />
+                      <span
+                        className="max-w-full truncate text-[12px] font-bold leading-none"
+                        style={{ color: meta.textColor }}
+                      >
+                        {meta.label}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
-            <p className="mt-3 text-center text-[12.5px] font-semibold text-ink-muted">
-              Reading the final position…
-            </p>
           </div>
         ) : (
           /* Phase 2: the actual outcome */

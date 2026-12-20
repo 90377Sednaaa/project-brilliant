@@ -778,23 +778,21 @@ body {
   animation: pb-dialog-exit 180ms var(--m3-ease-emphasized-accel) both;
 }
 
-/* Post-game result card: the evaluation bar swings back and forth before the
-   outcome is revealed, then the result content settles in. */
-@keyframes pb-eval-swing {
-  0% {
-    width: 16%;
+/* Post-game result card: classification badges shuffle back and forth while the
+   outcome is computed, then the real result content settles in. */
+@keyframes pb-eval-swap {
+  from {
+    opacity: 0;
+    transform: translateY(5px) scale(0.86);
   }
-  50% {
-    width: 84%;
-  }
-  100% {
-    width: 16%;
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
   }
 }
 
-.pb-eval-swing {
-  animation: pb-eval-swing 1.05s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
-  will-change: width;
+.pb-eval-swap {
+  animation: pb-eval-swap 150ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 @keyframes pb-result-reveal {
@@ -1309,10 +1307,6 @@ body {
   .pb-confetti-piece,
   .pb-sparkle {
     display: none !important;
-  }
-  .pb-eval-swing {
-    animation: none !important;
-    width: 50% !important;
   }
   .pb-theme-card:hover,
   .pb-theme-card:active,
