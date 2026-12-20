@@ -1,0 +1,113 @@
+# Design System — Project Brilliant
+
+Realized design tokens and component grammar for **Project Brilliant** (`apps/web`).
+
+## Mode & Visual Direction
+
+- **Mode:** `Operate` (code-led, task-first analysis workspace)
+- **Scene:** Focused post-game analysis and play session in dim or ambient light, matching the muscle memory and dark studio ergonomics familiar to Chess.com players while maintaining original/open-licensed artwork.
+- **Art Style:** Clean, flat 2D vector — solid color blocking, crisp geometry, tactile flat buttons with a simple bottom lip, flat semi-transparent board arrows and crisp vector piece sets. No gradients, gloss, neon glows, or decorative indicator dots.
+- **Brand Emblem:** Custom rounded Brilliant Cyan squircle with two white pawns forming `!!` (`BrilliantLogo.tsx` using `/icons/logo.webp`, 256×256 WebP, and `src/app/icon.png` 128×128 favicon).
+
+## Color Tokens
+
+### Dark Studio Shell
+| Token | Value | Role |
+| --- | --- | --- |
+| `--color-rail` | `#262421` | Left navigation rail, mobile header/bottom nav, panel headers/footers |
+| `--color-stage` | `#312e2b` | Primary canvas / workspace background behind board and Eval Bar |
+| `--color-panel` | `#2b2926` | Right Game Review / inspector panel |
+| `--color-surface` | `#3c3934` | Secondary buttons, inline chips, neutral controls |
+| `--color-surface-hover` | `#47433d` | Hover & active move-row highlight |
+| `--color-line` | `rgba(255,255,255,0.08)` | Hairline structural borders |
+| `--color-line-strong` | `rgba(255,255,255,0.14)` | Stronger input/card borders |
+
+### Text & Ink
+| Token | Value | Role |
+| --- | --- | --- |
+| `--color-ink` | `#f1efe9` | Primary headings, active moves, clocks |
+| `--color-ink-muted` | `#b8b4aa` | Secondary labels, ratings, inactive nav |
+| `--color-ink-dim` | `#989387` | Move numbers, timestamps, metadata |
+
+### Accents & Actions
+| Token | Value | Role |
+| --- | --- | --- |
+| `--color-cyan` | `#1baca6` | Brand `!!` emblem, active toggles, Brilliant move badge |
+| `--color-cyan-bright` | `#26c2a3` | Active nav icon, focus ring (`:focus-visible`), graph playhead, caret |
+| `--color-cta` | `#81b64c` | Primary green action CTA (`Game Review`, `Import & Review`, `Analyze`) |
+| `--color-cta-hover` | `#90c55b` | Hover fill for primary CTA |
+| `--color-cta-shadow` | `#4f732b` | 3px tactile bottom lip on primary green buttons |
+| `--color-danger` | `#ca3431` | Errors, Blunder badge, low-time clock alert |
+| `--color-warn` | `#e58f2a` | Mistake classification badge |
+
+### Evaluation Bar
+- White side fill: `#f0eee9` (dark label ink `#24221f`)
+- Black side fill: `#403d39` (light label ink `#f0eee9`)
+- Neutral 1px midline tick (zero cyan seam or glow)
+- **Real-time by default:** streams Stockfish 19 Lite depth-14 lines (debounced 120ms, cached per ply, with SAN PV lines) into the bar as soon as a position is shown or stepped to, even before Game Review runs; Game Review replaces it with the deeper review evaluation.
+- Neutral pre-eval state: `50% / 50%` with `—` label until the first engine line arrives
+- Transition: `pb-eval-fill` (`380ms cubic-bezier(0.22, 1, 0.36, 1)`)
+
+### Optimized Game Review Pipeline (Stockfish 19 Lite WASM)
+- **Fast-paths (`packages/chess-core`):** cached standard starting position, instant terminal checkmate/stalemate/insufficient-material scoring, backward resolution for forced single legal moves (promotions count all 4 choices so they are never skipped), shallow search on book interior moves (keeping the exit move at full depth), and 4-field FEN deduplication for repeated positions.
+- **Parallel Worker Pool (`apps/web/src/lib/stockfish-engine.ts`):** single-threaded WASM automatically spawns up to 3–4 workers (`16 MB` hash per auxiliary worker) running reverse-ordered contiguous mini-chunks (`high ply → low ply`) with dynamic work stealing for transposition-table hits and balanced completion. Multi-threaded (`crossOriginIsolated`) builds run 1 worker with UCI `Threads`.
+- **Two-Pass Accuracy & Speed:** Pass 1 analyzes unique positions at `MultiPV 1` with preset node caps (`Fast`: 90k, `Balanced`: 250k, `Deep`: 650k). Pass 2 refines only strong non-book `Brilliant`/`Great` candidates at full `MultiPV 2–3`. Auxiliary workers are always disposed in `finally`.
+- **UCI Hygiene:** skips redundant `stop`/`readyok` after clean `bestmove`, sends `setoption` only when `Skill Level` or `MultiPV` changes, and reports monotonic `progressRatio` across both passes.
+
+### Move Classification Badges
+| Classification | Symbol / Icon | Badge Color |
+| --- | --- | --- |
+| `brilliant` | `!!` | `#1baca6` |
+| `great` | `!` | `#5c8bb0` |
+| `best` | Star icon | `#81b64c` |
+| `excellent` | Check icon | `#81b64c` |
+| `good` | Dot | `#95b776` |
+| `book` | Book icon | `#a88865` |
+| `inaccuracy` | `?!` | `#f0c15c` |
+| `mistake` | `?` | `#e58f2a` |
+| `miss` | Cross icon | `#ff7769` |
+| `blunder` | `??` | `#ca3431` |
+
+## Typography
+
+- **UI Sans:** `Montserrat` (`next/font/google`, weights `400/500/600/700/800/900`, bold weights used for headings, buttons and player names) — navigation, Coach commentary, and all UI text; monospace stays `JetBrains Mono`.
+- **Data / Notation Mono:** `JetBrains Mono` (`next/font/google`, weights `400–700`) — clocks, evaluation numbers, ECO codes, URLs, PGN input, best lines, accuracy readouts.
+- **Tabular Numerals:** `font-variant-numeric: tabular-nums` enforced on all clocks, ratings, move numbers, percentages, and evaluations.
+
+## Board Themes, Piece Sets, Arrows & Audio
+
+- **Default Board:** Classic Green (`#ebecd0` light / `#739552` dark) rendered via crisp CSS `conic-gradient` with lowercase coordinates tucked inside edge squares.
+- **Total Themes:** 10 presets (`classic-green`, `walnut`, `slate-blue`, `icy-sea`, `newspaper`, `tournament-dark`, `marble`, `dusk-purple`, `coral-sand`, `obsidian`) plus custom Light/Dark hex color pickers.
+- **Default Piece Set:** `brilliant-classic` — crisp flat 2D vector set derived from the user-supplied `pieces-basic-svg.zip` (Uray M. János, CC BY-SA), with warm flat fills and clean outlines. Other open-licensed sets: `chessnut`, `cburnett`, `merida`, `spatial`, `fantasy`, `pirouetti`.
+- **Board Arrows:** Flat 2D vector arrows (default 60% opacity, `arrowOpacity` preference clamp 0.2–1.0) with `#79c142` default best move, `#27c6bb` What-If reply, `#e85b52` threat. Shafts have a flat square tail (`strokeLinecap="butt"`, `strokeLinejoin="miter"`) and triangular heads; knight arrows bend in an L along the two-square axis first. Both start and tip sit exactly on square centers so they stay locked to the pieces. The Themes page includes a Board Arrows section with a live preview (L-shaped knight arrow + red right-click tile), eight flat hue presets, a 0–359° hue slider (`arrowHue` preference, default `94°` = `#79c142`), an arrow intensity slider (`arrowOpacity`, 20–100%, default `60%`), and a red-tile intensity slider (`highlightOpacity` preference, 10–90%, default `42%`); the custom hue recolors the best-move arrow and user-drawn arrows while What-If replies and threats keep their semantic cyan/red colors. Engine arrows and right-click tiles are positioned against the measured `cg-container` board box (not the wrapper) so Chessground's integer square rounding never leaves them off-center.
+- **Board Annotations:** Chessground's built-in drawable is disabled. Right-clicking a square toggles a flat semi-transparent red tint (`#ef4444`, default 42% opacity, user-adjustable 10–90% via Themes → Board Arrows → Red tile intensity) rendered above the board and under the pieces; right-click-dragging between squares toggles a custom hue-aware arrow (knight moves bend in an L, identical to engine arrows). Right-click the same square/arrow again to remove it, left-click anywhere to clear all annotations, and annotations clear automatically when the position changes. Legal-move destination dots on empty squares use a fuller ~32% diameter subtle gray circle (`circle closest-side`), and capturable enemy pieces show a subtle translucent gray circular ring (`background-image` so `last-move` highlights stay visible underneath); neither recolors cyan on hover. While dragging or aiming a piece, the legal destination square under the pointer gets a whitish translucent overlay (`#ffffff` at 34% with a 60% white inner edge) rendered behind the pieces (`BoardArrowOverlay.dropTarget`); dragged pieces carry no drop shadow and Chessground's faded drag "ghost" on the origin square is switched off (`draggable: { showGhost: false }` on init plus a `piece.ghost { display: none }` CSS safety net), so the grabbed piece simply follows the pointer.
+- **Sound Packs:** `chesscom` (default; user-supplied Chess.com theme cues for move, capture, castle, check, promotion and notify), `classic` and `piano` (real recorded AGPL-3.0+ cues), plus `muted`. Dedicated castle/promote keys are supported; older packs fall back to their move cue.
+- **Play Mode (Play vs. Bots & Local Pass & Play):** Persists mode, selected bot, side (`White` / `Random` / `Black`), and assist mode (`Friendly` / `Challenge`) in `localStorage` (`pb_play_setup_v1`) plus W/D/L, beaten flags, and best 0–3 star rating (`bestStars`) in `pb_bot_stats_v1`. The **Bot Picker** (`BotPickerPanel`) uses a 5-tier tab bar (`Beginner` 250–650, `Intermediate` 750–1300, `Advanced` 1400–1950, `Master` 2050–2550, `Engine` 2650–3200) with **10 unique original bots per tier (50 total, 150 possible stars)**, per-tier star counters (`earned/30`), total `X/150` star pill, hero card, W/D/L record, and `BotStars` on every row (plus gold crown for Challenge-mode victories). **Star Assist System:** winning with `0` hints & `0` undos earns `3★`, `1–2` hints/undos earns `2★`, and `3+` hints/undos earns `1★`; a live `BotStars` indicator sits in the desktop mode strip and mobile top header bar and drops immediately when a hint or undo is used (deduplicated per unique FEN for hints). Every bot has a `256×256` WebP portrait at `apps/web/public/avatars/bots/{id}.webp` (12 original lineless geometric portraits plus 38 supplied character illustrations; `BotAvatar.tsx` keeps the flat-vector SVG as an offline fallback). **Friendly** mode streams real-time depth-14 Stockfish eval and enables Hint/Undo; **Challenge** mode hides the Eval Bar and disables Hint/Undo. Active matches run `HumanizedStockfishBot` through `BotTransport`/`GameSession` in a dedicated Stockfish worker (with `Skill Level`, MultiPV softmax sampling, and opening books), play recorded sounds for both sides, trigger reactive banter (`greeting`, `opening`, `capture`, `check`, `blunder`, `brilliant`, `quiet`, `botWin`, `playerWin`, `draw`), and include `PromotionPicker`, Rematch, Change Bot, and Analyze in Game Review. On phones (`<768px`), the Bot Picker locks to `h-dvh overflow-hidden` with a slim top bar and pinned footer, and active games reuse the app-style fixed-height (`h-[80px]`) coach/bot bubble row, centered full-bleed board, captured-material strip, optional horizontal Stockfish eval bar, move strip, and 4-button bottom bar with Options sheet. Desktop (`≥768px`) keeps the full-height `#262421` right rail beside the board column (up to `760px`, viewport-height capped, 36px vertical Eval Bar on `≥1024px` in Friendly/Local modes).
+- **Premoves & Result Screens:** In bot matches, dragging or tapping one of your pieces while the bot is thinking queues a Chessground premove on both mobile and desktop; a dismissible cyan chip above the board shows `Premove e2→e4`, and the queued move plays automatically once the bot reply lands and legal destinations resync. Premoves are cleared on rematch, undo, resign, history browsing, and game end. Resigning opens a confirmation dialog (coach/bot bubble, **Resign game** with a white flag / **Keep playing**) before the game ends. Win, loss, resignation and draw all use one Chess.com-inspired dark result modal: share-PGN / close header, outcome title + reason (star icon for wins, handshake for draws, no icon for losses — the checkmate icon was removed from both result and resign modals), tone accent line (`#a9d874` / `#f27977` / `#56e3dc`), avatar + speech bubble, three classification chips (Best / Excellent / Blunder), full-width green **Game Review**, two secondary actions, and a "Show result" reopen pill after dismissal.
+- **Settings Page:** Flat card sections with radio-style depth presets, consistent toggle rows, a flat range slider (`pb-range`), three voice-engine radio cards — Device Voice (instant, 0 MB), Kokoro Neural Voice (most natural, opt-in ~80 MB, CPU/WASM in a worker, ~5–10 s per sentence) and Piper Fast Voice (opt-in ~63 MB per voice, VITS via `@diffusionstudio/vits-web` in a worker, ~1–3 s per sentence; 5 curated English voices) — plus a BYOK AI coach card with provider, model, masked API key with show/hide/clear, local-only privacy note, and a page-scoped "Reset to defaults" action. Settings deliberately avoids cyan/teal accents: selected cards, radio checks, toggles, slider thumbs, status chips and download controls use the primary green (`#7fbf45`) or neutral warm surfaces instead. The three voice-engine cards share one fixed anatomy so controls line up across columns: radio + `13.5px` truncation-safe title, a single mono uppercase meta line ("Default · instant · 0 MB" / "Most natural · ~80 MB" / "Fast · ~63 MB"), a fixed-height (`min-h-[49px]`) three-line description, and a bottom slot (`mt-auto pt-4`) holding a full-width voice `select` plus a `34px` second row that is either a status chip (`bg-white/[0.05]`, green check, "Downloaded", icon-only trash with `aria-label`) or a green download button; download progress bar and inline error sit below the slot. Grid: `sm:grid-cols-2 xl:grid-cols-3`; between `sm` and `xl` the Piper card spans both columns with its select and download button side by side. Voice labels in `KOKORO_VOICES`/`PIPER_VOICES` are kept short (no tier/size suffix) so the closed select never truncates — size lives in the meta line and download button. Selected card = `border-[#7fbf45] bg-[#252d20]`; idle = `border-white/8 bg-[#1f1e1b]`.
+
+## Layout & Responsive Breakpoints
+
+- **Material 3 Mobile Motion & Navigation:** Emphasized decelerate (`cubic-bezier(0.05, 0.7, 0.1, 1)`) for entrances and emphasized accelerate (`cubic-bezier(0.3, 0, 0.8, 0.15)`) for faster exits, with `prefers-reduced-motion` preserving gentle `120ms` opacity fades.
+  - **Modal Bottom Sheet (`MobileBottomSheet`):** `rounded-t-[28px]`, dynamic expanding drag handle, body scroll lock, scrim opacity synced to drag distance, pull-to-dismiss from both the handle and the top of the scroll body, and glitch-free glide-out on release past threshold. Supports `desktopModal` to morph into a centered `rounded-[28px]` M3 dialog on `md+` screens (used by `TimeControlPicker`).
+  - **Swipeable Navigation Drawer (`MobileNavDrawer`):** `rounded-r-[28px]`, active pill indicator, left-swipe drag-to-dismiss, animated enter/exit, body scroll lock, Escape handling.
+  - **Bottom Navigation Bar:** M3 pill active indicator (`.pb-m3-pill-in`) with `pb-m3-state` press response, safe-area padding, and **`Play` centered in slot 3 of 5** (`Review`, `Puzzles`, `Play`, `Openings`, `Import`).
+  - **Dialogs (`GameOverOverlay`, `ResignConfirmDialog`):** `rounded-[24px]` surfaces with `.pb-dialog-enter` / `.pb-dialog-exit` animations before unmount.
+- **Desktop (`≥1024px`):** Sticky `204px` left navigation rail (`Review`, `Play`, `Puzzles`, `Openings`, `Import`, `History` | `Themes`, `Settings`), centered board + `36px` Evaluation Bar locked to `max-w-[min(748px,calc(100dvh-152px))]` across **all** board screens (Play keeps a fixed `36px` spacer column when the Eval Bar is hidden in Bot Select or Challenge Mode so the board never resizes or jumps!).
+- **Puzzles (`PuzzleWorkspace`):** 50 `chessops`-verified tactical puzzles (450–2450 Elo) with Rated Elo tracking, theme filter, **Puzzle Rush (3m / 5m)**, **Survival** (3 strikes), Hint arrow, Solution reveal, alternate immediate mate acceptance, and one-click handoff to Game Review.
+- **Opening Explorer (`OpeningExplorerWorkspace`):** Live **Lichess Masters / Community** API (`explorer.lichess.ovh`) with LRU cache + automatic **Offline ECO** trie fallback, proportional W/D/B bars, Top Reference Games, debounced live Stockfish Eval Bar, and one-click handoff to Game Review.
+- **Audio & Voiceover Polish:** Sound pack cards show transparent license chips (`AGPL-3.0+` / `Local use` / `Silent`). Settings adds **Spoken move announcements**, a **BYOK Cloud TTS** configuration panel, and background next-line pre-fetching for Kokoro/Piper neural voices.
+- **Tablet / Mobile (`<768px`):** Sticky app bar with a hamburger button (opens the M3 swipeable navigation drawer), a centered contextual title, and a contextual right action. The app bar and 5-tab bottom navigation are hidden on full-board screens (`play`, `review`, `puzzles`, `openings`).
+  - **Game Review (`<1024px`, `MobileReviewPlayer`):** slim header, aligned coach row (flat vector `CoachAvatar` + curved-tail `CoachSpeechBubble` with inline `Retry`/`Cancel` pill and `.pb-bubble-swap`), compact top & bottom `PlayerBar` rows, **multiple-of-8 snapped board width** with a pixel-flush `12px` slim `EvalBar` (zero overhang below rank 1), move filmstrip, and a 4-button bottom dock (`Explain` / `Best` / `Skills` / primary `Next` with cohesive green/white focus ring). Transitions between `MobileReviewPlayer` and `MobileAnalysisView` use M3 fade-through (`.pb-m3-fade-through`).
+  - **Analysis (`<1024px`, `MobileAnalysisView`):** zero-scroll `100dvh` analysis screen with match title, embedded horizontal Stockfish eval bar, live PV SAN line, full-width square board, opening strip, scrollable 2-column move list, and 5-slot bottom dock with `Options` sheet (including `Game History`) and `Summary` sheet.
+- **Secondary views (`Import`, `Play`, `Themes`, `Settings`):** Share the same flat card grammar (`pb-card`, `pb-subcard`, `pb-input`, `pb-btn-*`, `pb-toggle`, `pb-tab`).
+
+## Craft Floor Rules
+
+- Zero kickers or eyebrows above headings.
+- Zero gradient text, glossy button fills, neon halos, or decorative colored dots (including nav active dots and status dots).
+- Zero one-sided accent bars on rounded containers (use full hairline borders, soft flat surface tints, or leading icon badges).
+- Icon set (`NavIcons.tsx`): supplied high-resolution artwork converted to optimized transparent WebP in `apps/web/public/icons/` (`logo.webp`, `review.webp`, `play.webp`, `themes.webp`, `settings.webp`, `learn.webp`, `puzzle.webp`, `checkmate.webp`) plus supplied SVG action glyphs (`game-review.svg`, `new-bot.svg`, `rematch.svg`, `bot.svg`, `star.svg`) and supplied SVG control glyphs (`back.svg`, `close.svg`, `first-move.svg`, `last-move.svg`, `previous-move.svg`, `next-move.svg`, `play-glyph.svg`, `hint.svg`, `resign.svg`, `undo.svg`, `redo.svg` — all 24×24 with `#D1D1D1` fill, recolored to white via `brightness-0 invert` on colored buttons; rendered ~15–20% larger than nominal — mobile action bar 24px, desktop actions 21px, transport 20px, close 20px, back 26px — so the glyphs carry the same visual weight as the WebP nav icons), paired with flat 2D vector glyphs only for Import, Game Review CTA, Flip, Branch, and Pause; move-classification medallions (`ClassificationBadge.tsx`) render the supplied circular SVG badge set from `apps/web/public/badges/` (`best`, `brilliant`, `great`, `excellent`, `good`, `book`, `inaccuracy`, `mistake`, `miss`, `blunder`, `forced`) at 19px `sm`, 24px `md`, 36px `lg`; `lucide-react` only for small utility icons without supplied artwork.
+- Move-list cells always reserve the 19px classification-badge slot so SAN text stays column-aligned even when a move has no visible badge.
+- Coach rows in mobile Play/Review have fixed heights (`h-[80px]` / `h-[112px]`) with `line-clamp` on the bubble text so changing commentary never shifts the board's Y position.
+- Clean flat surfaces with hairline borders; elevation shadows only on the board frame, panel shell and primary cards.

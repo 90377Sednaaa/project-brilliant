@@ -1,0 +1,32 @@
+# Dependencies
+node_modules/
+.pnp/
+.pnp.js
+
+# Build outputs
+.next/
+out/
+dist/
+build/
+.turbo/
+*.tsbuildinfo
+
+# Logs & OS
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+
+# Environment
+.env
+.env*.local
+
+# WorkBuddy workspace memory
+.workbuddy-ai/
+
+# Impeccable runtime artifacts (keep PRODUCT.md, DESIGN.md, .impeccable/config.json, .impeccable/surfaces/, .impeccable/design.json tracked)
+.impeccable/review/
+.impeccable/mocks/
+.impeccable/questions/
+.impeccable/config.local.json
+.impeccable/hook.cache.json

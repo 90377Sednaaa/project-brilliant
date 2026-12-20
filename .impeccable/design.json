@@ -1,0 +1,38 @@
+{
+  "schema": 1,
+  "name": "Project Brilliant",
+  "mode": "operate",
+  "colors": {
+    "rail": "#262421",
+    "stage": "#312e2b",
+    "panel": "#2b2926",
+    "surface": "#3c3934",
+    "surfaceHover": "#47433d",
+    "ink": "#f1efe9",
+    "inkMuted": "#b8b4aa",
+    "inkDim": "#989387",
+    "cyan": "#1baca6",
+    "cyanBright": "#26c2a3",
+    "cta": "#81b64c",
+    "ctaHover": "#90c55b",
+    "ctaShadow": "#4f732b",
+    "danger": "#ca3431",
+    "warn": "#e58f2a",
+    "evalWhite": "#f0eee9",
+    "evalBlack": "#24221f",
+    "boardLightDefault": "#eeeed2",
+    "boardDarkDefault": "#769656"
+  },
+  "typography": {
+    "sans": "Figtree",
+    "mono": "JetBrains Mono",
+    "tabularNumerals": true
+  },
+  "assets": {
+    "defaultPieceSet": "chessnut",
+    "pieceSets": ["chessnut", "cburnett", "merida", "spatial", "fantasy", "pirouetti"],
+    "defaultSoundPack": "classic",
+    "soundPacks": ["classic", "piano", "muted"],
+    "boardThemesCount": 10
+  }
+}

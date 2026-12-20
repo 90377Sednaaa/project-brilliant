@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Project Brilliant logo: two white chess pawns with four four-point sparkles on a teal rounded-square tile">
+  <defs>
+    <linearGradient id="tileGradient" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1fb7a6"/>
+      <stop offset="1" stop-color="#0a9fba"/>
+    </linearGradient>
+
+    <linearGradient id="highlightGradient" x1="0" y1="0" x2="0.45" y2="1">
+      <stop offset="0" stop-color="#a6ede3" stop-opacity="0.95"/>
+      <stop offset="0.28" stop-color="#63dcd0" stop-opacity="0.5"/>
+      <stop offset="0.6" stop-color="#3acdbc" stop-opacity="0"/>
+      <stop offset="1" stop-color="#3acdbc" stop-opacity="0"/>
+    </linearGradient>
+
+    <filter id="pawnShadow" x="-25%" y="-25%" width="150%" height="150%">
+      <feDropShadow dx="0.5" dy="0.55" stdDeviation="0.4" flood-color="#0a8fa6" flood-opacity="0.6"/>
+    </filter>
+
+    <clipPath id="tileClip">
+      <rect x="7.3" y="7.3" width="49.4" height="49.4" rx="12.7"/>
+    </clipPath>
+
+    <!-- One pawn's component silhouettes, centered on local x = 0 -->
+    <g id="pawnShapes">
+      <circle cx="0" cy="21.7" r="4.2"/>
+      <rect x="-4.4" y="26.5" width="8.7" height="2.3" rx="1.1"/>
+      <path d="M -0.9,29.2 C -0.9,34 -4.3,35.5 -4.7,39.4 L 4.7,39.4 C 4.3,35.5 0.9,34 0.9,29.2 Z"/>
+      <rect x="-5.3" y="39" width="10.6" height="1.7" rx="0.85"/>
+      <path d="M -4.9,40.7 C -5.6,42.1 -6.6,43.5 -6.6,44.3 C -6.6,45.1 -5.7,45.4 -4.7,45.4 L 4.7,45.4 C 5.7,45.4 6.6,45.1 6.6,44.3 C 6.6,43.5 5.6,42.1 4.9,40.7 Z"/>
+      <rect x="-6.9" y="45.7" width="13.8" height="2.2" rx="0.9"/>
+    </g>
+
+    <!-- Light gray-teal offset layer on the right, then the white pawn on top -->
+    <g id="pawn" filter="url(#pawnShadow)">
+      <use href="#pawnShapes" fill="#d9e7ec" transform="translate(0.55,0)"/>
+      <use href="#pawnShapes" fill="#ffffff"/>
+    </g>
+
+    <path id="sparkle" d="M0,-1 C0.1,-0.32 0.32,-0.1 1,0 C0.32,0.1 0.1,0.32 0,1 C-0.1,0.32 -0.32,0.1 -1,0 C-0.32,-0.1 -0.1,-0.32 0,-1 Z"/>
+  </defs>
+
+  <!-- Rounded tile: darker teal border, vertical gradient, thin inner highlight -->
+  <rect x="6" y="6" width="52" height="52" rx="14" fill="#0e8c9d"/>
+  <rect x="7.3" y="7.3" width="49.4" height="49.4" rx="12.7" fill="url(#tileGradient)"/>
+  <rect x="8.2" y="8.2" width="47.6" height="47.6" rx="11.8" fill="none" stroke="url(#highlightGradient)" stroke-width="0.8"/>
+
+  <g clip-path="url(#tileClip)">
+    <use href="#pawn" transform="translate(21.6,0)"/>
+    <use href="#pawn" transform="translate(40.9,0)"/>
+
+    <use href="#sparkle" transform="translate(17.1,13.4) scale(1.3)" fill="#ffffff"/>
+    <use href="#sparkle" transform="translate(46.9,13.8) scale(1.3)" fill="#ffffff"/>
+    <use href="#sparkle" transform="translate(10.8,23.6) scale(1.3)" fill="#ffffff"/>
+    <use href="#sparkle" transform="translate(53.1,22.6) scale(1.3)" fill="#ffffff"/>
+  </g>
+</svg>

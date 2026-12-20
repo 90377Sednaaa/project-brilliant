@@ -1,0 +1,17 @@
+<svg width="64" height="64" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Brilliant Chess Studio refined tile logo">
+  <defs>
+    <clipPath id="c1-clip"><rect x="4" y="4" width="56" height="56" rx="16"/></clipPath>
+  </defs>
+  <rect x="4" y="4" width="56" height="56" rx="16" fill="#1baca6"/>
+  <g clip-path="url(#c1-clip)">
+    <rect x="4" y="48" width="56" height="12" fill="#128b88"/>
+    <path d="M20 4V60M36 4V60M52 4V60M4 20H60M4 36H60M4 52H60" stroke="#ffffff" stroke-opacity="0.10" stroke-width="1"/>
+  </g>
+  <g fill="#ffffff">
+    <rect x="18" y="14" width="8" height="24" rx="4" transform="rotate(4 22 26)"/>
+    <circle cx="22" cy="45" r="4.5"/>
+    <rect x="34" y="14" width="8" height="24" rx="4" transform="rotate(4 38 26)"/>
+    <circle cx="38" cy="45" r="4.5"/>
+  </g>
+  <path d="M52 8L53.2 11.3L56.5 12.5L53.2 13.7L52 17L50.8 13.7L47.5 12.5L50.8 11.3L52 8Z" fill="#ffe6a3"/>
+</svg>

@@ -1,0 +1,21 @@
+{
+  "name": "project-brilliant",
+  "private": true,
+  "version": "0.1.0",
+  "license": "AGPL-3.0-only",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "setup:assets": "node scripts/setup-assets.mjs",
+    "build": "npm run build --workspace=@project-brilliant/chess-core && npm run build --workspace=@project-brilliant/api && npm run build --workspace=@project-brilliant/web",
+    "build:core": "npm run build --workspace=@project-brilliant/chess-core",
+    "build:api": "npm run build --workspace=@project-brilliant/api",
+    "build:web": "npm run build --workspace=@project-brilliant/web",
+    "test": "npm run test --workspace=@project-brilliant/chess-core",
+    "dev:api": "npm run dev --workspace=@project-brilliant/api",
+    "dev:web": "npm run dev --workspace=@project-brilliant/web",
+    "dev": "npm run build:core && node scripts/dev.mjs"
+  }
+}

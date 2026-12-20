@@ -1,0 +1,699 @@
+'use client';
+
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  CLASSIFICATION_META,
+  type AnalyzedMove,
+  type GameReviewSummary,
+  type ImportedGame,
+  type MoveClassification,
+  type ParsedMove,
+} from '@project-brilliant/chess-core';
+import { Loader2 } from 'lucide-react';
+import { ClassificationBadge } from './ClassificationBadge';
+import { CoachAvatar, type CoachGender } from './CoachAvatar';
+import { CoachSpeechBubble } from './CoachSpeechBubble';
+import { MobileBottomSheet } from './MobileBottomSheet';
+import { NextIcon, PrevIcon } from './NavIcons';
+
+export interface MobileReviewPlayerProps {
+  game: ImportedGame;
+  review: GameReviewSummary | null;
+  reviewing: boolean;
+  progressPct: number;
+  progressLabel: string;
+  currentPly: number;
+  currentMove?: ParsedMove;
+  currentAnalyzed?: AnalyzedMove;
+  currentScoreLabel: string;
+  hasEval: boolean;
+  isSpeaking: boolean;
+  bestHintOn: boolean;
+  retryState: 'idle' | 'active' | 'success' | 'wrong';
+  coachGender: CoachGender;
+  board: React.ReactNode;
+  /** Flush-left 12px slim vertical Stockfish eval bar docked to the board. */
+  evalBar?: React.ReactNode;
+  /** Optional compact top/bottom player bars to balance vertical rhythm cleanly. */
+  topPlayerBar?: React.ReactNode;
+  bottomPlayerBar?: React.ReactNode;
+  summary: React.ReactNode;
+  canGoFirst: boolean;
+  canGoLast: boolean;
+  onFirst: () => void;
+  onPrev: () => void;
+  onNext: () => void;
+  onLast: () => void;
+  onSelectPly: (ply: number) => void;
+  onExplain: () => void;
+  onBest: () => void;
+  onStartRetry?: () => void;
+  onCancelRetry?: () => void;
+  onStartReview: () => void;
+  onCancelReview: () => void;
+}
+
+function formatMoveHeadline(san: string, classification: MoveClassification): string {
+  switch (classification) {
+    case 'brilliant':
+      return `${san} is brilliant`;
+    case 'great':
+      return `${san} is a great move`;
+    case 'best':
+      return `${san} is the best move`;
+    case 'excellent':
+      return `${san} is excellent`;
+    case 'good':
+      return `${san} is good`;
+    case 'book':
+      return `${san} is a book move`;
+    case 'inaccuracy':
+      return `${san} is an inaccuracy`;
+    case 'mistake':
+      return `${san} is a mistake`;
+    case 'miss':
+      return `${san} is a miss`;
+    case 'blunder':
+      return `${san} is a blunder`;
+    default:
+      return `${san} was played`;
+  }
+}
+
+/** Inline currentColor Lightbulb icon for Explain dock button. */
+function ExplainLightbulbIcon({ size = 21 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M12 2.5C7.9 2.5 4.8 5.6 4.8 9.6C4.8 12.2 6.1 14.3 8 15.6C8.6 16 9 16.7 9 17.4V17.8C9 18.4 9.5 18.8 10 18.8H14C14.5 18.8 15 18.4 15 17.8V17.4C15 16.7 15.4 16 16 15.6C17.9 14.3 19.2 12.2 19.2 9.6C19.2 5.6 16.1 2.5 12 2.5Z" />
+      <rect x="9.3" y="19.8" width="5.4" height="1.8" rx="0.9" opacity="0.85" />
+    </svg>
+  );
+}
+
+/** Inline currentColor Magnifying-glass-with-star icon for Best dock button. */
+function BestSearchStarIcon({ size = 21 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <circle cx="10.5" cy="10.5" r="7" stroke="currentColor" strokeWidth="2.1" />
+      <path d="M15.8 15.8L20.6 20.6" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" />
+      <path
+        d="M10.5 6.8L11.55 9.1L14 9.35L12.15 11L12.68 13.45L10.5 12.18L8.32 13.45L8.85 11L7 9.35L9.45 9.1L10.5 6.8Z"
+        fill="currentColor"
+      />
+    </svg>
+  );
+}
+
+/** Inline currentColor 5-point Star icon for Skills dock button. */
+function SkillsStarIcon({ size = 21 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M12 2.8L14.75 8.38L20.9 9.28L16.45 13.62L17.5 19.74L12 16.85L6.5 19.74L7.55 13.62L3.1 9.28L9.25 8.38L12 2.8Z" />
+    </svg>
+  );
+}
+
+const SMALL_ACTION_BASE =
+  'pb-press flex h-12 min-w-0 flex-col items-center justify-center gap-[3px] rounded-[10px] px-1 text-[10.5px] font-semibold leading-none tracking-[0.01em] transition-colors disabled:cursor-not-allowed disabled:opacity-35';
+const SMALL_ACTION_IDLE = 'text-[#989795] hover:bg-white/5 hover:text-ink';
+const SMALL_ACTION_ACTIVE = 'bg-[#2c3823] text-[#a9d874]';
+
+/**
+ * Chess.com-authentic Zero-Scroll 100dvh Mobile Game Review player:
+ * flush transparent Male/Female coach portrait + pure white speech bubble,
+ * flush-left 12px slim zero-cyan Stockfish eval bar + full square board,
+ * single-row horizontal move filmstrip with `<` / `>` chevrons (long-press = First/Last),
+ * and 4-slot bottom dock (`Explain`, `Best`, `Skills`, Chess.com green `Next` / `Game Review`).
+ */
+export function MobileReviewPlayer({
+  game,
+  review,
+  reviewing,
+  progressPct,
+  progressLabel,
+  currentPly,
+  currentMove,
+  currentAnalyzed,
+  currentScoreLabel,
+  hasEval,
+  isSpeaking,
+  bestHintOn,
+  retryState,
+  coachGender,
+  board,
+  evalBar,
+  topPlayerBar,
+  bottomPlayerBar,
+  summary,
+  canGoFirst,
+  canGoLast,
+  onFirst,
+  onPrev,
+  onNext,
+  onLast,
+  onSelectPly,
+  onExplain,
+  onBest,
+  onStartRetry,
+  onCancelRetry,
+  onStartReview,
+  onCancelReview,
+}: MobileReviewPlayerProps) {
+  const [skillsOpen, setSkillsOpen] = useState(false);
+  const [boardPx, setBoardPx] = useState<number | null>(null);
+  const [cgHeight, setCgHeight] = useState<number | null>(null);
+  const stageContainerRef = useRef<HTMLDivElement | null>(null);
+  const boardStageRef = useRef<HTMLDivElement | null>(null);
+  const stripRef = useRef<HTMLDivElement | null>(null);
+  const moveRefs = useRef<Record<number, HTMLButtonElement | null>>({});
+  const longPressTimerRef = useRef<number | null>(null);
+  const longPressFiredRef = useRef(false);
+
+  // Snap board size to an exact multiple of 8 so Chessground's cg-container and the
+  // adjacent 12px slim EvalBar stay pixel-flush with zero overhang or gap.
+  useEffect(() => {
+    const el = stageContainerRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const evalWidth = evalBar ? 12 : 0;
+    const chromeHeight = 76 + (topPlayerBar ? 32 : 0) + (bottomPlayerBar ? 32 : 0);
+    const compute = () => {
+      const availW = el.clientWidth - evalWidth;
+      const availH = el.clientHeight - chromeHeight;
+      const raw = Math.max(200, Math.min(availW, availH));
+      setBoardPx(Math.floor(raw / 8) * 8);
+    };
+    compute();
+    const ro = new ResizeObserver(compute);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [evalBar, topPlayerBar, bottomPlayerBar]);
+
+  // Observe Chessground's actual rendered cg-container height so the slim EvalBar
+  // matches rank 8 top and rank 1 bottom down to the exact pixel.
+  useEffect(() => {
+    const wrap = boardStageRef.current;
+    if (!wrap || typeof ResizeObserver === 'undefined') return;
+    let rafId: number | null = null;
+    let observedCg: Element | null = null;
+    const measure = () => {
+      const cg = wrap.querySelector('cg-container');
+      if (!cg) return;
+      const h = Math.round(cg.getBoundingClientRect().height);
+      if (h > 0) setCgHeight(h);
+    };
+    const scheduleMeasure = () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        measure();
+      });
+    };
+    const ro = new ResizeObserver(scheduleMeasure);
+    ro.observe(wrap);
+    const syncObservedCg = () => {
+      const nextCg = wrap.querySelector('cg-container');
+      if (nextCg && nextCg !== observedCg) {
+        if (observedCg) ro.unobserve(observedCg);
+        ro.observe(nextCg);
+        observedCg = nextCg;
+      }
+    };
+    syncObservedCg();
+    measure();
+    scheduleMeasure();
+    const mo = new MutationObserver(() => {
+      syncObservedCg();
+      scheduleMeasure();
+    });
+    mo.observe(wrap, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: ['style'],
+    });
+    return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      ro.disconnect();
+      mo.disconnect();
+    };
+  }, [boardPx]);
+
+  const moves = game.moves;
+  const clampedPct = Math.max(0, Math.min(100, progressPct));
+
+  const clearLongPress = () => {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+  };
+
+  useEffect(() => () => clearLongPress(), []);
+
+  const makeStepHandlers = (
+    canStep: boolean,
+    onStep: () => void,
+    canJump: boolean,
+    onJump: () => void,
+  ) => ({
+    onPointerDown: (e: React.PointerEvent<HTMLButtonElement>) => {
+      if (e.button !== 0 || !canJump) return;
+      longPressFiredRef.current = false;
+      clearLongPress();
+      longPressTimerRef.current = window.setTimeout(() => {
+        longPressFiredRef.current = true;
+        onJump();
+      }, 450);
+    },
+    onPointerUp: clearLongPress,
+    onPointerLeave: clearLongPress,
+    onPointerCancel: clearLongPress,
+    onClick: () => {
+      if (longPressFiredRef.current) {
+        longPressFiredRef.current = false;
+        return;
+      }
+      if (canStep) onStep();
+    },
+  });
+
+  // Keep the active move centered in the horizontal strip.
+  useEffect(() => {
+    const container = stripRef.current;
+    if (!container) return;
+    const el = moveRefs.current[currentPly];
+    if (!el) return;
+    const left = el.offsetLeft - container.clientWidth / 2 + el.offsetWidth / 2;
+    const maxScroll = Math.max(0, container.scrollWidth - container.clientWidth);
+    const target = Math.max(0, Math.min(maxScroll, left));
+    if (typeof container.scrollTo === 'function') {
+      container.scrollTo({ left: target, behavior: 'smooth' });
+    } else {
+      container.scrollLeft = target;
+    }
+  }, [currentPly]);
+
+  // Close the skills sheet if review data goes away or analysis restarts.
+  useEffect(() => {
+    if ((!review || reviewing) && skillsOpen) setSkillsOpen(false);
+  }, [review, reviewing, skillsOpen]);
+
+  const canRetryMove = Boolean(
+    currentAnalyzed &&
+      !reviewing &&
+      (currentAnalyzed.classification === 'inaccuracy' ||
+        currentAnalyzed.classification === 'mistake' ||
+        currentAnalyzed.classification === 'miss' ||
+        currentAnalyzed.classification === 'blunder')
+  );
+
+  const evalChip = hasEval ? (
+    <span className="shrink-0 rounded-[6px] bg-[#f1f1f1] px-1.5 py-[3px] font-mono text-[10.5px] font-bold leading-none text-[#262522] tabular-nums">
+      {currentScoreLabel}
+    </span>
+  ) : null;
+
+  const inlineRetryAction =
+    canRetryMove && retryState === 'active' && onCancelRetry ? (
+      <button
+        type="button"
+        onClick={onCancelRetry}
+        className="pb-m3-state shrink-0 rounded-full bg-[#e6e3dc] px-2 py-[3px] text-[10.5px] font-extrabold leading-none text-[#262522] hover:bg-[#d8d4cc]"
+      >
+        Cancel
+      </button>
+    ) : canRetryMove && retryState !== 'success' && onStartRetry ? (
+      <button
+        type="button"
+        onClick={onStartRetry}
+        className="pb-m3-state shrink-0 rounded-full bg-[#e6f3d8] px-2 py-[3px] text-[10.5px] font-extrabold leading-none text-[#365314] hover:bg-[#d7eac2]"
+      >
+        Retry
+      </button>
+    ) : null;
+
+  const retryRow =
+    retryState === 'active' ? (
+      <div className="mt-0.5 truncate rounded-[5px] bg-[#e6f3d8] px-1.5 py-0.5 text-[10.5px] font-semibold leading-tight text-[#365314]">
+        Play a stronger move directly on the board.
+      </div>
+    ) : retryState === 'wrong' ? (
+      <div className="mt-0.5 truncate rounded-[5px] bg-[#fae3e2] px-1.5 py-0.5 text-[10.5px] font-semibold leading-tight text-[#991b1b]">
+        Not the top move — try again
+        {currentAnalyzed?.bestMoveSan ? ` (hint: ${currentAnalyzed.bestMoveSan[0]}…)` : ''}.
+      </div>
+    ) : retryState === 'success' ? (
+      <div className="mt-0.5 truncate rounded-[5px] bg-[#e6f3d8] px-1.5 py-0.5 text-[10.5px] font-semibold leading-tight text-[#365314]">
+        Nice find! {currentAnalyzed?.bestMoveSan} is the best move.
+      </div>
+    ) : null;
+
+  let bubbleBody: React.ReactNode;
+  if (reviewing) {
+    bubbleBody = (
+      <div className="min-w-0">
+        <div className="flex items-center justify-between gap-2">
+          <span className="truncate text-[12.5px] font-extrabold text-[#1f1e1c]">
+            Analyzing game…
+          </span>
+          <span className="font-mono text-[13.5px] font-extrabold tabular-nums text-[#4e7a28]">
+            {Math.round(clampedPct)}%
+          </span>
+        </div>
+        <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-[#e6e3dc]">
+          <div
+            className="h-full rounded-full bg-[#81b64c] transition-[width] duration-150"
+            style={{ width: `${clampedPct}%` }}
+          />
+        </div>
+        <p className="mt-0.5 truncate text-[10.5px] font-semibold text-[#5a5751]">
+          {progressLabel}
+        </p>
+      </div>
+    );
+  } else if (!review) {
+    bubbleBody = (
+      <div className="min-w-0">
+        <div className="flex items-center justify-between gap-1.5">
+          <span className="truncate text-[12.5px] font-extrabold text-[#1f1e1c]">
+            Ready to review your game
+          </span>
+          {evalChip}
+        </div>
+        <p className="mt-0.5 line-clamp-2 text-[11.5px] leading-snug text-[#3a3833]">
+          Tap Game Review to analyze every move with Stockfish.
+        </p>
+      </div>
+    );
+  } else if (currentMove && currentAnalyzed) {
+    bubbleBody = (
+      <div className="min-w-0">
+        <div className="flex items-center justify-between gap-1.5">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <ClassificationBadge classification={currentAnalyzed.classification} size="sm" />
+            <span className="truncate text-[12.5px] font-extrabold text-[#1f1e1c]">
+              {formatMoveHeadline(currentMove.san, currentAnalyzed.classification)}
+            </span>
+          </div>
+          <div className="flex shrink-0 items-center gap-1">
+            {inlineRetryAction}
+            {evalChip}
+          </div>
+        </div>
+        <p className="mt-0.5 line-clamp-2 text-[11.5px] leading-snug text-[#3a3833]">
+          {currentAnalyzed.coach.explanation}
+        </p>
+        {retryRow}
+      </div>
+    );
+  } else {
+    bubbleBody = (
+      <div className="min-w-0">
+        <div className="flex items-center justify-between gap-1.5">
+          <span className="truncate text-[12.5px] font-extrabold text-[#1f1e1c]">
+            {currentPly === 0 ? 'Starting position' : 'Game reviewed'}
+          </span>
+          {evalChip}
+        </div>
+        <p className="mt-0.5 line-clamp-2 text-[11.5px] leading-snug text-[#3a3833]">
+          {game.opening
+            ? `${game.opening.name} (${game.opening.eco}) · ${moves.length} moves.`
+            : `${moves.length} moves reviewed. Step forward to inspect each move.`}
+        </p>
+      </div>
+    );
+  }
+
+  const canPrev = currentPly > 0 && !reviewing;
+  const canNext = currentPly < moves.length && !reviewing;
+  const atEnd = currentPly >= moves.length;
+
+  let primaryLabel: string;
+  let primaryOnClick: () => void;
+  let primaryVariant: 'primary' | 'secondary' = 'primary';
+  if (reviewing) {
+    primaryLabel = 'Cancel';
+    primaryOnClick = onCancelReview;
+    primaryVariant = 'secondary';
+  } else if (!review) {
+    primaryLabel = 'Game Review';
+    primaryOnClick = onStartReview;
+  } else if (atEnd) {
+    primaryLabel = 'Summary';
+    primaryOnClick = () => setSkillsOpen(true);
+  } else {
+    primaryLabel = 'Next';
+    primaryOnClick = onNext;
+  }
+
+  const primaryCtaClasses =
+    primaryVariant === 'primary'
+      ? 'pb-cta-green bg-[#81b64c] text-white border border-white/15 shadow-[0_4px_0_#537133] hover:bg-[#90c45c] active:translate-y-[3px] active:shadow-[0_1px_0_#537133] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/85 focus-visible:ring-offset-1 focus-visible:ring-offset-[#1f1e1c]'
+      : 'pb-btn-secondary';
+
+  const evalW = evalBar ? 12 : 0;
+  const fallbackBoardSize = `min(calc(100vw - ${evalW}px), calc(100dvh - 294px - env(safe-area-inset-top) - env(safe-area-inset-bottom)))`;
+
+  return (
+    <div className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-[#262421]">
+      {/* 1 & 2. Coach Row + Top PlayerBar + Pixel-flush Board & 12px EvalBar + Bottom PlayerBar */}
+      <div
+        ref={stageContainerRef}
+        className="flex min-h-0 w-full flex-1 flex-col justify-center overflow-hidden"
+      >
+        <div
+          className="mx-auto flex w-full flex-col"
+          style={
+            boardPx
+              ? { width: `${boardPx + evalW}px` }
+              : { maxWidth: `calc(${fallbackBoardSize} + ${evalW}px)` }
+          }
+        >
+          {/* Coach Speech Bubble Row aligned cleanly with board edges */}
+          <div className="flex h-[76px] shrink-0 items-end px-2 pb-0.5 pt-1">
+            <div className="flex h-full w-full items-end gap-2.5">
+              <div className="flex h-[66px] w-[58px] shrink-0 items-end justify-center overflow-visible">
+                <CoachAvatar gender={coachGender} size={60} />
+              </div>
+              <CoachSpeechBubble aria-live="polite" className="mb-1 min-w-0 flex-1">
+                <div key={reviewing ? 'rev' : `${currentPly}-${retryState}`} className="pb-bubble-swap">
+                  {bubbleBody}
+                </div>
+              </CoachSpeechBubble>
+            </div>
+          </div>
+
+          {topPlayerBar && (
+            <div className="flex h-[32px] shrink-0 items-center px-2">{topPlayerBar}</div>
+          )}
+
+          <div
+            className={
+              evalBar
+                ? 'grid w-full grid-cols-[12px_minmax(0,1fr)] items-start gap-0'
+                : 'w-full'
+            }
+          >
+            {evalBar && (
+              <div
+                className="shrink-0 overflow-hidden"
+                style={cgHeight ? { height: `${cgHeight}px` } : boardPx ? { height: `${boardPx}px` } : undefined}
+              >
+                {evalBar}
+              </div>
+            )}
+            <div
+              ref={boardStageRef}
+              className="pb-play-stage aspect-square w-full min-w-0 shrink-0"
+              style={
+                boardPx
+                  ? {
+                      width: `${boardPx}px`,
+                      height: `${cgHeight ? Math.min(cgHeight, boardPx) : boardPx}px`,
+                    }
+                  : undefined
+              }
+            >
+              {board}
+            </div>
+          </div>
+
+          {bottomPlayerBar && (
+            <div className="flex h-[32px] shrink-0 items-center px-2">{bottomPlayerBar}</div>
+          )}
+        </div>
+      </div>
+
+      {/* 3. Chess.com-native Horizontal Move Filmstrip (44px — replaces plain strip + 6-button bar) */}
+      <nav
+        aria-label="Move history"
+        className="flex h-[44px] w-full shrink-0 items-center border-t border-white/[0.06] bg-[#262421] px-1"
+      >
+        <button
+          type="button"
+          disabled={!canPrev}
+          aria-label="Previous move"
+          title="Previous move (hold for start)"
+          {...makeStepHandlers(canPrev, onPrev, canGoFirst, onFirst)}
+          className="pb-press flex h-10 w-10 shrink-0 items-center justify-center rounded-[8px] text-[#a5a3a1] transition-colors hover:bg-white/[0.06] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#81b64c] disabled:cursor-not-allowed disabled:opacity-30"
+        >
+          <PrevIcon size={20} />
+        </button>
+
+        <div
+          ref={stripRef}
+          role="list"
+          aria-label="Moves"
+          className="pb-strip-fade pb-no-scrollbar relative flex h-full min-w-0 flex-1 snap-x items-center gap-0.5 overflow-x-auto px-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        >
+          <div role="listitem" className="shrink-0">
+            <button
+              ref={(el) => {
+                moveRefs.current[0] = el;
+              }}
+              type="button"
+              onClick={() => onSelectPly(0)}
+              disabled={reviewing}
+              aria-label="Starting position"
+              aria-current={currentPly === 0 ? 'step' : undefined}
+              className={`pb-press relative inline-flex h-7 shrink-0 snap-center items-center rounded-[6px] px-2 text-[11.5px] font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#81b64c] disabled:opacity-40 ${
+                currentPly === 0
+                  ? 'border border-white/15 bg-[#3c3a37] text-white after:absolute after:inset-x-1.5 after:bottom-0 after:h-[2px] after:rounded-full after:bg-white/75'
+                  : 'border border-transparent text-[#8b8987] hover:bg-white/[0.06] hover:text-white'
+              }`}
+            >
+              Start
+            </button>
+          </div>
+
+          {moves.map((mv) => {
+            const active = currentPly === mv.ply;
+            const analyzed = review?.moves[mv.ply - 1];
+            const classificationLabel = analyzed
+              ? `, ${CLASSIFICATION_META[analyzed.classification].label.toLowerCase()}`
+              : '';
+            const turnPrefix =
+              mv.color === 'white' ? `${mv.moveNumber}. ` : `${mv.moveNumber}... `;
+
+            return (
+              <div
+                key={mv.ply}
+                role="listitem"
+                className="inline-flex shrink-0 items-center"
+              >
+                {mv.color === 'white' && (
+                  <span
+                    aria-hidden="true"
+                    className="ml-1.5 mr-0.5 shrink-0 select-none font-mono text-[11px] font-semibold text-[#8b8987] tabular-nums"
+                  >
+                    {mv.moveNumber}.
+                  </span>
+                )}
+                <button
+                  ref={(el) => {
+                    moveRefs.current[mv.ply] = el;
+                  }}
+                  type="button"
+                  onClick={() => onSelectPly(mv.ply)}
+                  disabled={reviewing}
+                  aria-label={`Move ${turnPrefix}${mv.san}${classificationLabel}`}
+                  aria-current={active ? 'step' : undefined}
+                  className={`pb-press relative inline-flex h-7 shrink-0 snap-center items-center gap-1 rounded-[6px] px-2 font-mono text-[12.5px] font-bold leading-none transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#81b64c] disabled:opacity-40 ${
+                    active
+                      ? 'border border-white/15 bg-[#3c3a37] text-white after:absolute after:inset-x-1.5 after:bottom-0 after:h-[2px] after:rounded-full after:bg-white/75'
+                      : 'border border-transparent text-[#c8c6c4] hover:bg-white/[0.06] hover:text-white'
+                  }`}
+                >
+                  {analyzed && (
+                    <ClassificationBadge
+                      classification={analyzed.classification}
+                      size="sm"
+                      className="shrink-0"
+                    />
+                  )}
+                  <span>{mv.san}</span>
+                </button>
+              </div>
+            );
+          })}
+        </div>
+
+        <button
+          type="button"
+          disabled={!canNext}
+          aria-label="Next move"
+          title="Next move (hold for last)"
+          {...makeStepHandlers(canNext, onNext, canGoLast, onLast)}
+          className="pb-press flex h-10 w-10 shrink-0 items-center justify-center rounded-[8px] text-[#a5a3a1] transition-colors hover:bg-white/[0.06] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#81b64c] disabled:cursor-not-allowed disabled:opacity-30"
+        >
+          <NextIcon size={20} />
+        </button>
+      </nav>
+
+      {/* 4. Bottom 4-Slot Action Dock (62px + safe-area-inset-bottom) */}
+      <div className="grid h-[calc(62px+env(safe-area-inset-bottom))] shrink-0 grid-cols-[1fr_1fr_1fr_1.85fr] items-center gap-1 border-t border-white/8 bg-[#1f1e1c] px-2 pb-[calc(4px+env(safe-area-inset-bottom))]">
+        <button
+          type="button"
+          onClick={onExplain}
+          disabled={!currentAnalyzed || reviewing}
+          aria-label="Explain this move"
+          className={`${SMALL_ACTION_BASE} ${isSpeaking ? SMALL_ACTION_ACTIVE : SMALL_ACTION_IDLE}`}
+        >
+          <ExplainLightbulbIcon size={21} />
+          <span>Explain</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={onBest}
+          disabled={!currentAnalyzed || reviewing}
+          aria-label="Show the best move"
+          className={`${SMALL_ACTION_BASE} ${bestHintOn ? SMALL_ACTION_ACTIVE : SMALL_ACTION_IDLE}`}
+        >
+          <BestSearchStarIcon size={21} />
+          <span>Best</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setSkillsOpen(true)}
+          disabled={!review || reviewing}
+          aria-label="Open review skills"
+          className={`${SMALL_ACTION_BASE} ${
+            skillsOpen ? 'bg-[#362f1c] text-[#f0c74d]' : SMALL_ACTION_IDLE
+          }`}
+        >
+          <SkillsStarIcon size={21} />
+          <span>Skills</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={primaryOnClick}
+          className={`${primaryCtaClasses} relative -mt-[2px] flex h-[46px] min-w-0 select-none items-center justify-center gap-1.5 rounded-[10px] px-2 whitespace-nowrap transition-[transform,background-color,box-shadow] duration-[85ms] [-webkit-tap-highlight-color:transparent] ${
+            primaryLabel === 'Next' ? 'text-[14px]' : 'text-[12.5px]'
+          } font-extrabold leading-none`}
+        >
+          {reviewing ? (
+            <>
+              <Loader2 size={15} className="shrink-0 animate-spin" />
+              <span>{primaryLabel}</span>
+            </>
+          ) : (
+            <span>{primaryLabel}</span>
+          )}
+        </button>
+      </div>
+
+      {/* Draggable Spring Bottom Sheet for Game Review Summary */}
+      <MobileBottomSheet
+        open={skillsOpen && Boolean(review) && !reviewing}
+        onClose={() => setSkillsOpen(false)}
+        title="Game Review"
+        maxHeightClass="max-h-[86dvh]"
+      >
+        {summary}
+      </MobileBottomSheet>
+    </div>
+  );
+}

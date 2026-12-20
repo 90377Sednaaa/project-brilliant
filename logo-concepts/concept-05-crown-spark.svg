@@ -1,0 +1,16 @@
+<svg width="64" height="64" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Brilliant Chess Studio crown spark logo">
+  <defs>
+    <clipPath id="c5-clip"><rect x="4" y="4" width="56" height="56" rx="16"/></clipPath>
+  </defs>
+  <rect x="4" y="4" width="56" height="56" rx="16" fill="#1baca6"/>
+  <g clip-path="url(#c5-clip)">
+    <rect x="4" y="48" width="56" height="12" fill="#128b88"/>
+  </g>
+  <g fill="#ffffff">
+    <path d="M18 43V24L22 18L26 24V43H18Z"/>
+    <path d="M34 43V24L38 18L42 24V43H34Z"/>
+    <circle cx="22" cy="48.5" r="3.5"/>
+    <circle cx="38" cy="48.5" r="3.5"/>
+  </g>
+  <path d="M30 7L31.3 10.2L34.5 11.5L31.3 12.8L30 16L28.7 12.8L25.5 11.5L28.7 10.2L30 7Z" fill="#ffe6a3"/>
+</svg>

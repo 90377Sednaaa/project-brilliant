@@ -1,0 +1,105 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 320" width="1280" height="320" role="img" aria-labelledby="pb-title pb-desc">
+  <title id="pb-title">Project Brilliant — Open-Source Chess Studio</title>
+  <desc id="pb-desc">Free, local-first Stockfish 19 WASM Game Review, Play vs Bots, Face-to-Face Pass &amp; Play, Game History, and Multi-Source Import Hub.</desc>
+
+  <defs>
+    <linearGradient id="bg-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#17191c" />
+      <stop offset="50%" stop-color="#22211f" />
+      <stop offset="100%" stop-color="#14181b" />
+    </linearGradient>
+
+    <radialGradient id="glow-cyan" cx="14%" cy="50%" r="36%">
+      <stop offset="0%" stop-color="#26c2a3" stop-opacity="0.28" />
+      <stop offset="100%" stop-color="#26c2a3" stop-opacity="0" />
+    </radialGradient>
+
+    <radialGradient id="glow-emerald" cx="84%" cy="46%" r="42%">
+      <stop offset="0%" stop-color="#81b64c" stop-opacity="0.22" />
+      <stop offset="100%" stop-color="#81b64c" stop-opacity="0" />
+    </radialGradient>
+
+    <linearGradient id="badge-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#26c2a3" />
+      <stop offset="100%" stop-color="#149a90" />
+    </linearGradient>
+
+    <linearGradient id="accent-bar" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#26c2a3" />
+      <stop offset="55%" stop-color="#81b64c" />
+      <stop offset="100%" stop-color="#81b64c" stop-opacity="0" />
+    </linearGradient>
+
+    <linearGradient id="board-fade" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0" />
+      <stop offset="35%" stop-color="#ffffff" stop-opacity="0.85" />
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="1" />
+    </linearGradient>
+
+    <mask id="board-mask">
+      <rect x="860" y="0" width="420" height="320" fill="url(#board-fade)" />
+    </mask>
+
+    <clipPath id="banner-clip">
+      <rect width="1280" height="320" rx="18" />
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#banner-clip)">
+    <rect width="1280" height="320" fill="url(#bg-grad)" />
+    <rect width="1280" height="320" fill="url(#glow-cyan)" />
+    <rect width="1280" height="320" fill="url(#glow-emerald)" />
+
+    <g mask="url(#board-mask)" opacity="0.22">
+      <rect x="920" y="16" width="64" height="64" rx="4" fill="#81b64c" />
+      <rect x="1048" y="16" width="64" height="64" rx="4" fill="#81b64c" />
+      <rect x="1176" y="16" width="64" height="64" rx="4" fill="#26c2a3" />
+
+      <rect x="984" y="80" width="64" height="64" rx="4" fill="#81b64c" />
+      <rect x="1112" y="80" width="64" height="64" rx="4" fill="#26c2a3" />
+      <rect x="1240" y="80" width="64" height="64" rx="4" fill="#81b64c" />
+
+      <rect x="920" y="144" width="64" height="64" rx="4" fill="#26c2a3" />
+      <rect x="1048" y="144" width="64" height="64" rx="4" fill="#81b64c" />
+      <rect x="1176" y="144" width="64" height="64" rx="4" fill="#81b64c" />
+
+      <rect x="984" y="208" width="64" height="64" rx="4" fill="#81b64c" />
+      <rect x="1112" y="208" width="64" height="64" rx="4" fill="#81b64c" />
+      <rect x="1240" y="208" width="64" height="64" rx="4" fill="#26c2a3" />
+
+      <rect x="920" y="272" width="64" height="64" rx="4" fill="#81b64c" />
+      <rect x="1048" y="272" width="64" height="64" rx="4" fill="#26c2a3" />
+      <rect x="1176" y="272" width="64" height="64" rx="4" fill="#81b64c" />
+    </g>
+
+    <rect x="0" y="0" width="1280" height="4" fill="url(#accent-bar)" />
+
+    <g transform="translate(88, 92)">
+      <rect x="0" y="0" width="136" height="136" rx="34" fill="url(#badge-grad)" />
+      <rect x="2" y="2" width="132" height="132" rx="32" fill="none" stroke="#ffffff" stroke-opacity="0.22" stroke-width="2" />
+      <path d="M 43 29 H 59 Q 61.5 29 61.2 31.5 L 58.6 78 Q 58.4 80.5 56 80.5 H 46 Q 43.6 80.5 43.4 78 L 40.8 31.5 Q 40.5 29 43 29 Z" fill="#ffffff" />
+      <circle cx="51" cy="98" r="9.4" fill="#ffffff" />
+      <path d="M 77 29 H 93 Q 95.5 29 95.2 31.5 L 92.6 78 Q 92.4 80.5 90 80.5 H 80 Q 77.6 80.5 77.4 78 L 74.8 31.5 Q 74.5 29 77 29 Z" fill="#ffffff" />
+      <circle cx="85" cy="98" r="9.4" fill="#ffffff" />
+    </g>
+
+    <g transform="translate(260, 108)" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+      <text x="0" y="14" font-size="15" font-weight="700" letter-spacing="4" fill="#26c2a3">CHESS STUDIO · OPEN SOURCE</text>
+      <text x="0" y="72" font-size="60" font-weight="800" letter-spacing="-1.5" fill="#f3f0e9">Project Brilliant</text>
+      <text x="0" y="108" font-size="20" font-weight="500" fill="#b9b4a9">Unlimited client-side Stockfish 19 Game Review, Bots &amp; Face-to-Face Pass-and-Play.</text>
+    </g>
+
+    <g transform="translate(260, 244)" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="700">
+      <rect x="0" y="0" width="154" height="30" rx="15" fill="#26c2a3" fill-opacity="0.16" stroke="#26c2a3" stroke-opacity="0.45" />
+      <text x="77" y="20" text-anchor="middle" fill="#6ee7db">Stockfish 19 WASM</text>
+
+      <rect x="166" y="0" width="132" height="30" rx="15" fill="#81b64c" fill-opacity="0.16" stroke="#81b64c" stroke-opacity="0.45" />
+      <text x="232" y="20" text-anchor="middle" fill="#b4df82">Local-First</text>
+
+      <rect x="310" y="0" width="122" height="30" rx="15" fill="#ffffff" fill-opacity="0.06" stroke="#ffffff" stroke-opacity="0.18" />
+      <text x="371" y="20" text-anchor="middle" fill="#f3f0e9">AGPL-3.0</text>
+    </g>
+
+    <rect x="0.5" y="0.5" width="1279" height="319" rx="17.5" fill="none" stroke="#ffffff" stroke-opacity="0.1" />
+  </g>
+</svg>

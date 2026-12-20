@@ -1,0 +1,479 @@
+import {
+  DEFAULT_ARROW_HUE,
+  DEFAULT_ARROW_OPACITY,
+  DEFAULT_HIGHLIGHT_OPACITY,
+  DEFAULT_PUZZLE_STATS,
+  normalizeArrowHue,
+  normalizeArrowOpacity,
+  normalizeHighlightOpacity,
+  type PuzzleStats,
+} from '@project-brilliant/chess-core';
+import { getBotBestStars } from '@project-brilliant/chess-core';
+import type {
+  BoardThemeId,
+  BotAssistMode,
+  BotRecord,
+  BotResult,
+  BotStars,
+  BotStatsMap,
+  GameReviewSummary,
+  ImportedGame,
+  PieceSetId,
+  ReviewDepthPresetId,
+  SoundPackId,
+  TtsTierId,
+} from '@project-brilliant/chess-core';
+import type { ByokTtsConfig } from './tts-engine';
+
+export interface ByokCoachConfig {
+  provider: 'gemini' | 'openai-compatible';
+  apiKey: string;
+  model?: string;
+  endpointUrl?: string;
+}
+
+export interface UserPreferences {
+  boardThemeId: BoardThemeId;
+  useCustomBoardColors: boolean;
+  customLightHex: string;
+  customDarkHex: string;
+  pieceSetId: PieceSetId;
+  soundPackId: SoundPackId;
+  depthPreset: ReviewDepthPresetId;
+  showBestMoveArrow: boolean;
+  /** Hue (0–359) for the engine's best-move arrow. */
+  arrowHue: number;
+  /** Opacity (0.20–1.00) for board arrows. */
+  arrowOpacity: number;
+  /** Opacity (0.10–0.90) for semi-transparent red right-click highlights. */
+  highlightOpacity: number;
+  ttsTier: TtsTierId;
+  ttsAutoRead: boolean;
+  ttsAnnounceMoves?: boolean;
+  ttsRate: number;
+  ttsVoiceId?: string;
+  /** Optional explicit coach voice gender override ('male' | 'female'). */
+  ttsVoiceGender?: 'male' | 'female';
+  byokCoach?: ByokCoachConfig;
+  byokTts?: ByokTtsConfig;
+}
+
+export const DEFAULT_PREFERENCES: UserPreferences = {
+  boardThemeId: 'classic-green',
+  useCustomBoardColors: false,
+  customLightHex: '#eeeed2',
+  customDarkHex: '#769656',
+  pieceSetId: 'brilliant-hd',
+  soundPackId: 'classic',
+  depthPreset: 'balanced',
+  showBestMoveArrow: true,
+  arrowHue: DEFAULT_ARROW_HUE,
+  arrowOpacity: DEFAULT_ARROW_OPACITY,
+  highlightOpacity: DEFAULT_HIGHLIGHT_OPACITY,
+  ttsTier: 'os',
+  ttsAutoRead: false,
+  ttsAnnounceMoves: false,
+  ttsRate: 1.02,
+};
+
+const PREFS_KEY = 'pb_prefs_v2';
+const PIECE_DEFAULT_MIGRATION_KEY = 'pb_piece_default_migration_v1';
+const SOUND_MIGRATION_KEY = 'pb_sound_migration_v3';
+const FALLBACK_GAMES_KEY = 'pb_saved_games_v1';
+const DB_NAME = 'project-brilliant-db';
+const DB_VERSION = 2;
+const STORE_NAME = 'saved-games';
+const CUSTOM_SOUNDS_STORE = 'custom-sounds';
+const CUSTOM_SOUND_PACK_KEY = 'active-custom-pack';
+const VALID_SOUND_PACKS: ReadonlySet<string> = new Set([
+  'classic',
+  'piano',
+  'custom',
+  'muted',
+]);
+
+export interface StoredCustomSoundCue {
+  name: string;
+  mimeType: string;
+  data: ArrayBuffer;
+}
+
+export interface StoredCustomSoundPack {
+  name: string;
+  updatedAt: number;
+  cues: Record<string, StoredCustomSoundCue>;
+}
+
+export interface StoredGameRecord {
+  id: string;
+  game: ImportedGame;
+  review?: GameReviewSummary;
+  savedAt: number;
+}
+
+export function loadPreferences(): UserPreferences {
+  if (typeof window === 'undefined') return DEFAULT_PREFERENCES;
+  try {
+    const raw = localStorage.getItem(PREFS_KEY);
+    if (!raw) return DEFAULT_PREFERENCES;
+    const parsed = JSON.parse(raw) as Partial<Omit<UserPreferences, 'pieceSetId'>> & {
+      pieceSetId?: string;
+    };
+    let migrated = false;
+    // Migrate retired piece sets to the new Project Brilliant HD default.
+    if (parsed.pieceSetId === 'brilliant-neo' || parsed.pieceSetId === 'cburnett') {
+      parsed.pieceSetId = 'brilliant-hd';
+      migrated = true;
+    }
+    // One-time switch from the old Classic default to Project Brilliant HD (Classic stays selectable).
+    if (!localStorage.getItem(PIECE_DEFAULT_MIGRATION_KEY)) {
+      localStorage.setItem(PIECE_DEFAULT_MIGRATION_KEY, '1');
+      if (parsed.pieceSetId === undefined || parsed.pieceSetId === 'brilliant-classic') {
+        parsed.pieceSetId = 'brilliant-hd';
+        migrated = true;
+      }
+    }
+    // Migrate removed or unknown sound pack IDs to the open-licensed Classic Board pack.
+    if (!localStorage.getItem(SOUND_MIGRATION_KEY)) {
+      localStorage.setItem(SOUND_MIGRATION_KEY, '1');
+      if (!parsed.soundPackId || !VALID_SOUND_PACKS.has(parsed.soundPackId)) {
+        parsed.soundPackId = 'classic';
+        migrated = true;
+      }
+    }
+    const next = { ...DEFAULT_PREFERENCES, ...(parsed as Partial<UserPreferences>) };
+    if (!VALID_SOUND_PACKS.has(next.soundPackId)) {
+      next.soundPackId = 'classic';
+      migrated = true;
+    }
+    next.arrowHue = normalizeArrowHue(next.arrowHue);
+    next.arrowOpacity = normalizeArrowOpacity(next.arrowOpacity);
+    next.highlightOpacity = normalizeHighlightOpacity(next.highlightOpacity);
+    if (migrated) {
+      localStorage.setItem(PREFS_KEY, JSON.stringify(next));
+    }
+    return next;
+  } catch {
+    return DEFAULT_PREFERENCES;
+  }
+}
+
+export function savePreferences(prefs: UserPreferences): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function openDb(): Promise<IDBDatabase> {
+  if (typeof indexedDB === 'undefined') {
+    return Promise.reject(new Error('IndexedDB unavailable'));
+  }
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(DB_NAME, DB_VERSION);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(STORE_NAME)) {
+        db.createObjectStore(STORE_NAME, { keyPath: 'id' });
+      }
+      if (!db.objectStoreNames.contains(CUSTOM_SOUNDS_STORE)) {
+        db.createObjectStore(CUSTOM_SOUNDS_STORE);
+      }
+    };
+    req.onblocked = () => reject(new Error('IndexedDB upgrade blocked by another tab'));
+    req.onsuccess = () => {
+      const db = req.result;
+      db.onversionchange = () => db.close();
+      resolve(db);
+    };
+    req.onerror = () => reject(req.error ?? new Error('IndexedDB unavailable'));
+  });
+}
+
+export async function saveGameRecord(record: StoredGameRecord): Promise<void> {
+  if (typeof window === 'undefined') return;
+  try {
+    const db = await openDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      tx.objectStore(STORE_NAME).put(record);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+  } catch {
+    try {
+      const existing = await listGameRecords();
+      const merged = [record, ...existing.filter((r) => r.id !== record.id)].slice(0, 25);
+      localStorage.setItem(FALLBACK_GAMES_KEY, JSON.stringify(merged));
+    } catch {
+      // ignore
+    }
+  }
+}
+
+export async function listGameRecords(): Promise<StoredGameRecord[]> {
+  if (typeof window === 'undefined') return [];
+  try {
+    const db = await openDb();
+    const records = await new Promise<StoredGameRecord[]>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readonly');
+      const req = tx.objectStore(STORE_NAME).getAll();
+      req.onsuccess = () => resolve((req.result as StoredGameRecord[]) ?? []);
+      req.onerror = () => reject(req.error);
+    });
+    db.close();
+    return records.sort((a, b) => b.savedAt - a.savedAt);
+  } catch {
+    try {
+      const raw = localStorage.getItem(FALLBACK_GAMES_KEY);
+      return raw ? (JSON.parse(raw) as StoredGameRecord[]) : [];
+    } catch {
+      return [];
+    }
+  }
+}
+
+export type PlayMode = 'bots' | 'local';
+
+export interface PlaySetupPrefs {
+  mode: PlayMode;
+  botId: string;
+  playAs: 'white' | 'random' | 'black';
+  assistMode: BotAssistMode;
+  timeControlId?: string;
+  tabletopMirrored?: boolean;
+}
+
+export const DEFAULT_PLAY_SETUP: PlaySetupPrefs = {
+  mode: 'bots',
+  botId: 'clara',
+  playAs: 'white',
+  assistMode: 'friendly',
+  timeControlId: 'rapid-10-0',
+  tabletopMirrored: true,
+};
+
+const PLAY_SETUP_KEY = 'pb_play_setup_v1';
+const BOT_STATS_KEY = 'pb_bot_stats_v1';
+const PUZZLE_STATS_KEY = 'pb_puzzle_stats_v1';
+
+export function loadPuzzleStats(): PuzzleStats {
+  if (typeof window === 'undefined') return DEFAULT_PUZZLE_STATS;
+  try {
+    const raw = localStorage.getItem(PUZZLE_STATS_KEY);
+    if (!raw) return DEFAULT_PUZZLE_STATS;
+    const parsed = JSON.parse(raw) as Partial<PuzzleStats>;
+    const toNum = (v: unknown, fallback: number) =>
+      typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.round(v) : fallback;
+    const toIds = (v: unknown) =>
+      Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
+    const rating = Math.max(400, Math.min(3000, toNum(parsed.rating, DEFAULT_PUZZLE_STATS.rating)));
+    return {
+      rating,
+      peakRating: Math.max(rating, Math.min(3000, toNum(parsed.peakRating, rating))),
+      solvedIds: toIds(parsed.solvedIds),
+      failedIds: toIds(parsed.failedIds),
+      streak: toNum(parsed.streak, 0),
+      bestStreak: toNum(parsed.bestStreak, 0),
+      totalSolved: toNum(parsed.totalSolved, 0),
+      totalAttempted: toNum(parsed.totalAttempted, 0),
+      bestRush3m: toNum(parsed.bestRush3m, 0),
+      bestRush5m: toNum(parsed.bestRush5m, 0),
+      bestSurvival: toNum(parsed.bestSurvival, 0),
+    };
+  } catch {
+    return DEFAULT_PUZZLE_STATS;
+  }
+}
+
+export function savePuzzleStats(stats: PuzzleStats): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(PUZZLE_STATS_KEY, JSON.stringify(stats));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function loadPlaySetup(): PlaySetupPrefs {
+  if (typeof window === 'undefined') return DEFAULT_PLAY_SETUP;
+  try {
+    const raw = localStorage.getItem(PLAY_SETUP_KEY);
+    if (!raw) return DEFAULT_PLAY_SETUP;
+    const parsed = JSON.parse(raw) as Partial<PlaySetupPrefs>;
+    return {
+      mode: parsed.mode === 'local' ? 'local' : 'bots',
+      botId: typeof parsed.botId === 'string' && parsed.botId.trim() ? parsed.botId : 'clara',
+      playAs:
+        parsed.playAs === 'white' || parsed.playAs === 'black' || parsed.playAs === 'random'
+          ? parsed.playAs
+          : 'white',
+      assistMode: parsed.assistMode === 'challenge' ? 'challenge' : 'friendly',
+      timeControlId:
+        typeof parsed.timeControlId === 'string' && parsed.timeControlId.trim()
+          ? parsed.timeControlId
+          : 'rapid-10-0',
+      tabletopMirrored: parsed.tabletopMirrored !== false,
+    };
+  } catch {
+    return DEFAULT_PLAY_SETUP;
+  }
+}
+
+export function savePlaySetup(setup: PlaySetupPrefs): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(PLAY_SETUP_KEY, JSON.stringify(setup));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function loadBotStats(): BotStatsMap {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = localStorage.getItem(BOT_STATS_KEY);
+    if (!raw) return {};
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const safe: BotStatsMap = {};
+    for (const [id, rec] of Object.entries(parsed as Record<string, unknown>)) {
+      if (!rec || typeof rec !== 'object' || Array.isArray(rec)) continue;
+      const r = rec as Record<string, unknown>;
+      const toCount = (v: unknown) =>
+        typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.floor(v) : 0;
+      const bestRaw =
+        typeof r.bestStars === 'number' && Number.isFinite(r.bestStars)
+          ? Math.floor(r.bestStars)
+          : undefined;
+      safe[id] = {
+        wins: toCount(r.wins),
+        losses: toCount(r.losses),
+        draws: toCount(r.draws),
+        beatenFriendly: Boolean(r.beatenFriendly),
+        beatenChallenge: Boolean(r.beatenChallenge),
+        ...(bestRaw !== undefined
+          ? { bestStars: Math.min(3, Math.max(0, bestRaw)) as 0 | 1 | 2 | 3 }
+          : {}),
+        ...(typeof r.lastPlayedAt === 'number' && Number.isFinite(r.lastPlayedAt)
+          ? { lastPlayedAt: r.lastPlayedAt }
+          : {}),
+      };
+    }
+    return safe;
+  } catch {
+    return {};
+  }
+}
+
+export function recordBotGameResult(
+  botId: string,
+  result: BotResult,
+  mode: BotAssistMode,
+  starsEarned?: 1 | 2 | 3
+): BotStatsMap {
+  const stats = loadBotStats();
+  const prev: BotRecord = stats[botId] ?? {
+    wins: 0,
+    losses: 0,
+    draws: 0,
+    beatenFriendly: false,
+    beatenChallenge: false,
+    bestStars: 0,
+  };
+  const prevStars = getBotBestStars(prev);
+  const nextStars: BotStars =
+    result === 'win'
+      ? (Math.max(prevStars, starsEarned ?? (mode === 'challenge' ? 3 : 2)) as BotStars)
+      : prevStars;
+  const nextRecord: BotRecord = {
+    wins: prev.wins + (result === 'win' ? 1 : 0),
+    losses: prev.losses + (result === 'loss' ? 1 : 0),
+    draws: prev.draws + (result === 'draw' ? 1 : 0),
+    beatenFriendly: prev.beatenFriendly || result === 'win',
+    beatenChallenge: prev.beatenChallenge || (result === 'win' && mode === 'challenge'),
+    bestStars: nextStars,
+    lastPlayedAt: Date.now(),
+  };
+  const next: BotStatsMap = { ...stats, [botId]: nextRecord };
+  if (typeof window !== 'undefined') {
+    try {
+      localStorage.setItem(BOT_STATS_KEY, JSON.stringify(next));
+    } catch {
+      // ignore storage quota errors
+    }
+  }
+  return next;
+}
+
+export async function deleteGameRecord(id: string): Promise<void> {
+  if (typeof window === 'undefined') return;
+  try {
+    const db = await openDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      tx.objectStore(STORE_NAME).delete(id);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+  } catch {
+    try {
+      const existing = await listGameRecords();
+      localStorage.setItem(
+        FALLBACK_GAMES_KEY,
+        JSON.stringify(existing.filter((r) => r.id !== id))
+      );
+    } catch {
+      // ignore
+    }
+  }
+}
+
+export async function loadCustomSoundPack(): Promise<StoredCustomSoundPack | null> {
+  if (typeof window === 'undefined') return null;
+  try {
+    const db = await openDb();
+    const record = await new Promise<StoredCustomSoundPack | null>((resolve, reject) => {
+      const tx = db.transaction(CUSTOM_SOUNDS_STORE, 'readonly');
+      const req = tx.objectStore(CUSTOM_SOUNDS_STORE).get(CUSTOM_SOUND_PACK_KEY);
+      req.onsuccess = () => resolve((req.result as StoredCustomSoundPack | undefined) ?? null);
+      req.onerror = () => reject(req.error);
+    });
+    db.close();
+    return record;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveCustomSoundPack(pack: StoredCustomSoundPack): Promise<void> {
+  if (typeof window === 'undefined') return;
+  const db = await openDb();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(CUSTOM_SOUNDS_STORE, 'readwrite');
+    tx.objectStore(CUSTOM_SOUNDS_STORE).put(pack, CUSTOM_SOUND_PACK_KEY);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+  db.close();
+}
+
+export async function deleteCustomSoundPack(): Promise<void> {
+  if (typeof window === 'undefined') return;
+  try {
+    const db = await openDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(CUSTOM_SOUNDS_STORE, 'readwrite');
+      tx.objectStore(CUSTOM_SOUNDS_STORE).delete(CUSTOM_SOUND_PACK_KEY);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+  } catch {
+    // ignore
+  }
+}

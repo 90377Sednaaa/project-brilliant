@@ -1,0 +1,13 @@
+<svg width="64" height="64" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Brilliant Chess Studio knight logo">
+  <defs>
+    <clipPath id="c4-clip"><rect x="4" y="4" width="56" height="56" rx="16"/></clipPath>
+  </defs>
+  <rect x="4" y="4" width="56" height="56" rx="16" fill="#1baca6"/>
+  <g clip-path="url(#c4-clip)">
+    <rect x="4" y="48" width="56" height="12" fill="#128b88"/>
+  </g>
+  <path d="M19 50V35C19 27 25 21 32 19L36 13L43 19L50 21L46 27C50 32 50 42 46 50H19Z" fill="#ffffff"/>
+  <circle cx="39" cy="27" r="2.4" fill="#1baca6"/>
+  <circle cx="45" cy="33" r="1.4" fill="#1baca6"/>
+  <path d="M51 8L52.3 11.2L55.5 12.5L52.3 13.8L51 17L49.7 13.8L46.5 12.5L49.7 11.2L51 8Z" fill="#ffe6a3"/>
+</svg>

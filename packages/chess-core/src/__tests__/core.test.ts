@@ -1,0 +1,857 @@
+import { describe, expect, it } from 'vitest';
+import {
+  BOT_ROSTER,
+  BOT_TIERS,
+  BotTransport,
+  DEFAULT_ARROW_HUE,
+  DEFAULT_ARROW_OPACITY,
+  DEFAULT_HIGHLIGHT_OPACITY,
+  GameSession,
+  HumanizedStockfishBot,
+  LocalTransport,
+  SAMPLE_GAME_PGN,
+  arrowColorForHue,
+  buildBoardArrowGeometry,
+  buildGameReview,
+  chessComCallbackToGame,
+  computeBotWinStars,
+  getBotBestStars,
+  getBotProfile,
+  getBotTierStarSummary,
+  getStartingFen,
+  getTotalBotStars,
+  pickBookMove,
+  squareToBoardPoint,
+  classifyMove,
+  deriveForcedPositionEval,
+  inspectPositionForReview,
+  needsMultiPvRefinement,
+  normalizeFenPositionKey,
+  decodeTcn,
+  evalToBarPercent,
+  evalToWinProbability,
+  formatScore,
+  getLegalDests,
+  matchOpening,
+  normalizeArrowOpacity,
+  normalizeHighlightOpacity,
+  parseChessComTimestamps,
+  parseFenGame,
+  parsePgnGame,
+  parseUciInfoLine,
+  sanToSpokenText,
+  selectHumanizedMove,
+  moveAccuracyFromWinLoss,
+  aggregatePlayerAccuracy,
+  parseTimeControl,
+  applyMoveToFen,
+  PUZZLE_CATALOG,
+  PIECE_SETS,
+  SOUND_PACKS,
+  buildRushPuzzleQueue,
+  getOfflineOpeningContinuations,
+  getPieceAssetUrl,
+  pickNextRatedPuzzle,
+  puzzleToImportedGame,
+  updatePuzzleElo,
+  validatePuzzleMove,
+} from '../index.js';
+import { Chess } from 'chessops/chess';
+import { parseFen } from 'chessops/fen';
+import { parseUci } from 'chessops/util';
+import type { BotBanterTrigger, EngineAdapter, EngineEvalResult, EngineLine } from '../types.js';
+
+const REAL_TCN_190011007216 =
+  'mCYQbsZJgvJCsC0SkA!Tlt5ZpxSKoETCtCZIvK9RnD8!jzICftRzemCsmlsdld7BheBaK191e819t3!389aBclBl';
+const REAL_TS_190011007216 =
+  '5972,5949,5837,5906,5814,5834,5798,5636,5736,5572,5637,5278,5518,5253,5470,5050,5454,5044,5376,4838,5126,4777,5020,4740,4867,4474,4813,4451,4689,4450,4677,4376,4643,4357,4619,4339,4573,4313,4420,4285,4406,4198,4385,4174,4385';
+
+describe('TCN decoder & Chess.com callback import', () => {
+  it('decodes the real 88-char TCN string from Chess.com game 190011007216', () => {
+    const decoded = decodeTcn(REAL_TCN_190011007216);
+    expect(decoded).toHaveLength(44);
+    expect(decoded[0]?.uci).toBe('e2e4');
+    expect(decoded[1]?.uci).toBe('c7c6');
+    expect(decoded[21]?.uci).toBe('e8g8'); // Black castles kingside
+    expect(decoded[34]?.uci).toBe('e5f7');
+    expect(decoded[43]?.uci).toBe('d4d2');
+  });
+
+  it('parses Chess.com moveTimestamps into remaining and elapsed seconds', () => {
+    const clocks = parseChessComTimestamps(REAL_TS_190011007216, 600, 0);
+    expect(clocks.length).toBeGreaterThanOrEqual(44);
+    expect(clocks[0]).toEqual({ remainingSec: 597.2, elapsedSec: 2.8 });
+    expect(clocks[1]).toEqual({ remainingSec: 594.9, elapsedSec: 5.1 });
+  });
+
+  it('reconstructs full ImportedGame with SAN, castling, clocks, checkmate, and opening', () => {
+    const game = chessComCallbackToGame({
+      game: {
+        id: 190011007216,
+        moveList: REAL_TCN_190011007216,
+        moveTimestamps: REAL_TS_190011007216,
+        pgnHeaders: {
+          Event: 'Live Chess',
+          Site: 'Chess.com',
+          Date: '2026.12.18',
+          White: 'FarawayMonkey',
+          Black: '90377Sedna',
+          Result: '0-1',
+          ECO: 'B10',
+          WhiteElo: 564,
+          BlackElo: 582,
+          TimeControl: '600',
+          Termination: '90377Sedna won by checkmate',
+        },
+      },
+    });
+
+    expect(game.moves).toHaveLength(44);
+    expect(game.moves[8]?.san).toBe('c4'); // 5. c4
+    expect(game.moves[9]?.san).toBe('Nf6'); // 5... Nf6
+    expect(game.moves[21]?.san).toBe('O-O');
+    expect(game.moves[34]?.san).toBe('Nxf7'); // 18. Nxf7
+    expect(game.moves[35]?.san).toBe('Rxf7'); // 18... Rxf7
+    expect(game.moves[42]?.san).toBe('Bd2'); // 22. Bd2
+    expect(game.moves[43]?.san).toBe('Qxd2#'); // 22... Qxd2#
+    expect(game.moves[43]?.isCheckmate).toBe(true);
+    expect(game.opening?.eco).toBe('B10');
+    expect(game.opening?.name.toLowerCase()).toContain('caro-kann');
+    expect(game.moves[0]?.clockRemainingSec).toBe(597.2);
+    expect(game.timeControl?.category).toBe('rapid');
+  });
+});
+
+describe('PGN / FEN & Opening matcher', () => {
+  it('matches Caro-Kann Defense Two Knights Attack offline', () => {
+    const match = matchOpening(['e4', 'c6', 'Nc3', 'd5', 'Nf3', 'dxe4', 'Nxe4']);
+    expect(match).not.toBeNull();
+    expect(match?.name.toLowerCase()).toContain('caro-kann');
+  });
+
+  it('parses SAMPLE_GAME_PGN with clocks and material snapshots', () => {
+    const game = parsePgnGame(SAMPLE_GAME_PGN, { source: 'sample' });
+    expect(game.moves).toHaveLength(44);
+    expect(game.white.name).toBe('FarawayMonkey');
+    expect(game.black.name).toBe('90377Sedna');
+    expect(game.moves[0]?.clockRemainingSec).toBe(597.2);
+    expect(game.moves[35]?.materialDiff).toBeLessThan(0); // Black way up material after 18... Rxf7
+    expect(getLegalDests(game.initialFen).get('e2')).toContain('e4');
+  });
+
+  it('parses raw FEN into analyzable ImportedGame', () => {
+    const game = parseFenGame('rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1');
+    expect(game.source).toBe('fen');
+    expect(game.moves).toHaveLength(0);
+    expect(game.initialFen).toContain('4P3');
+  });
+});
+
+describe('Engine helpers & Game Review classification', () => {
+  it('normalizes UCI info scores to White perspective', () => {
+    const lineWhite = parseUciInfoLine(
+      'info depth 18 multipv 1 score cp 125 nodes 42000 pv e2e4 e7e5',
+      'white'
+    );
+    expect(lineWhite?.score).toEqual({ type: 'cp', value: 125 });
+
+    const lineBlack = parseUciInfoLine(
+      'info depth 18 multipv 1 score cp 125 nodes 42000 pv c7c6 d2d4',
+      'black'
+    );
+    expect(lineBlack?.score).toEqual({ type: 'cp', value: -125 });
+
+    const mateBlack = parseUciInfoLine('info depth 12 score mate 2 pv d4d2', 'black');
+    expect(mateBlack?.score).toEqual({ type: 'mate', value: -2 });
+    expect(formatScore(mateBlack!.score)).toBe('-M2');
+    expect(evalToBarPercent(mateBlack!.score)).toBe(0);
+    expect(evalToBarPercent({ type: 'mate', value: 3 })).toBe(100);
+    expect(evalToWinProbability({ type: 'cp', value: 0 })).toBeCloseTo(50, 1);
+  });
+
+  it('classifies best, great, miss, blunder, and book moves cleanly', () => {
+    const game = parsePgnGame('1. e4 e5 2. Qh5 Nc6 3. Bc4 g6 4. Qf3 Nf6 *');
+    const e1: EngineEvalResult = {
+      fen: game.moves[2]!.fenBefore,
+      depth: 18,
+      lines: [
+        { multipv: 1, depth: 18, score: { type: 'cp', value: 450 }, pv: ['g1f3', 'b8c6'] },
+        { multipv: 2, depth: 18, score: { type: 'cp', value: 20 }, pv: ['d2d3', 'g8f6'] },
+      ],
+    };
+    const blunderRes = classifyMove({
+      move: game.moves[2]!,
+      evalBefore: e1,
+      evalAfterScore: { type: 'cp', value: -220 },
+      prevMaterialDiff: 0,
+      isBook: false,
+      prevMoveWasBlunderOrMistake: false,
+    });
+    expect(blunderRes.classification).toBe('blunder');
+
+    const greatRes = classifyMove({
+      move: { ...game.moves[2]!, uci: 'g1f3' },
+      evalBefore: e1,
+      evalAfterScore: { type: 'cp', value: 450 },
+      prevMaterialDiff: 0,
+      isBook: false,
+      prevMoveWasBlunderOrMistake: false,
+    });
+    expect(greatRes.classification).toBe('great');
+
+    const missRes = classifyMove({
+      move: game.moves[2]!,
+      evalBefore: {
+        fen: game.moves[2]!.fenBefore,
+        depth: 18,
+        lines: [{ multipv: 1, depth: 18, score: { type: 'cp', value: 350 }, pv: ['g1f3'] }],
+      },
+      evalAfterScore: { type: 'cp', value: 20 },
+      prevMaterialDiff: 0,
+      isBook: false,
+      prevMoveWasBlunderOrMistake: true,
+    });
+    expect(missRes.classification).toBe('miss');
+
+    const bookRes = classifyMove({
+      move: game.moves[0]!,
+      evalBefore: {
+        fen: game.moves[0]!.fenBefore,
+        depth: 18,
+        lines: [{ multipv: 1, depth: 18, score: { type: 'cp', value: 30 }, pv: ['e2e4'] }],
+      },
+      evalAfterScore: { type: 'cp', value: 25 },
+      prevMaterialDiff: 0,
+      isBook: true,
+      prevMoveWasBlunderOrMistake: false,
+    });
+    expect(bookRes.classification).toBe('book');
+  });
+
+  it('builds a full GameReviewSummary with bounded accuracy and coach explanations', () => {
+    const game = parsePgnGame('1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Ba4 Nf6 *');
+    const evals: EngineEvalResult[] = [game.initialFen, ...game.moves.map((m) => m.fenAfter)].map(
+      (fen, idx) => ({
+        fen,
+        depth: 14,
+        lines: [
+          {
+            multipv: 1,
+            depth: 14,
+            score: { type: 'cp', value: idx === 5 ? -180 : 25 },
+            pv: ['a7a6'],
+          },
+        ],
+      })
+    );
+    const summary = buildGameReview(game, evals, 'fast', 'Stockfish 19 Lite');
+    expect(summary.whiteAccuracy).toBeGreaterThanOrEqual(0);
+    expect(summary.whiteAccuracy).toBeLessThanOrEqual(100);
+    expect(summary.blackAccuracy).toBeGreaterThanOrEqual(0);
+    expect(summary.blackAccuracy).toBeLessThanOrEqual(100);
+    expect(summary.moves).toHaveLength(game.moves.length);
+    expect(summary.evalSeries).toHaveLength(game.moves.length + 1);
+    expect(summary.moves[0]?.coach.spokenText.length).toBeGreaterThan(10);
+  });
+});
+
+describe('Board arrow geometry and hue', () => {
+  const numbers = (path: string) =>
+    Array.from(path.matchAll(/-?\d+(?:\.\d+)?/g), (match) => Number(match[0]));
+
+  it('bends a b1-c3 knight arrow into an L: two squares first, then one square', () => {
+    const geo = buildBoardArrowGeometry({ orig: 'b1', dest: 'c3', brush: 'best' }, 'white');
+    expect(geo).not.toBeNull();
+    // b1 center (150,750) -> b3 elbow (150,550) -> neck (214,550) toward c3 tip (250,550)
+    expect(numbers(geo!.shaftPath)).toEqual([150, 750, 150, 550, 214, 550]);
+    expect(numbers(geo!.headPath)).toEqual([250, 550, 214, 571.5, 214, 528.5]);
+  });
+
+  it('bends a horizontal-first knight arrow (g1-e2) with the same L logic', () => {
+    const geo = buildBoardArrowGeometry({ orig: 'g1', dest: 'e2', brush: 'best' }, 'white');
+    expect(geo).not.toBeNull();
+    // g1 center (650,750) -> e1 elbow (450,750) -> neck (450,686) toward e2 tip (450,650)
+    expect(numbers(geo!.shaftPath)).toEqual([650, 750, 450, 750, 450, 686]);
+    expect(numbers(geo!.headPath)).toEqual([450, 650, 471.5, 686, 428.5, 686]);
+  });
+
+  it('keeps the knight L shape when the board is flipped for Black', () => {
+    const geo = buildBoardArrowGeometry({ orig: 'b1', dest: 'c3', brush: 'best' }, 'black');
+    expect(geo).not.toBeNull();
+    // b1 center (650,50) -> b3 elbow (650,250) -> neck (586,250) toward c3 tip (550,250)
+    expect(numbers(geo!.shaftPath)).toEqual([650, 50, 650, 250, 586, 250]);
+  });
+
+  it('keeps straight arrows straight and anchored to both square centers', () => {
+    const geo = buildBoardArrowGeometry({ orig: 'e2', dest: 'e4', brush: 'best' }, 'white');
+    expect(geo).not.toBeNull();
+    // e2 center (450,650) -> neck (450,486); head tip at e4 center (450,450)
+    expect(numbers(geo!.shaftPath)).toEqual([450, 650, 450, 486]);
+    expect(numbers(geo!.headPath)).toEqual([450, 450, 471.5, 486, 428.5, 486]);
+  });
+
+  it('maps annotation squares to the 800x800 board in both orientations', () => {
+    expect(squareToBoardPoint('e4', 'white')).toEqual({ x: 450, y: 450 });
+    expect(squareToBoardPoint('e4', 'black')).toEqual({ x: 350, y: 350 });
+    expect(squareToBoardPoint('z9', 'white')).toBeNull();
+  });
+
+  it('clamps right-click highlight opacity to the 10–90% slider range', () => {
+    expect(normalizeHighlightOpacity(DEFAULT_HIGHLIGHT_OPACITY)).toBe(0.42);
+    expect(normalizeHighlightOpacity(0)).toBe(0.1);
+    expect(normalizeHighlightOpacity(2)).toBe(0.9);
+    expect(normalizeHighlightOpacity(0.637)).toBe(0.64);
+    expect(normalizeHighlightOpacity(Number.NaN)).toBe(0.42);
+  });
+
+  it('clamps arrow opacity to the 20–100% slider range', () => {
+    expect(DEFAULT_ARROW_OPACITY).toBe(0.6);
+    expect(normalizeArrowOpacity(DEFAULT_ARROW_OPACITY)).toBe(0.6);
+    expect(normalizeArrowOpacity(0)).toBe(0.2);
+    expect(normalizeArrowOpacity(0.2)).toBe(0.2);
+    expect(normalizeArrowOpacity(2)).toBe(1);
+    expect(normalizeArrowOpacity(1)).toBe(1);
+    expect(normalizeArrowOpacity(0.637)).toBe(0.64);
+    expect(normalizeArrowOpacity(Number.NaN)).toBe(0.6);
+    expect(normalizeArrowOpacity(Number.POSITIVE_INFINITY)).toBe(0.6);
+    expect(normalizeArrowOpacity(Number.NEGATIVE_INFINITY)).toBe(0.6);
+  });
+
+  it('maps hue to the best-move arrow while preserving fixed What-If/threat colors', () => {
+    expect(arrowColorForHue(DEFAULT_ARROW_HUE)).toBe('#79c142');
+    expect(arrowColorForHue(94)).toBe('#79c142');
+    expect(arrowColorForHue(210)).toBe('#4282c1');
+    expect(arrowColorForHue(210, 'best')).toBe('#4282c1');
+    expect(arrowColorForHue(210, 'whatif')).toBe('#27c6bb');
+    expect(arrowColorForHue(210, 'threat')).toBe('#e85b52');
+    expect(arrowColorForHue(Number.NaN)).toBe('#79c142');
+  });
+});
+
+describe('TTS spoken text & GameSession/LocalTransport', () => {
+  it('formats SAN moves into natural spoken English', () => {
+    expect(sanToSpokenText('Nxf7+')).toBe('Knight takes f7, check');
+    expect(sanToSpokenText('O-O')).toBe('Castles kingside');
+    expect(sanToSpokenText('O-O-O')).toBe('Castles queenside');
+    expect(sanToSpokenText('e8=Q#')).toBe('e8, promotes to queen, checkmate');
+  });
+
+  it('plays Fool’s Mate cleanly through GameSession + LocalTransport', async () => {
+    const session = new GameSession('local-test', new LocalTransport());
+    await session.start();
+    expect(await session.submitMove('f2f3')).toBe(true);
+    expect(await session.submitMove('e7e5')).toBe(true);
+    expect(await session.submitMove('g2g4')).toBe(true);
+    expect(await session.submitMove('d8h4')).toBe(true);
+    const snap = session.getSnapshot();
+    expect(snap.status).toBe('checkmate');
+    expect(snap.winner).toBe('black');
+    expect(snap.moves).toHaveLength(4);
+    session.dispose();
+  });
+});
+
+function createSeededRng(seed: number): () => number {
+  let s = seed >>> 0;
+  return () => {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return s / 0x100000000;
+  };
+}
+
+const ALL_BANTER_TRIGGERS: BotBanterTrigger[] = [
+  'greeting',
+  'opening',
+  'capture',
+  'check',
+  'blunder',
+  'brilliant',
+  'quiet',
+  'botWin',
+  'playerWin',
+  'draw',
+];
+
+describe('Phase 2.1 Bots & BotTransport', () => {
+  it('defines 50 bots (10 per tier) in ascending Elo order with full banter and legal bookLines', async () => {
+    expect(BOT_ROSTER).toHaveLength(50);
+    expect(BOT_ROSTER[0]?.rating).toBe(250);
+    expect(BOT_ROSTER[BOT_ROSTER.length - 1]?.rating).toBe(3200);
+
+    for (const tier of BOT_TIERS) {
+      expect(BOT_ROSTER.filter((b) => b.tier === tier.id)).toHaveLength(10);
+    }
+
+    const ids = new Set(BOT_ROSTER.map((b) => b.id));
+    expect(ids.size).toBe(50);
+
+    for (let i = 1; i < BOT_ROSTER.length; i++) {
+      expect(BOT_ROSTER[i]!.rating).toBeGreaterThan(BOT_ROSTER[i - 1]!.rating);
+    }
+
+    for (const bot of BOT_ROSTER) {
+      for (const trigger of ALL_BANTER_TRIGGERS) {
+        expect(bot.banter[trigger]?.length ?? 0).toBeGreaterThan(0);
+      }
+      for (const line of bot.bookLines ?? []) {
+        const session = new GameSession(`book-${bot.id}`, new LocalTransport());
+        await session.start();
+        for (const uci of line) {
+          const ok = await session.submitMove(uci);
+          expect(ok, `Expected ${uci} in ${bot.id} book line [${line.join(' ')}] to be legal`).toBe(true);
+        }
+        session.dispose();
+      }
+    }
+  });
+
+  it('computes 3-star bot ratings, migrates legacy records, and aggregates tier/total stars', () => {
+    expect(computeBotWinStars(0, 0)).toBe(3);
+    expect(computeBotWinStars(1, 0)).toBe(2);
+    expect(computeBotWinStars(0, 2)).toBe(2);
+    expect(computeBotWinStars(1, 1)).toBe(2);
+    expect(computeBotWinStars(2, 1)).toBe(1);
+    expect(computeBotWinStars(3, 0)).toBe(1);
+    expect(computeBotWinStars(0, 5)).toBe(1);
+
+    expect(getBotBestStars(undefined)).toBe(0);
+    expect(getBotBestStars({ wins: 1, losses: 0, draws: 0, beatenFriendly: true, beatenChallenge: false })).toBe(2);
+    expect(getBotBestStars({ wins: 1, losses: 0, draws: 0, beatenFriendly: true, beatenChallenge: true })).toBe(3);
+    expect(getBotBestStars({ wins: 1, losses: 0, draws: 0, beatenFriendly: true, beatenChallenge: false, bestStars: 3 })).toBe(3);
+    expect(getBotBestStars({ wins: 1, losses: 0, draws: 0, beatenFriendly: true, beatenChallenge: false, bestStars: 1 })).toBe(1);
+
+    const stats = {
+      pip: { wins: 1, losses: 0, draws: 0, beatenFriendly: true, beatenChallenge: false, bestStars: 3 as const },
+      milo: { wins: 1, losses: 0, draws: 0, beatenFriendly: true, beatenChallenge: false, bestStars: 1 as const },
+      clara: { wins: 1, losses: 0, draws: 0, beatenFriendly: true, beatenChallenge: false },
+    };
+    expect(getBotTierStarSummary('beginner', stats)).toEqual({ earned: 4, max: 30, beaten: 2, total: 10 });
+    expect(getBotTierStarSummary('intermediate', stats)).toEqual({ earned: 2, max: 30, beaten: 1, total: 10 });
+    expect(getTotalBotStars(stats)).toEqual({ earned: 6, max: 150, beaten: 3, total: 50 });
+  });
+
+  it('returns legal opening book moves within bookDepth and null past it or off-book', () => {
+    const clara = getBotProfile('clara');
+    const startFen = getStartingFen();
+    const move1 = pickBookMove(clara, startFen, [], createSeededRng(42));
+    expect(move1).not.toBeNull();
+    expect(['e2e4', 'd2d4']).toContain(move1);
+
+    const offBook = pickBookMove(clara, startFen, ['h2h4'], createSeededRng(42));
+    expect(offBook).toBeNull();
+
+    const beyondDepth = pickBookMove(
+      clara,
+      'rnbqkbnr/pppp1ppp/8/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq - 1 2',
+      ['e2e4', 'e7e5', 'g1f3', 'b8c6', 'f1c4', 'f8c5'],
+      createSeededRng(42)
+    );
+    expect(beyondDepth).toBeNull();
+  });
+
+  it('selects top engine line for Apex, varies for Pip/Mateo, and falls back legally on empty lines', () => {
+    const startFen = getStartingFen();
+    const apex = getBotProfile('apex');
+    const pip = getBotProfile('pip');
+    const mateo = getBotProfile('mateo');
+
+    const lines: EngineLine[] = [
+      { multipv: 1, depth: 10, score: { type: 'cp', value: 40 }, pv: ['e2e4'] },
+      { multipv: 2, depth: 10, score: { type: 'cp', value: 20 }, pv: ['d2d4'] },
+      { multipv: 3, depth: 10, score: { type: 'cp', value: 5 }, pv: ['g1f3'] },
+      { multipv: 4, depth: 10, score: { type: 'cp', value: -20 }, pv: ['c2c4'] },
+    ];
+
+    const apexRng = createSeededRng(1);
+    for (let i = 0; i < 15; i++) {
+      expect(selectHumanizedMove(apex, startFen, lines, apexRng)).toBe('e2e4');
+    }
+
+    const mateoRng = createSeededRng(7);
+    const mateoMoves = new Set<string>();
+    for (let i = 0; i < 30; i++) {
+      mateoMoves.add(selectHumanizedMove(mateo, startFen, lines, mateoRng));
+    }
+    expect(mateoMoves.size).toBeGreaterThan(1);
+
+    const pipRng = createSeededRng(123);
+    const pipMoves = new Set<string>();
+    for (let i = 0; i < 30; i++) {
+      pipMoves.add(selectHumanizedMove(pip, startFen, lines, pipRng));
+    }
+    expect(pipMoves.size).toBeGreaterThan(2);
+
+    const fallback = selectHumanizedMove(apex, startFen, [], createSeededRng(1));
+    expect(fallback.length).toBeGreaterThanOrEqual(4);
+    expect(getLegalDests(startFen).get(fallback.slice(0, 2))).toContain(fallback.slice(2, 4));
+  });
+
+  it('plays automatically via BotTransport as Black and as White, and aborts cleanly on dispose', async () => {
+    const mockEngine = (replyUci: string): EngineAdapter => ({
+      id: 'mock',
+      label: 'Mock',
+      isMultiThreaded: false,
+      init: async () => {},
+      analyze: async (req) => ({
+        fen: req.fen,
+        depth: req.depth,
+        lines: [{ multipv: 1, depth: req.depth, score: { type: 'cp', value: 0 }, pv: [replyUci] }],
+      }),
+      stop: () => {},
+      dispose: () => {},
+    });
+
+    // Human as White → bot responds as Black
+    const botBlack = new HumanizedStockfishBot(getBotProfile('apex'), mockEngine('c7c5'), createSeededRng(1));
+    const sessionW = new GameSession(
+      'bot-test-w',
+      new BotTransport({ botColor: 'black', botEngine: botBlack, thinkDelayScale: 0 })
+    );
+    await sessionW.start();
+    expect(await sessionW.submitMove('e2e4')).toBe(true);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(sessionW.getSnapshot().moves.map((m) => m.uci)).toEqual(['e2e4', 'c7c5']);
+    sessionW.dispose();
+
+    // Human as Black → bot makes move 1 on start()
+    const botWhite = new HumanizedStockfishBot(getBotProfile('apex'), mockEngine('d2d4'), createSeededRng(2));
+    const sessionB = new GameSession(
+      'bot-test-b',
+      new BotTransport({ botColor: 'white', botEngine: botWhite, thinkDelayScale: 0 })
+    );
+    await sessionB.start();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(sessionB.getSnapshot().moves.map((m) => m.uci)).toEqual(['d2d4']);
+    sessionB.dispose();
+
+    // Dispose aborts in-flight search without emitting late moves
+    let lateResolve: ((val: EngineEvalResult) => void) | null = null;
+    const slowEngine: EngineAdapter = {
+      id: 'slow',
+      label: 'Slow',
+      isMultiThreaded: false,
+      init: async () => {},
+      analyze: (req) =>
+        new Promise((resolve, reject) => {
+          lateResolve = resolve;
+          req.signal?.addEventListener('abort', () => reject(new Error('Analysis cancelled')));
+        }),
+      stop: () => {},
+      dispose: () => {},
+    };
+    const slowBot = new HumanizedStockfishBot(getBotProfile('apex'), slowEngine, createSeededRng(3));
+    const sessionSlow = new GameSession(
+      'bot-test-abort',
+      new BotTransport({ botColor: 'white', botEngine: slowBot, thinkDelayScale: 0 })
+    );
+    await sessionSlow.start();
+    sessionSlow.dispose();
+    lateResolve?.({
+      fen: getStartingFen(),
+      depth: 10,
+      lines: [{ multipv: 1, depth: 10, score: { type: 'cp', value: 0 }, pv: ['e2e4'] }],
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(sessionSlow.getSnapshot().moves).toHaveLength(0);
+  });
+
+  it('normalizes castling UCI, handles resign(color), and detects threefold repetition draw', async () => {
+    // Castling e1g1 & e8g8
+    const castleSession = new GameSession('castle-test', new LocalTransport(), {
+      initialMoves: ['e2e4', 'e7e5', 'g1f3', 'b8c6', 'f1c4', 'f8c5'],
+    });
+    await castleSession.start();
+    expect(await castleSession.submitMove('e1g1')).toBe(true);
+    expect(await castleSession.submitMove('g8f6')).toBe(true);
+    expect(await castleSession.submitMove('d2d3')).toBe(true);
+    expect(await castleSession.submitMove('e8g8')).toBe(true);
+    const castleMoves = castleSession.getSnapshot().moves;
+    expect(castleMoves[6]?.uci).toBe('e1g1');
+    expect(castleMoves[6]?.san).toBe('O-O');
+    expect(castleMoves[9]?.uci).toBe('e8g8');
+    expect(castleMoves[9]?.san).toBe('O-O');
+    castleSession.dispose();
+
+    // resign('white') sets winner === 'black' even when it is Black's turn, and LocalTransport preserves winner
+    const resignSession = new GameSession('resign-test', new LocalTransport());
+    await resignSession.start();
+    await resignSession.submitMove('e2e4'); // now Black's turn
+    await resignSession.resign('white');
+    expect(resignSession.getSnapshot().status).toBe('resigned');
+    expect(resignSession.getSnapshot().winner).toBe('black');
+    resignSession.dispose();
+
+    // Threefold repetition → draw
+    const repSession = new GameSession('rep-test', new LocalTransport());
+    await repSession.start();
+    const cycle = ['g1f3', 'g8f6', 'f3g1', 'f6g8', 'g1f3', 'g8f6', 'f3g1', 'f6g8'];
+    for (const uci of cycle) {
+      expect(await repSession.submitMove(uci)).toBe(true);
+    }
+    expect(repSession.getSnapshot().status).toBe('draw');
+    repSession.dispose();
+  });
+});
+
+
+describe('Audit regression tests', () => {
+  it('guards NaN/Infinity in engine & accuracy helpers and avoids -0', () => {
+    expect(moveAccuracyFromWinLoss(Number.NaN)).toBe(0);
+    expect(aggregatePlayerAccuracy([Number.NaN, 90, 80])).toBeGreaterThan(80);
+    expect(evalToWinProbability({ type: 'cp', value: Number.NaN })).toBe(50);
+    expect(evalToBarPercent({ type: 'cp', value: Number.POSITIVE_INFINITY })).toBe(50);
+    expect(formatScore({ type: 'cp', value: Number.NaN })).toBe('—');
+    const line = parseUciInfoLine('info depth 12 multipv 1 score cp 0 pv e7e5', 'black');
+    expect(line).not.toBeNull();
+    expect(Object.is(line!.score.value, -0)).toBe(false);
+    expect(line!.score.value).toBe(0);
+  });
+
+  it('rejects odd-length TCN and invalid time controls', () => {
+    expect(() => decodeTcn('abc')).toThrow(/Invalid TCN length/);
+    expect(parseTimeControl('600+abc')).toBeUndefined();
+    expect(parseTimeControl('600+-5')).toBeUndefined();
+    expect(parseTimeControl('600+5')?.incrementSeconds).toBe(5);
+  });
+
+  it('handles MM:SS clk comments and en passant captures in applyMoveToFen', () => {
+    const pgn = '[Event "Test"]\n[Result "*"]\n\n1. e4 {[%clk 09:58]} d5 {[%clk 09:57.5]} *';
+    const g = parsePgnGame(pgn);
+    expect(g.moves[0]?.clockRemainingSec).toBe(598);
+    expect(g.moves[1]?.clockRemainingSec).toBe(597.5);
+    const epFen = 'rnbqkbnr/ppp1pppp/8/3pP3/8/8/PPPP1PPP/RNBQKBNR w KQkq d6 0 3';
+    const epRes = applyMoveToFen(epFen, 'e5', 'd6');
+    expect(epRes?.isCapture).toBe(true);
+  });
+
+  it('validates square coordinates case-insensitively and rejects malformed squares', () => {
+    expect(squareToBoardPoint('e4x', 'white')).toBeNull();
+    expect(squareToBoardPoint('E4', 'white')).not.toBeNull();
+    expect(buildBoardArrowGeometry({ orig: 'e4', dest: 'E4' }, 'white')).toBeNull();
+  });
+
+  it('handles edge SAN in TTS', () => {
+    expect(sanToSpokenText('e8Q+')).toContain('promotes to queen');
+    expect(sanToSpokenText('xe4')).toBe('Pawn takes e4');
+    expect(sanToSpokenText('Nbd2')).toBe('Knight on b to d2');
+  });
+
+  it('clamps non-finite/fractional bot stars safely', () => {
+    expect(getBotBestStars({ wins: 1, losses: 0, draws: 0, beatenFriendly: true, beatenChallenge: false, bestStars: 2.9 as 2 })).toBe(2);
+    expect(getBotBestStars({ wins: 1, losses: 0, draws: 0, beatenFriendly: false, beatenChallenge: false, bestStars: Number.NaN as 0 })).toBe(0);
+  });
+});
+
+describe('Review optimization helpers', () => {
+  it('normalizes FEN keys to the first 4 fields for deduplication', () => {
+    const a = 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1';
+    const b = 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 4 12';
+    expect(normalizeFenPositionKey(a)).toBe(normalizeFenPositionKey(b));
+    expect(normalizeFenPositionKey(a)).toBe('rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3');
+  });
+
+  it('detects checkmate, stalemate, insufficient material, forced moves, and pawn promotions', () => {
+    // Fool's mate (checkmate)
+    const mate = inspectPositionForReview('rnb1kbnr/pppp1ppp/8/4p3/6Pq/5P2/PPPPP2P/RNBQKBNR w KQkq - 1 3');
+    expect(mate.isTerminal).toBe(true);
+    expect(mate.isCheckmate).toBe(true);
+    expect(mate.isDraw).toBe(false);
+
+    // Classic stalemate: Black king on h8, White Q on f7, K on g6
+    const realStale = inspectPositionForReview('7k/5Q2/6K1/8/8/8/8/8 b - - 0 1');
+    expect(realStale.isTerminal).toBe(true);
+    expect(realStale.isDraw).toBe(true);
+    expect(realStale.isCheckmate).toBe(false);
+
+    // Insufficient material: K vs K
+    const insuff = inspectPositionForReview('4k3/8/8/8/8/8/8/4K3 w - - 0 1');
+    expect(insuff.isTerminal).toBe(true);
+    expect(insuff.isDraw).toBe(true);
+
+    // Single legal king move: Black king on a8 checked by White rook on a1, White king on b6 controls a7/b7
+    const forced = inspectPositionForReview('k7/8/1K6/8/8/8/8/R7 b - - 0 1');
+    expect(forced.isTerminal).toBe(false);
+    expect(forced.legalMoveCount).toBe(1);
+    expect(forced.singleLegalMoveUci).toBe('a8b8');
+
+    // Pure promotion with blocked king (only pawn on a7 can push to a8 -> 4 promotion choices, not forced)
+    const blockedPromo = inspectPositionForReview('8/P7/8/8/8/7k/6r1/7K w - - 0 1');
+    expect(blockedPromo.legalMoveCount).toBeGreaterThan(1);
+    expect(blockedPromo.singleLegalMoveUci).toBeUndefined();
+  });
+
+  it('derives forced position eval from the next ply and prepends the forced UCI move', () => {
+    const nextEval: EngineEvalResult = {
+      fen: '1k6/8/1K6/8/8/8/8/R7 w - - 1 2',
+      depth: 18,
+      lines: [{ multipv: 1, depth: 18, score: { type: 'mate', value: 1 }, pv: ['a1a8'] }],
+    };
+    const derived = deriveForcedPositionEval(nextEval, 'k7/8/1K6/8/8/8/8/R7 b - - 0 1', 'a8b8');
+    expect(derived.depth).toBe(18);
+    expect(derived.lines[0]?.score).toEqual({ type: 'mate', value: 1 });
+    expect(derived.lines[0]?.pv).toEqual(['a8b8', 'a1a8']);
+  });
+
+  it('flags MultiPV refinement only for strong non-book MultiPV=1 candidates', () => {
+    const g = parsePgnGame(SAMPLE_GAME_PGN);
+    const mv = g.moves[0]!;
+    const evalBefore: EngineEvalResult = {
+      fen: mv.fenBefore,
+      depth: 18,
+      lines: [{ multipv: 1, depth: 18, score: { type: 'cp', value: 30 }, pv: [mv.uci] }],
+    };
+
+    expect(
+      needsMultiPvRefinement({
+        move: mv,
+        evalBefore,
+        evalAfterScore: { type: 'cp', value: 25 },
+        isBook: false,
+      })
+    ).toBe(true);
+
+    // Book moves skipped
+    expect(
+      needsMultiPvRefinement({
+        move: mv,
+        evalBefore,
+        evalAfterScore: { type: 'cp', value: 25 },
+        isBook: true,
+      })
+    ).toBe(false);
+
+    // Already MultiPV >= 2 skipped
+    expect(
+      needsMultiPvRefinement({
+        move: mv,
+        evalBefore: {
+          ...evalBefore,
+          lines: [
+            evalBefore.lines[0]!,
+            { multipv: 2, depth: 18, score: { type: 'cp', value: 10 }, pv: ['d2d4'] },
+          ],
+        },
+        evalAfterScore: { type: 'cp', value: 25 },
+        isBook: false,
+      })
+    ).toBe(false);
+
+    // Clear blunder skipped
+    expect(
+      needsMultiPvRefinement({
+        move: mv,
+        evalBefore: {
+          ...evalBefore,
+          lines: [{ multipv: 1, depth: 18, score: { type: 'cp', value: 30 }, pv: ['d2d4'] }],
+        },
+        evalAfterScore: { type: 'cp', value: -400 },
+        isBook: false,
+      })
+    ).toBe(false);
+  });
+});
+
+describe('Puzzles & Opening Explorer core', () => {
+  it('validates 100% of PUZZLE_CATALOG FENs, legal move sequences, and mate finishes', () => {
+    expect(PUZZLE_CATALOG.length).toBeGreaterThanOrEqual(48);
+    const seen = new Set<string>();
+    const failures: string[] = [];
+
+    for (const p of PUZZLE_CATALOG) {
+      if (seen.has(p.id)) failures.push(`${p.id}: duplicate id`);
+      seen.add(p.id);
+      if (p.moves.length < 2 || p.moves.length % 2 !== 0) {
+        failures.push(`${p.id}: moves length must be even and >= 2 (got ${p.moves.length})`);
+        continue;
+      }
+      const setup = parseFen(p.fen);
+      if (!setup.isOk) {
+        failures.push(`${p.id}: invalid FEN (${p.fen})`);
+        continue;
+      }
+      const posRes = Chess.fromSetup(setup.value);
+      if (!posRes.isOk) {
+        failures.push(`${p.id}: illegal position (${p.fen})`);
+        continue;
+      }
+      const pos = posRes.value;
+      let ok = true;
+      for (let i = 0; i < p.moves.length; i++) {
+        const uci = p.moves[i]!;
+        let mv = parseUci(uci);
+        if (!mv || !pos.isLegal(mv)) {
+          failures.push(`${p.id}: illegal move[${i}] ${uci} in ${p.fen}`);
+          ok = false;
+          break;
+        }
+        pos.play(mv);
+      }
+      if (ok && p.themes.includes('mateIn1') && !pos.isCheckmate()) {
+        failures.push(`${p.id}: tagged mateIn1 but final position is not checkmate`);
+      }
+      if (ok && p.themes.includes('mateIn2') && p.moves.length < 4 && !pos.isCheckmate()) {
+        // mateIn2 setup puzzles with 2 plies should not falsely claim immediate mate
+      }
+    }
+
+    expect(failures).toEqual([]);
+  });
+
+  it('computes puzzle Elo updates, queue sorting, move validation, alternate mates, and review export', () => {
+    const win = updatePuzzleElo(1000, 1200, true);
+    expect(win.delta).toBeGreaterThan(10);
+    expect(win.nextRating).toBeGreaterThan(1000);
+
+    const loss = updatePuzzleElo(1000, 800, false);
+    expect(loss.delta).toBeLessThan(-10);
+    expect(loss.nextRating).toBeLessThan(1000);
+
+    const rush = buildRushPuzzleQueue(PUZZLE_CATALOG);
+    expect(rush[0]!.rating).toBeLessThanOrEqual(rush[rush.length - 1]!.rating);
+
+    const next = pickNextRatedPuzzle(PUZZLE_CATALOG, 600, ['pb-001'], 'mateIn1');
+    expect(next.themes).toContain('mateIn1');
+    expect(next.id).not.toBe('pb-001');
+
+    // Exact match on Scholar's mate
+    const scholars = PUZZLE_CATALOG.find((p) => p.id === 'pb-002')!;
+    const afterSetup = applyMoveToFen(scholars.fen, 'd7', 'd6')!;
+    const good = validatePuzzleMove(afterSetup.fen, scholars.moves[1]!, 'h5', 'f7');
+    expect(good.correct).toBe(true);
+    expect(good.isCheckmate).toBe(true);
+    const bad = validatePuzzleMove(afterSetup.fen, scholars.moves[1]!, 'h5', 'e2');
+    expect(bad.correct).toBe(false);
+
+    // Alternate immediate mate accepted on back-rank rook mate (Ra8# vs expected Rb8#)
+    const altMate = validatePuzzleMove('6k1/5ppp/8/8/8/8/5PPP/RR4K1 w - - 0 1', 'a1a8', 'b1', 'b8');
+    expect(altMate.correct).toBe(true);
+    expect(altMate.isAlternateMate).toBe(true);
+
+    const imported = puzzleToImportedGame(scholars);
+    expect(imported.moves).toHaveLength(2);
+    expect(imported.headers['ViewerColor']).toBe('white');
+  });
+
+  it('returns offline ECO continuations with valid UCIs from starting position and Caro-Kann', () => {
+    const start = getOfflineOpeningContinuations([], getStartingFen());
+    expect(start.moves.length).toBeGreaterThanOrEqual(4);
+    expect(start.moves.map((m) => m.san)).toContain('e4');
+    expect(start.moves.map((m) => m.san)).toContain('d4');
+    expect(start.moves.find((m) => m.san === 'e4')?.uci).toBe('e2e4');
+
+    const afterE4 = applyMoveToFen(getStartingFen(), 'e2', 'e4')!;
+    const afterC6 = applyMoveToFen(afterE4.fen, 'c7', 'c6')!;
+    const ck = getOfflineOpeningContinuations(['e4', 'c6'], afterC6.fen);
+    expect(ck.opening?.eco).toBe('B10');
+    expect(ck.moves.map((m) => m.san)).toContain('d4');
+  });
+
+  it('uses Project Brilliant HD as default piece set, keeps Brilliant Classic, and defaults to Classic Board AGPL-3.0+ sounds', () => {
+    expect(PIECE_SETS[0]?.id).toBe('brilliant-hd');
+    expect(PIECE_SETS.some((s) => s.id === 'brilliant-classic')).toBe(true);
+    expect(getPieceAssetUrl('brilliant-hd', 'wQ')).toBe('/pieces/brilliant-hd/wQ.webp');
+    expect(getPieceAssetUrl('brilliant-classic', 'bK')).toBe('/pieces/brilliant-classic/bK.svg');
+    expect(SOUND_PACKS[0]?.id).toBe('classic');
+    expect(SOUND_PACKS.every((p) => (p.id as string) !== 'standard' && (p.id as string) !== 'chesscom')).toBe(true);
+  });
+});
