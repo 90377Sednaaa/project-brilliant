@@ -778,6 +778,40 @@ body {
   animation: pb-dialog-exit 180ms var(--m3-ease-emphasized-accel) both;
 }
 
+/* Post-game result card: the evaluation bar swings back and forth before the
+   outcome is revealed, then the result content settles in. */
+@keyframes pb-eval-swing {
+  0% {
+    width: 16%;
+  }
+  50% {
+    width: 84%;
+  }
+  100% {
+    width: 16%;
+  }
+}
+
+.pb-eval-swing {
+  animation: pb-eval-swing 1.05s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+  will-change: width;
+}
+
+@keyframes pb-result-reveal {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.pb-result-reveal {
+  animation: pb-result-reveal 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
 @keyframes pb-drawer-out {
   from {
     transform: translateX(0);
@@ -791,14 +825,16 @@ body {
   animation: pb-drawer-out 220ms var(--m3-ease-emphasized-accel) both;
 }
 
+/* Opacity-only on purpose: these wrappers mount the Chessground board. A scale()
+   transform here makes Chessground measure the board while it is still shrunk,
+   which leaves every piece, the yellow last-move tiles and the board box a few
+   pixels off their real squares for the rest of the session. */
 @keyframes pb-m3-fade-through {
   from {
     opacity: 0;
-    transform: scale(0.985);
   }
   to {
     opacity: 1;
-    transform: scale(1);
   }
 }
 
@@ -1273,6 +1309,10 @@ body {
   .pb-confetti-piece,
   .pb-sparkle {
     display: none !important;
+  }
+  .pb-eval-swing {
+    animation: none !important;
+    width: 50% !important;
   }
   .pb-theme-card:hover,
   .pb-theme-card:active,

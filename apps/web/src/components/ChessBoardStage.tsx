@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Chessground } from 'chessground';
 import type { Api } from 'chessground/api';
 import type { Config } from 'chessground/config';
+import { renderResized, updateBounds } from 'chessground/render';
 import type { Key } from 'chessground/types';
 import {
   BOARD_THEME_MAP,
@@ -85,11 +86,14 @@ function squareToPercentPosition(
   const col = orientation === 'white' ? file : 7 - file;
   const row = orientation === 'white' ? 7 - rank : rank;
 
+  // Anchor the medallion's centre on the square's top-right corner so it sits on the
+  // tip of the corner (straddling it like Chess.com). On the board's outer edges the
+  // offset flips to keep the whole badge inside the board instead of clipping it.
   return {
     left: `${(col + 1) * 12.5}%`,
     top: `${row * 12.5}%`,
-    translateX: col === 7 ? '-92%' : '-72%',
-    translateY: row === 0 ? '-6%' : '-18%',
+    translateX: col === 7 ? '-100%' : '-50%',
+    translateY: row === 0 ? '0%' : '-50%',
   };
 }
 
@@ -221,6 +225,15 @@ export function ChessBoardStage({
       },
     });
     apiRef.current = api;
+    // Chessground snaps the board down to whole multiples of 8 device pixels, which
+    // can leave it a few pixels narrower than its wrapper on fractional-DPR phones.
+    // Centering the cg-container splits that hairline evenly instead of leaving a
+    // dark sliver on the right edge of a full-bleed mobile board.
+    const container = api.state.dom.elements.container;
+    if (container) {
+      container.style.left = '50%';
+      container.style.transform = 'translateX(-50%)';
+    }
     return () => {
       if (playTimerRef.current !== null) {
         window.clearTimeout(playTimerRef.current);
@@ -231,12 +244,14 @@ export function ChessBoardStage({
     };
   }, []);
 
-  // Track the real board box (cg-container) inside the wrapper.
+  // Track the real board box (cg-container) inside the wrapper and keep
+  // Chessground's absolute pixel positions in sync with the final layout.
   useEffect(() => {
     const wrap = wrapRef.current;
     const host = hostRef.current;
     if (!wrap || !host) return;
     let raf = 0;
+    let syncRaf = 0;
     let ro: ResizeObserver | null = null;
 
     const getBoardEl = () =>
@@ -244,7 +259,31 @@ export function ChessBoardStage({
       (host.querySelector('cg-board') as HTMLElement | null) ??
       host;
 
+    // Chessground positions every piece and square in absolute pixels measured from
+    // the board's bounding rect at init/resize. If that measurement happens while an
+    // ancestor is transformed (e.g. a scale-in view transition) or before layout
+    // settles, pieces and last-move tiles drift off their real squares for the rest
+    // of the session. Re-measure against the untransformed layout box and reposition.
+    const syncBoardToLayout = (): boolean => {
+      const api = apiRef.current;
+      if (!api) return false;
+      const wrapRect = wrap.getBoundingClientRect();
+      const layoutW = wrap.clientWidth;
+      const layoutH = wrap.clientHeight;
+      if (layoutW <= 0 || layoutH <= 0) return false;
+      // A scaled ancestor is still animating: wait for it to finish before measuring.
+      if (Math.abs(wrapRect.width - layoutW) > 0.5 || Math.abs(wrapRect.height - layoutH) > 0.5) {
+        return false;
+      }
+      updateBounds(api.state);
+      api.state.dom.bounds.clear();
+      renderResized(api.state);
+      return true;
+    };
+
     const measure = () => {
+      // Skip while an ancestor transform is active so the overlay box stays unscaled.
+      if (Math.abs(wrap.clientWidth - wrap.getBoundingClientRect().width) > 0.5) return;
       const target = getBoardEl();
       const wrapRect = wrap.getBoundingClientRect();
       const rect = target.getBoundingClientRect();
@@ -267,13 +306,29 @@ export function ChessBoardStage({
     };
     const schedule = () => {
       cancelAnimationFrame(raf);
-      raf = requestAnimationFrame(measure);
+      raf = requestAnimationFrame(() => {
+        syncBoardToLayout();
+        measure();
+      });
     };
 
-    measure();
+    // Retry until the board settles (layout ready and any ancestor animation finished).
+    const settleDeadline = performance.now() + 1500;
+    const settleLoop = () => {
+      if (syncBoardToLayout()) {
+        measure();
+        return;
+      }
+      if (performance.now() < settleDeadline) {
+        syncRaf = requestAnimationFrame(settleLoop);
+      }
+    };
+    settleLoop();
+
     // Chessground writes cg-container's size asynchronously after mount/resize.
     const t1 = window.setTimeout(schedule, 50);
     const t2 = window.setTimeout(schedule, 220);
+    const t3 = window.setTimeout(schedule, 420);
 
     if (typeof ResizeObserver !== 'undefined') {
       ro = new ResizeObserver(schedule);
@@ -287,8 +342,10 @@ export function ChessBoardStage({
     window.visualViewport?.addEventListener('resize', schedule);
     return () => {
       cancelAnimationFrame(raf);
+      cancelAnimationFrame(syncRaf);
       window.clearTimeout(t1);
       window.clearTimeout(t2);
+      window.clearTimeout(t3);
       ro?.disconnect();
       window.removeEventListener('resize', schedule);
       window.removeEventListener('orientationchange', schedule);
@@ -572,6 +629,10 @@ export function ChessBoardStage({
   const renderedHighlights = useMemo<string[]>(() => annotations.highlights, [annotations.highlights]);
 
   const badgePos = badge ? squareToPercentPosition(badge.square, orientation) : null;
+  // Board medallion scales with the square so it stays proportionate on phones
+  // (~21px on a 372px board) while staying 28px on a 64px desktop square.
+  const squarePx = boardBox ? boardBox.width / 8 : 0;
+  const badgeSizePx = squarePx > 0 ? Math.max(16, Math.min(28, Math.round(squarePx * 0.44))) : 28;
 
   return (
     <div
@@ -629,10 +690,10 @@ export function ChessBoardStage({
                 top: badgePos.top,
                 transform: `translate(${badgePos.translateX}, ${badgePos.translateY})`, 
               }}
-              className="pointer-events-none absolute z-20"
+              className="pointer-events-none absolute z-20 leading-none"
             >
-              <div className="pb-badge-pop">
-                <ClassificationBadge classification={badge.classification} size="md" />
+              <div className="pb-badge-pop flex">
+                <ClassificationBadge classification={badge.classification} sizePx={badgeSizePx} />
               </div>
             </div>
           )}

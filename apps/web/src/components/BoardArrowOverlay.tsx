@@ -108,22 +108,27 @@ export function BoardArrowOverlay({
           {geometries.map((geo) => {
             const color = arrowColorForHue(arrowHue, geo.brush);
             return (
-              <g key={`${geo.brush}:${geo.shaftPath}`} opacity={resolvedArrowOpacity} className="pb-arrow-in">
-                <path
-                  d={geo.shaftPath}
-                  fill="none"
-                  stroke={color}
-                  strokeWidth="20"
-                  strokeLinecap="butt"
-                  strokeLinejoin="miter"
-                />
-                <path
-                  d={geo.headPath}
-                  fill={color}
-                  stroke={color}
-                  strokeWidth="3"
-                  strokeLinejoin="round"
-                />
+              // Outer group carries the user's Arrow intensity; the entrance
+              // animation lives on an inner group so its opacity keyframes
+              // cannot override the intensity attribute.
+              <g key={`${geo.brush}:${geo.shaftPath}`} opacity={resolvedArrowOpacity}>
+                <g className="pb-arrow-in">
+                  <path
+                    d={geo.shaftPath}
+                    fill="none"
+                    stroke={color}
+                    strokeWidth="20"
+                    strokeLinecap="butt"
+                    strokeLinejoin="miter"
+                  />
+                  <path
+                    d={geo.headPath}
+                    fill={color}
+                    stroke={color}
+                    strokeWidth="3"
+                    strokeLinejoin="round"
+                  />
+                </g>
               </g>
             );
           })}

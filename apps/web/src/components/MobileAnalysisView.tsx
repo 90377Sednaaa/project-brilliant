@@ -122,8 +122,28 @@ export function MobileAnalysisView({
 }: MobileAnalysisViewProps) {
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [summaryOpen, setSummaryOpen] = useState(false);
+  const [boardPx, setBoardPx] = useState<number | null>(null);
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const activeRef = useRef<HTMLButtonElement | null>(null);
+  const boardSlotRef = useRef<HTMLDivElement | null>(null);
+
+  // Match Chessground's whole-device-pixel 8-step snapping so the board fills its
+  // slot edge-to-edge and stays centered instead of leaving a sliver on the right.
+  useEffect(() => {
+    const el = boardSlotRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const compute = () => {
+      const w = el.clientWidth;
+      if (w <= 0) return;
+      const dpr = window.devicePixelRatio || 1;
+      const snapped = (Math.floor((w * dpr) / 8) * 8) / dpr;
+      setBoardPx(Math.round((snapped + 0.01) * 1000) / 1000);
+    };
+    compute();
+    const ro = new ResizeObserver(compute);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   useEffect(() => {
     if ((!review || reviewing) && summaryOpen) setSummaryOpen(false);
@@ -273,12 +293,18 @@ export function MobileAnalysisView({
 
       {/* 4. Full-Width Square Chessboard */}
       <div
+        ref={boardSlotRef}
         className="mx-auto w-full shrink-0"
         style={{
           maxWidth: `min(100vw, calc(100dvh - ${chromeOffset}px - env(safe-area-inset-top) - env(safe-area-inset-bottom)))`,
         }}
       >
-        <div className="pb-play-stage aspect-square w-full">{board}</div>
+        <div
+          className="pb-play-stage mx-auto aspect-square"
+          style={boardPx ? { width: `${boardPx}px`, height: `${boardPx}px` } : { width: '100%' }}
+        >
+          {board}
+        </div>
       </div>
 
       {/* 5. Centered Opening Name Strip (28px) */}

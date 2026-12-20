@@ -169,8 +169,10 @@ export function MobileReviewPlayer({
   const longPressTimerRef = useRef<number | null>(null);
   const longPressFiredRef = useRef(false);
 
-  // Snap board size to an exact multiple of 8 so Chessground's cg-container and the
-  // adjacent 12px slim EvalBar stay pixel-flush with zero overhang or gap.
+  // Snap the board slot to the same grid Chessground uses (whole multiples of 8
+  // *device* pixels) plus a 0.01px hairline so Chessground's own floor() lands on
+  // the exact same multiple despite floating-point round-trips. That keeps the
+  // cg-container pixel-flush with the 12px slim EvalBar at every DPR.
   useEffect(() => {
     const el = stageContainerRef.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
@@ -180,7 +182,9 @@ export function MobileReviewPlayer({
       const availW = el.clientWidth - evalWidth;
       const availH = el.clientHeight - chromeHeight;
       const raw = Math.max(200, Math.min(availW, availH));
-      setBoardPx(Math.floor(raw / 8) * 8);
+      const dpr = window.devicePixelRatio || 1;
+      const snapped = (Math.floor((raw * dpr) / 8) * 8) / dpr;
+      setBoardPx(Math.round((snapped + 0.01) * 1000) / 1000);
     };
     compute();
     const ro = new ResizeObserver(compute);
@@ -189,7 +193,8 @@ export function MobileReviewPlayer({
   }, [evalBar, topPlayerBar, bottomPlayerBar]);
 
   // Observe Chessground's actual rendered cg-container height so the slim EvalBar
-  // matches rank 8 top and rank 1 bottom down to the exact pixel.
+  // matches rank 8 top and rank 1 bottom down to the exact pixel. Only the height
+  // feeds back into layout — resizing the stage from this would create a loop.
   useEffect(() => {
     const wrap = boardStageRef.current;
     if (!wrap || typeof ResizeObserver === 'undefined') return;
@@ -198,8 +203,10 @@ export function MobileReviewPlayer({
     const measure = () => {
       const cg = wrap.querySelector('cg-container');
       if (!cg) return;
-      const h = Math.round(cg.getBoundingClientRect().height);
-      if (h > 0) setCgHeight(h);
+      const rect = cg.getBoundingClientRect();
+      const height = Math.round(rect.height * 100) / 100;
+      if (height <= 0) return;
+      setCgHeight((prev) => (prev !== null && Math.abs(prev - height) < 0.01 ? prev : height));
     };
     const scheduleMeasure = () => {
       if (rafId !== null) window.cancelAnimationFrame(rafId);
@@ -497,7 +504,13 @@ export function MobileReviewPlayer({
             {evalBar && (
               <div
                 className="shrink-0 overflow-hidden"
-                style={cgHeight ? { height: `${cgHeight}px` } : boardPx ? { height: `${boardPx}px` } : undefined}
+                style={
+                  cgHeight
+                    ? { height: `${cgHeight}px` }
+                    : boardPx
+                      ? { height: `${boardPx}px` }
+                      : undefined
+                }
               >
                 {evalBar}
               </div>

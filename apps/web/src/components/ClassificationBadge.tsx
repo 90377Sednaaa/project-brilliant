@@ -6,6 +6,8 @@ import { CLASSIFICATION_META, type MoveClassification } from '@project-brilliant
 interface ClassificationBadgeProps {
   classification: MoveClassification;
   size?: 'sm' | 'md' | 'lg';
+  /** Explicit pixel size (overrides `size`) — used for board badges that scale with the square. */
+  sizePx?: number;
   className?: string;
   animate?: boolean;
 }
@@ -17,16 +19,16 @@ const SIZE_PX = {
 } as const;
 
 const BADGE_FILE: Record<MoveClassification, string> = {
-  brilliant: 'brilliant',
-  great: 'great',
-  best: 'best',
-  excellent: 'excellent',
-  good: 'good',
-  book: 'book',
-  inaccuracy: 'inaccuracy',
-  mistake: 'mistake',
-  miss: 'miss',
-  blunder: 'blunder',
+  brilliant: 'brilliant.svg',
+  great: 'great.svg',
+  best: 'best.svg',
+  excellent: 'excellent.png',
+  good: 'good.svg',
+  book: 'book.svg',
+  inaccuracy: 'inaccuracy.svg',
+  mistake: 'mistake.svg',
+  miss: 'miss.svg',
+  blunder: 'blunder.svg',
 };
 
 /**
@@ -36,12 +38,13 @@ const BADGE_FILE: Record<MoveClassification, string> = {
 export function ClassificationBadge({
   classification,
   size = 'md',
+  sizePx,
   className = '',
   animate = false,
 }: ClassificationBadgeProps) {
   const [failed, setFailed] = useState(false);
   const meta = CLASSIFICATION_META[classification];
-  const boxPx = SIZE_PX[size];
+  const boxPx = sizePx ?? SIZE_PX[size];
 
   return (
     <span
@@ -65,7 +68,7 @@ export function ClassificationBadge({
         </span>
       ) : (
         <img
-          src={`/badges/${BADGE_FILE[classification]}.svg`}
+          src={`/badges/${BADGE_FILE[classification]}`}
           alt=""
           aria-hidden="true"
           width={boxPx}

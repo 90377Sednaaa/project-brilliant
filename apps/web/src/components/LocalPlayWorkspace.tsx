@@ -112,6 +112,9 @@ type BotStage = 'select' | 'playing';
 
 const NEUTRAL_SCORE: EngineScore = { type: 'cp', value: 0 };
 
+/** Keep the final position unobstructed for a beat before the result card appears. */
+const RESULT_CARD_DELAY_MS = 1600;
+
 const ROLE_TO_CODE: Record<Exclude<PieceRole, 'king'>, string> = {
   pawn: 'P',
   knight: 'N',
@@ -505,18 +508,8 @@ export function LocalPlayWorkspace({
   const [premoveResetKey, setPremoveResetKey] = useState(0);
   const [resultDismissed, setResultDismissed] = useState(false);
   const [resignOpen, setResignOpen] = useState(false);
-  const [isAudioMuted, setIsAudioMuted] = useState(() => audioEngine.getPack() === 'muted');
-  const lastNonMutedPackRef = useRef(audioEngine.getPack() === 'muted' ? 'classic' : audioEngine.getPack());
-  const handleToggleAudioMute = useCallback(() => {
-    if (audioEngine.getPack() === 'muted') {
-      audioEngine.setPack(lastNonMutedPackRef.current);
-      setIsAudioMuted(false);
-    } else {
-      lastNonMutedPackRef.current = audioEngine.getPack();
-      audioEngine.setPack('muted');
-      setIsAudioMuted(true);
-    }
-  }, []);
+  /** True once the end-of-game board has been shown long enough for the result card. */
+  const [resultReady, setResultReady] = useState(false);
 
   const hintEngineRef = useRef<StockfishWasmEngine | null>(null);
   const hintAbortRef = useRef<AbortController | null>(null);
@@ -1361,6 +1354,22 @@ export function LocalPlayWorkspace({
     bottomColor === 'white' ? Math.max(0, liveMaterialDiff) : Math.max(0, -liveMaterialDiff);
 
   const gameOverSummary = buildGameOverSummary(snap, isBotPlaying, humanColor, selectedBot.name);
+  const gameOverKey = gameOverSummary
+    ? `${snap.id}:${gameOverSummary.title}:${gameOverSummary.reason}`
+    : null;
+
+  // Delay the result card so the player can see how the game actually ended
+  // (the checkmated king, the final position) before the modal covers the board.
+  useEffect(() => {
+    if (!gameOverKey) {
+      setResultReady(false);
+      return;
+    }
+    setResultReady(false);
+    const timer = window.setTimeout(() => setResultReady(true), RESULT_CARD_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [gameOverKey]);
+
   const gameOverStats = gameOverSummary
     ? estimateGameStats(
         parsedMoves,
@@ -1370,8 +1379,10 @@ export function LocalPlayWorkspace({
         prevEvalByPlyRef.current
       )
     : null;
-  const showGameOverCard = gameOverSummary !== null && !resultDismissed && viewPly === null;
-  const showGameOverReopen = gameOverSummary !== null && (resultDismissed || viewPly !== null);
+  const showGameOverCard =
+    gameOverSummary !== null && resultReady && !resultDismissed && viewPly === null;
+  const showGameOverReopen =
+    gameOverSummary !== null && (resultDismissed || viewPly !== null) && (resultReady || viewPly !== null);
   const resultLabel = gameOverSummary
     ? `${gameOverSummary.title} · ${gameOverSummary.reason}`
     : null;
@@ -1446,8 +1457,6 @@ export function LocalPlayWorkspace({
         onPlayBots={playMode === 'local' ? () => handleChangePlayMode('bots') : undefined}
         onDismiss={() => setResultDismissed(true)}
         onShare={snap.moves.length > 0 ? handleSharePgn : undefined}
-        isMuted={isAudioMuted}
-        onToggleMute={handleToggleAudioMute}
         avatar={resultAvatar}
         coachGender={coachGender}
       />
