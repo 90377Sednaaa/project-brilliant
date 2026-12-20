@@ -89,6 +89,10 @@ interface LocalPlayWorkspaceProps {
   onGameFinished?: (game: ImportedGame) => void;
   onExit: () => void;
   onOpenSettings: () => void;
+  /** The app shell already draws the mobile top bar; hide the picker's own header. */
+  hideMobileHeader?: boolean;
+  /** Reports whether the mobile workspace is showing an immersive match (hides app chrome). */
+  onImmersiveChange?: (immersive: boolean) => void;
 }
 
 interface PendingPromotion {
@@ -445,6 +449,8 @@ export function LocalPlayWorkspace({
   onGameFinished,
   onExit,
   onOpenSettings,
+  hideMobileHeader = false,
+  onImmersiveChange,
 }: LocalPlayWorkspaceProps) {
   const coachGender = resolveCoachGender(prefs);
   const isMobile = useIsMobile();
@@ -465,6 +471,19 @@ export function LocalPlayWorkspace({
   const isBotSelect = playMode === 'bots' && botStage === 'select';
   const isChallengeMode = isBotPlaying && assistMode === 'challenge';
   const showEvalBar = !isChallengeMode && !isBotSelect;
+
+  // On phones, the bot picker sits inside the app shell (header + tab bar); an
+  // active match or Pass & Play takes over the whole screen (immersive).
+  const mobileImmersive = isMobile && !isBotSelect;
+  useEffect(() => {
+    onImmersiveChange?.(mobileImmersive);
+  }, [mobileImmersive, onImmersiveChange]);
+  useEffect(
+    () => () => {
+      onImmersiveChange?.(false);
+    },
+    [onImmersiveChange]
+  );
 
   const sessionRef = useRef<GameSession | null>(null);
   const [snap, setSnap] = useState<GameSessionSnapshot>(EMPTY_SNAPSHOT);
@@ -1482,7 +1501,8 @@ export function LocalPlayWorkspace({
   if (isMobile) {
     if (isBotSelect) {
       return (
-        <div key="mobile-bot-picker" className="pb-view-enter flex h-dvh w-full flex-col overflow-hidden bg-[#262421] md:hidden">
+        <div key="mobile-bot-picker" className="pb-view-enter flex h-full min-h-0 w-full flex-1 flex-col overflow-hidden bg-[#262421] md:hidden">
+          {!hideMobileHeader && (
           <header className="flex min-h-[48px] shrink-0 items-center justify-between border-b border-white/8 bg-[#22211f] px-2.5 pt-[env(safe-area-inset-top)]">
             <button
               type="button"
@@ -1505,6 +1525,7 @@ export function LocalPlayWorkspace({
               <SettingsIcon size={21} />
             </button>
           </header>
+          )}
           <BotPickerPanel
             playMode={playMode}
             onChangePlayMode={handleChangePlayMode}
@@ -1541,7 +1562,7 @@ export function LocalPlayWorkspace({
       bottomColor === 'white' ? Math.max(0, materialDiff) : Math.max(0, -materialDiff);
 
     return (
-      <div key="mobile-active-match" className="pb-view-enter flex h-dvh w-full flex-col overflow-hidden bg-transparent md:hidden">
+      <div key="mobile-active-match" className="pb-view-enter flex h-full min-h-0 w-full flex-1 flex-col overflow-hidden bg-transparent md:hidden">
         {resignDialog}
         {/* Mobile top bar */}
         <header className="flex min-h-[48px] shrink-0 items-center justify-between border-b border-white/8 bg-[#22211f] px-2 pt-[env(safe-area-inset-top)]">

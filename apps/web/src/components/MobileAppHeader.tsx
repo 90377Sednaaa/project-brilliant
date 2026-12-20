@@ -1,0 +1,83 @@
+'use client';
+
+import React from 'react';
+import { BrilliantLogo } from './BrilliantLogo';
+import { BackIcon } from './NavIcons';
+
+interface MobileAppHeaderProps {
+  title: string;
+  /** Optional leading icon rendered right before the title (e.g. Analysis glyph). */
+  titleIcon?: React.ReactNode;
+  /** Pushed-page mode: shows a back chevron instead of the brand mark. */
+  onBack?: () => void;
+  /** Accessible label for the back button. */
+  backLabel?: string;
+  /** Right-aligned action buttons (settings gear, analysis, depth chip…). */
+  right?: React.ReactNode;
+}
+
+/**
+ * Native-style mobile app bar: left-aligned brand mark + title on top-level tabs,
+ * or a back chevron + title on pushed pages (More destinations). Replaces the old
+ * hamburger + centered-logo website header.
+ */
+export function MobileAppHeader({
+  title,
+  titleIcon,
+  onBack,
+  backLabel = 'Go back',
+  right,
+}: MobileAppHeaderProps) {
+  return (
+    <header className="shrink-0 border-b border-white/8 bg-[#22211f] pt-[env(safe-area-inset-top)] md:hidden">
+      <div className="flex h-[52px] items-center justify-between gap-2 pl-3 pr-1.5">
+        <div className="flex min-w-0 flex-1 items-center gap-2.5">
+          {onBack ? (
+            <button
+              type="button"
+              onClick={onBack}
+              aria-label={backLabel}
+              className="pb-press -ml-1.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-ink active:bg-white/10"
+            >
+              <BackIcon size={22} />
+            </button>
+          ) : (
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center">
+              <BrilliantLogo size={26} compact />
+            </span>
+          )}
+          <h1 className="flex min-w-0 items-center gap-1.5 truncate text-[19px] font-extrabold leading-none tracking-[-0.02em] text-ink">
+            {titleIcon}
+            <span className="truncate">{title}</span>
+          </h1>
+        </div>
+        {right ? <div className="flex shrink-0 items-center gap-0.5">{right}</div> : null}
+      </div>
+    </header>
+  );
+}
+
+/** 40px round icon button used for header actions. */
+export function MobileHeaderAction({
+  label,
+  onClick,
+  children,
+  title,
+}: {
+  label: string;
+  onClick: () => void;
+  children: React.ReactNode;
+  title?: string;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={label}
+      title={title ?? label}
+      className="pb-press relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-ink-muted active:bg-white/10 active:text-ink"
+    >
+      {children}
+    </button>
+  );
+}

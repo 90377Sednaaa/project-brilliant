@@ -69,7 +69,7 @@ Import a Chess.com or Lichess game (or paste PGN/FEN offline), review turning po
 - **10 board themes** (`Classic Green`, `Walnut`, `Slate Blue`, `Icy Sea`, `Newspaper`, `Tournament Dark`, `Marble`, `Dusk Purple`, `Coral Sand`, `Obsidian`) + custom square color pickers.
 - **7 piece sets:** `Project Brilliant` (`brilliant-hd`, default HD WebP), `Brilliant Classic` (`CC BY-SA`), `Chessnut` (`Apache-2.0`), `Merida` (`GPL-2.0+`), `Spatial` (`MIT`), `Fantasy` (`MIT`), and `Pirouetti` (`AGPL-3.0+`).
 - **Open-licensed audio + Custom Sound Pack Import:** Bundled **Classic Board** (default, `AGPL-3.0+`) and **Concert Piano** (`AGPL-3.0+`) recorded sound packs, plus **Muted** and an offline IndexedDB importer (**Themes & Audio → Import Custom Sound Pack**) to load your own `.mp3`/`.ogg`/`.wav` cue files or folders locally.
-- **Mobile-first Material 3 native UX:** Locked desktop board geometry across Review, Play, Puzzles, and Openings; centered mobile `Play` navigation tab; draggable M3 bottom sheets and swipeable drawer; zero-scroll `100dvh` board screens; safe-area insets; and static export (`output: 'export'`) packaged for Android with Capacitor 9 (`apps/web/android`).
+- **Mobile-first Material 3 native UX:** Locked desktop board geometry across Review, Play, Puzzles, and Openings; native phone shell with a `52px` app bar (`MobileAppHeader`), an in-flow 5-tab bottom bar (`Review`, `Puzzles`, `Play`, `Openings`, `More` — `MobileTabBar`), and a `More` hub sheet (`MobileMoreSheet`) hosting Import, History, Themes and Settings; immersive full-screen Play matches and Game Review; draggable M3 bottom sheets; zero-scroll board screens; safe-area insets; and static export (`output: 'export'`) packaged for Android with Capacitor 9 (`apps/web/android`).
 
 ---
 

@@ -18,7 +18,7 @@ import {
   type MoveClassification,
   type PromotionPiece,
 } from '@project-brilliant/chess-core';
-import { Cpu, Loader2, Menu, Search } from 'lucide-react';
+import { Cpu, Loader2, Search } from 'lucide-react';
 import { audioEngine } from '@/lib/audio-engine';
 import { StockfishWasmEngine, runClientGameReview, type ReviewProgress } from '@/lib/stockfish-engine';
 import {
@@ -44,14 +44,15 @@ import { HistoryPage } from './HistoryPage';
 import { ImportHub } from './ImportHub';
 import { LocalPlayWorkspace } from './LocalPlayWorkspace';
 import { MobileAnalysisView } from './MobileAnalysisView';
-import { MobileNavDrawer } from './MobileNavDrawer';
+import { MobileAppHeader, MobileHeaderAction } from './MobileAppHeader';
+import { MobileMoreSheet, type MoreDestination } from './MobileMoreSheet';
 import { MobileReviewPlayer } from './MobileReviewPlayer';
 import { MobileReviewSummary } from './MobileReviewSummary';
+import { MobileTabBar, type MobileTabId } from './MobileTabBar';
 import { MoveList } from './MoveList';
 import { OpeningExplorerWorkspace } from './OpeningExplorerWorkspace';
 import { PuzzleWorkspace } from './PuzzleWorkspace';
 import {
-  BackIcon,
   CloseIcon,
   FirstIcon,
   FlipBoardIcon,
@@ -76,6 +77,9 @@ import { SettingsPanel } from './SettingsPanel';
 import { ThemeCustomizer } from './ThemeCustomizer';
 
 type ViewId = 'review' | 'play' | 'puzzles' | 'openings' | 'import' | 'history' | 'themes' | 'settings';
+
+/** Secondary destinations that live behind the bottom-bar "More" tab. */
+const MORE_VIEWS: ReadonlySet<ViewId> = new Set<ViewId>(['import', 'history', 'themes', 'settings']);
 
 const STARTING_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 
@@ -138,7 +142,11 @@ export function BrilliantApp() {
 
   const [pendingPromotion, setPendingPromotion] = useState<PendingPromotion | null>(null);
   const [boardSyncNonce, setBoardSyncNonce] = useState(0);
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [moreSheetOpen, setMoreSheetOpen] = useState(false);
+  /** Primary tab to return to when backing out of a More destination. */
+  const [moreReturnView, setMoreReturnView] = useState<ViewId>('review');
+  /** True while Play is showing an active match (hides the bottom tab bar). */
+  const [playImmersive, setPlayImmersive] = useState(false);
   const [summaryExpanded, setSummaryExpanded] = useState(false);
   const [shareCopied, setShareCopied] = useState(false);
 
@@ -253,23 +261,25 @@ export function BrilliantApp() {
       setIsPlayingAuto(false);
       stopSpeak();
       setPendingPromotion(null);
-      setMobileMenuOpen(false);
+      setMoreSheetOpen(false);
       setView(next);
     },
     [stopSpeak]
   );
 
-  // Auto-close mobile drawer if viewport resizes into desktop breakpoint.
-  useEffect(() => {
-    if (!mobileMenuOpen) return;
-    const mq = window.matchMedia('(min-width: 768px)');
-    const onChange = (e: MediaQueryListEvent) => {
-      if (e.matches) setMobileMenuOpen(false);
-    };
-    if (mq.matches) setMobileMenuOpen(false);
-    mq.addEventListener('change', onChange);
-    return () => mq.removeEventListener('change', onChange);
-  }, [mobileMenuOpen]);
+  // Push a More destination while remembering which primary tab to return to.
+  const openMorePage = useCallback(
+    (target: MoreDestination) => {
+      setMoreSheetOpen(false);
+      setMoreReturnView((prev) => (MORE_VIEWS.has(view) ? prev : view));
+      navigateTo(target);
+    },
+    [view, navigateTo]
+  );
+
+  const handleMoreBack = useCallback(() => {
+    navigateTo(moreReturnView);
+  }, [moreReturnView, navigateTo]);
 
   const cancelPromotion = useCallback(() => {
     setPendingPromotion(null);
@@ -868,14 +878,10 @@ export function BrilliantApp() {
     { id: 'settings', label: 'Settings', icon: <SettingsIcon size={29} /> },
   ];
 
-  // Mobile bottom bar uses 5 spacious tabs with Play centered in the middle slot (3 of 5).
-  const mobileBottomNavItems: Array<{ id: ViewId; label: string; icon: React.ReactNode }> = [
-    { id: 'review', label: 'Review', icon: <ReviewIcon size={27} /> },
-    { id: 'puzzles', label: 'Puzzles', icon: <PuzzleIcon size={27} /> },
-    { id: 'play', label: 'Play', icon: <PlayIcon size={31} /> },
-    { id: 'openings', label: 'Openings', icon: <OpeningsIcon size={27} /> },
-    { id: 'import', label: 'Import', icon: <ImportIcon size={27} /> },
-  ];
+  // Mobile bottom tab bar: four primary destinations + "More" hub.
+  const isMoreView = MORE_VIEWS.has(view);
+  const showMobileTabBar = view === 'play' ? !playImmersive : true;
+  const activeMobileTab: MobileTabId = isMoreView ? 'more' : (view as MobileTabId);
 
   const handleLoadSampleGame = useCallback(() => {
     const sample = parsePgnGame(SAMPLE_GAME_PGN, { source: 'sample' });
@@ -1008,9 +1014,11 @@ export function BrilliantApp() {
   return (
     <div
       className={`flex flex-col md:flex-row bg-transparent text-ink ${
-        (view === 'review' || view === 'puzzles' || view === 'openings') && isCompact
-          ? 'h-[100dvh] overflow-hidden'
-          : 'min-h-dvh'
+        view === 'play'
+          ? 'h-[100dvh] overflow-hidden md:h-auto md:min-h-dvh md:overflow-visible'
+          : isCompact
+            ? 'h-[100dvh] overflow-hidden'
+            : 'min-h-dvh'
       }`}
     >
       {/* Desktop Left Navigation Rail (Chess.com-style primary top, utilities bottom) */}
@@ -1082,137 +1090,83 @@ export function BrilliantApp() {
         </nav>
       </aside>
 
-      {/* Mobile Header — Chess.com-native 48px bar with consistent BrilliantLogo */}
-      {view !== 'play' && (
-      <header className="sticky top-0 z-30 border-b border-white/8 bg-[#22211f] pt-[env(safe-area-inset-top)] md:hidden">
-        <div className="relative flex h-12 items-center justify-between px-1.5">
-          {/* Left slot */}
-          {view === 'review' && game && mobileSubMode === 'analysis' ? (
-            <button
-              type="button"
-              onClick={() => setMobileSubMode('game-review')}
-              aria-label="Back to Game Review"
-              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[8px] text-ink-muted transition-colors hover:bg-white/[0.06] hover:text-ink"
-            >
-              <BackIcon size={22} />
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setMobileMenuOpen(true)}
-              aria-label="Open navigation menu"
-              aria-expanded={mobileMenuOpen}
-              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[8px] text-ink-muted transition-colors hover:bg-white/[0.06] hover:text-ink"
-            >
-              <Menu size={22} />
-            </button>
-          )}
-
-          {/* True centered brand + title */}
-          <div className="pointer-events-none absolute inset-x-0 flex items-center justify-center px-[76px]">
-            <span className="inline-flex max-w-full items-center gap-1.5">
-              <BrilliantLogo size={22} compact />
-              {view === 'review' ? (
-                reviewing ? (
-                  <span className="truncate text-[16px] font-extrabold tracking-[-0.015em] text-ink">
-                    Reviewing…
-                  </span>
-                ) : game && mobileSubMode === 'analysis' ? (
-                  <span className="inline-flex items-center gap-1 truncate text-[16px] font-extrabold tracking-[-0.015em] text-ink">
-                    <Search size={15} className="shrink-0 text-[#5ba3e0]" strokeWidth={2.5} aria-hidden="true" />
-                    <span>Analysis</span>
-                  </span>
-                ) : (
-                  <span className="truncate text-[16px] font-extrabold tracking-[-0.015em] text-ink">
-                    Game Review
-                  </span>
-                )
+      {/* Mobile App Bar — brand + left-aligned title on tabs, back chevron on pushed pages */}
+      {(view !== 'play' || !playImmersive) && (
+        <MobileAppHeader
+          title={
+            view === 'review'
+              ? reviewing
+                ? 'Reviewing…'
+                : game && mobileSubMode === 'analysis'
+                  ? 'Analysis'
+                  : 'Game Review'
+              : mobileTitle
+          }
+          titleIcon={
+            view === 'review' && game && !reviewing && mobileSubMode === 'analysis' ? (
+              <Search size={17} className="shrink-0 text-[#5ba3e0]" strokeWidth={2.5} aria-hidden="true" />
+            ) : undefined
+          }
+          onBack={
+            view === 'review' && game && mobileSubMode === 'analysis'
+              ? () => setMobileSubMode('game-review')
+              : isMoreView
+                ? handleMoreBack
+                : undefined
+          }
+          backLabel={
+            view === 'review' && game && mobileSubMode === 'analysis'
+              ? 'Back to Game Review'
+              : 'Go back'
+          }
+          right={
+            view === 'review' ? (
+              reviewing ? undefined : !game ? (
+                <MobileHeaderAction label="Open settings" onClick={() => openMorePage('settings')}>
+                  <SettingsIcon size={21} />
+                </MobileHeaderAction>
+              ) : mobileSubMode === 'game-review' ? (
+                <>
+                  <MobileHeaderAction label="Switch to Analysis" onClick={() => setMobileSubMode('analysis')}>
+                    <Search size={20} strokeWidth={2.3} />
+                  </MobileHeaderAction>
+                  <MobileHeaderAction label="Open settings" onClick={() => openMorePage('settings')}>
+                    <SettingsIcon size={21} />
+                  </MobileHeaderAction>
+                </>
               ) : (
-                <span className="truncate text-[15px] font-extrabold tracking-[-0.01em] text-ink">
-                  {mobileTitle}
-                </span>
-              )}
-            </span>
-          </div>
-
-          {/* Right slot */}
-          {view === 'review' ? (
-            reviewing ? (
-              <span className="h-11 w-11 shrink-0" aria-hidden="true" />
-            ) : !game ? (
-              <button
-                type="button"
-                onClick={() => setView('settings')}
-                aria-label="Open settings"
-                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[8px] text-ink-muted transition-colors hover:bg-white/[0.06] hover:text-ink"
-              >
+                <>
+                  <MobileHeaderAction
+                    label={`Stockfish depth ${depthShown}`}
+                    onClick={() => openMorePage('settings')}
+                  >
+                    <span className="relative flex items-center justify-center">
+                      <Cpu size={21} strokeWidth={1.75} className="opacity-75" aria-hidden="true" />
+                      <span className="absolute rounded-[3px] bg-[#22211f] px-[2px] font-mono text-[9.5px] font-black leading-none text-ink tabular-nums">
+                        {depthShown}
+                      </span>
+                    </span>
+                  </MobileHeaderAction>
+                  <MobileHeaderAction label="Open settings" onClick={() => openMorePage('settings')}>
+                    <SettingsIcon size={21} />
+                  </MobileHeaderAction>
+                </>
+              )
+            ) : view === 'play' ? (
+              <MobileHeaderAction label="Open settings" onClick={() => openMorePage('settings')}>
                 <SettingsIcon size={21} />
-              </button>
-            ) : mobileSubMode === 'game-review' ? (
-              <div className="flex shrink-0 items-center">
-                <button
-                  type="button"
-                  onClick={() => setMobileSubMode('analysis')}
-                  aria-label="Switch to Analysis"
-                  title="Analysis"
-                  className="flex h-11 w-11 items-center justify-center rounded-[8px] text-ink-muted transition-colors hover:bg-white/[0.06] hover:text-ink"
-                >
-                  <Search size={20} strokeWidth={2.3} />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setView('settings')}
-                  aria-label="Open settings"
-                  className="flex h-11 w-11 items-center justify-center rounded-[8px] text-ink-muted transition-colors hover:bg-white/[0.06] hover:text-ink"
-                >
-                  <SettingsIcon size={21} />
-                </button>
-              </div>
-            ) : (
-              <div className="flex shrink-0 items-center">
-                <button
-                  type="button"
-                  onClick={() => setView('settings')}
-                  aria-label={`Stockfish depth ${depthShown}`}
-                  title={`Stockfish depth ${depthShown}`}
-                  className="relative flex h-11 min-w-[40px] items-center justify-center rounded-[8px] px-1 text-ink-muted transition-colors hover:bg-white/[0.06] hover:text-ink"
-                >
-                  <Cpu size={21} strokeWidth={1.75} className="opacity-75" aria-hidden="true" />
-                  <span className="absolute rounded-[3px] bg-[#22211f] px-[2px] font-mono text-[9.5px] font-black leading-none text-ink tabular-nums">
-                    {depthShown}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setView('settings')}
-                  aria-label="Open settings"
-                  className="flex h-11 w-11 items-center justify-center rounded-[8px] text-ink-muted transition-colors hover:bg-white/[0.06] hover:text-ink"
-                >
-                  <SettingsIcon size={21} />
-                </button>
-              </div>
-            )
-          ) : (
-            <button
-              type="button"
-              onClick={() => setView('review')}
-              aria-label="Close and return to review"
-              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[8px] text-ink-muted transition-colors hover:bg-white/[0.06] hover:text-ink"
-            >
-              <CloseIcon size={21} />
-            </button>
-          )}
-        </div>
-      </header>
+              </MobileHeaderAction>
+            ) : undefined
+          }
+        />
       )}
 
-      {/* Material 3 swipeable slide-out menu */}
-      <MobileNavDrawer
-        open={mobileMenuOpen}
-        onClose={() => setMobileMenuOpen(false)}
-        items={navItems}
-        activeId={view}
-        onSelect={(id) => navigateTo(id)}
+      {/* Native "More" hub sheet (Import, History, Themes, Settings) */}
+      <MobileMoreSheet
+        open={moreSheetOpen}
+        onClose={() => setMoreSheetOpen(false)}
+        activeView={view}
+        onNavigate={openMorePage}
       />
 
       {/* Main Content Area */}
@@ -1221,17 +1175,19 @@ export function BrilliantApp() {
           (view === 'review' || view === 'puzzles' || view === 'openings') && isCompact
             ? 'flex min-h-0 flex-col overflow-hidden pb-0'
             : view === 'play'
-              ? 'pb-0'
-              : 'pb-[calc(72px+env(safe-area-inset-bottom))]'
+              ? 'flex min-h-0 flex-col overflow-hidden pb-0 md:block md:overflow-visible'
+              : isCompact
+                ? 'min-h-0 overflow-y-auto overscroll-contain pb-5'
+                : ''
         }`}
       >
         {view === 'review' && !game && (
           <EmptyReviewState
             compact={isCompact}
             savedCount={savedRecords.length}
-            onImportGame={() => navigateTo('import')}
+            onImportGame={() => openMorePage('import')}
             onPlayBots={() => navigateTo('play')}
-            onOpenHistory={() => navigateTo('history')}
+            onOpenHistory={() => openMorePage('history')}
             onLoadSample={handleLoadSampleGame}
           />
         )}
@@ -1274,7 +1230,7 @@ export function BrilliantApp() {
                   onSelectPly={(ply) => goToPly(ply, true)}
                   onShare={() => void handleSharePgn()}
                   shareCopied={shareCopied}
-                  onNewGame={() => setView('import')}
+                  onNewGame={() => openMorePage('import')}
                   expanded={summaryExpanded}
                   onToggleExpanded={() => setSummaryExpanded((v) => !v)}
                   hideTitle
@@ -1330,7 +1286,7 @@ export function BrilliantApp() {
                   onSelectPly={(ply) => goToPly(ply, true)}
                   onShare={() => void handleSharePgn()}
                   shareCopied={shareCopied}
-                  onNewGame={() => setView('import')}
+                  onNewGame={() => openMorePage('import')}
                   expanded={summaryExpanded}
                   onToggleExpanded={() => setSummaryExpanded((v) => !v)}
                   hideTitle
@@ -1349,11 +1305,11 @@ export function BrilliantApp() {
               if (!review && !reviewing) void startGameReview();
             }}
             onFlipBoard={() => setOrientation((o) => (o === 'white' ? 'black' : 'white'))}
-            onOpenImport={() => setView('import')}
-            onOpenHistory={() => navigateTo('history')}
-            onOpenThemes={() => setView('themes')}
-            onOpenPlay={() => setView('play')}
-            onOpenSettings={() => setView('settings')}
+            onOpenImport={() => openMorePage('import')}
+            onOpenHistory={() => openMorePage('history')}
+            onOpenThemes={() => openMorePage('themes')}
+            onOpenPlay={() => navigateTo('play')}
+            onOpenSettings={() => openMorePage('settings')}
           />
           </div>
         )}
@@ -1420,7 +1376,7 @@ export function BrilliantApp() {
                   )}
                   <button
                     type="button"
-                    onClick={() => setView('import')}
+                    onClick={() => openMorePage('import')}
                     title="Import another game"
                     aria-label="Import another game"
                     className="pb-btn-secondary inline-flex h-9 items-center gap-1.5 rounded-[8px] px-3 text-[12.5px] font-bold"
@@ -1471,7 +1427,7 @@ export function BrilliantApp() {
                     setPendingPromotion(null);
                     setRetryState('idle');
                   }}
-                  onOpenSettings={() => setView('settings')}
+                  onOpenSettings={() => openMorePage('settings')}
                 />
 
                 {reviewing && progress ? (
@@ -1649,7 +1605,7 @@ export function BrilliantApp() {
               onLoadGame={handleLoadGame}
               onOpenSaved={handleOpenSaved}
               onDeleteSaved={handleDeleteSaved}
-              onViewHistory={() => navigateTo('history')}
+              onViewHistory={() => openMorePage('history')}
             />
           </div>
         )}
@@ -1660,7 +1616,7 @@ export function BrilliantApp() {
               savedRecords={savedRecords}
               onOpenSaved={handleOpenSaved}
               onDeleteSaved={handleDeleteSaved}
-              onImportGame={() => navigateTo('import')}
+              onImportGame={() => openMorePage('import')}
               onPlayBots={() => navigateTo('play')}
             />
           </div>
@@ -1671,8 +1627,10 @@ export function BrilliantApp() {
             prefs={prefs}
             onAnalyzeGame={(g) => handleLoadGame(g, true)}
             onGameFinished={handleSaveCompletedPlayGame}
-            onExit={() => setView('review')}
-            onOpenSettings={() => setView('settings')}
+            onExit={() => navigateTo('review')}
+            onOpenSettings={() => openMorePage('settings')}
+            onImmersiveChange={setPlayImmersive}
+            hideMobileHeader
           />
         )}
 
@@ -1680,7 +1638,7 @@ export function BrilliantApp() {
           <PuzzleWorkspace
             prefs={prefs}
             onAnalyzeGame={(g) => handleLoadGame(g, true)}
-            onOpenSettings={() => navigateTo('settings')}
+            onOpenSettings={() => openMorePage('settings')}
           />
         )}
 
@@ -1688,7 +1646,7 @@ export function BrilliantApp() {
           <OpeningExplorerWorkspace
             prefs={prefs}
             onAnalyzeGame={(g) => handleLoadGame(g, true)}
-            onOpenSettings={() => navigateTo('settings')}
+            onOpenSettings={() => openMorePage('settings')}
           />
         )}
 
@@ -1706,43 +1664,15 @@ export function BrilliantApp() {
         )}
       </main>
 
-      {/* Mobile Bottom Navigation — Material 3 Navigation Bar with Play centered (slot 3 of 5) */}
-      {view !== 'play' && view !== 'review' && view !== 'puzzles' && view !== 'openings' && (
-      <nav
-        aria-label="Mobile navigation"
-        className="fixed inset-x-0 bottom-0 z-30 flex items-center justify-around border-t border-white/10 bg-[#22211f] px-1 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] md:hidden"
-      >
-        {mobileBottomNavItems.map((item) => {
-          const active = view === item.id;
-          const isCenterPlay = item.id === 'play';
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => navigateTo(item.id)}
-              aria-current={active ? 'page' : undefined}
-              className={`pb-m3-state relative flex min-h-[52px] min-w-0 flex-1 flex-col items-center justify-center gap-1 px-1 text-[11px] font-bold ${
-                active ? 'text-[#d9f0ba]' : 'text-ink-muted hover:text-ink'
-              }`}
-            >
-              <span
-                className={`relative flex items-center justify-center rounded-full ${
-                  isCenterPlay ? 'h-10 w-[60px] bg-[#2e3a24] ring-1 ring-[#7fbf45]/35' : 'h-8 w-14'
-                }`}
-              >
-                {active && (
-                  <span
-                    aria-hidden="true"
-                    className="pb-m3-pill-in absolute inset-0 rounded-full bg-[#364429]"
-                  />
-                )}
-                <span className="relative flex h-7 w-7 items-center justify-center">{item.icon}</span>
-              </span>
-              <span className="truncate">{item.label}</span>
-            </button>
-          );
-        })}
-      </nav>
+      {/* Mobile Bottom Tab Bar — in-flow at the bottom of the phone shell */}
+      {showMobileTabBar && (
+        <MobileTabBar
+          activeTab={activeMobileTab}
+          onSelect={(tab) => {
+            if (tab !== 'more') navigateTo(tab);
+          }}
+          onOpenMore={() => setMoreSheetOpen(true)}
+        />
       )}
     </div>
   );
