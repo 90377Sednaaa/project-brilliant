@@ -39,7 +39,7 @@ const HIGHLIGHT_COLOR = '#ef4444';
  * - Red semi-transparent square tints sit above the board but under the pieces.
  * - Arrows sit above the pieces with a user-tunable opacity and no outlines or gradients.
  */
-export function BoardArrowOverlay({
+export const BoardArrowOverlay = React.memo(function BoardArrowOverlay({
   arrows,
   orientation,
   arrowHue = DEFAULT_ARROW_HUE,
@@ -50,16 +50,27 @@ export function BoardArrowOverlay({
 }: BoardArrowOverlayProps) {
   const resolvedArrowOpacity = normalizeArrowOpacity(arrowOpacity);
   const resolvedHighlightOpacity = normalizeHighlightOpacity(highlightOpacity);
-  const geometries = arrows
-    .map((arrow) => buildBoardArrowGeometry(arrow, orientation))
-    .filter((g): g is BoardArrowGeometry => g !== null);
+  const geometries = React.useMemo(
+    () =>
+      arrows
+        .map((arrow) => buildBoardArrowGeometry(arrow, orientation))
+        .filter((g): g is BoardArrowGeometry => g !== null),
+    [arrows, orientation]
+  );
 
-  const highlightPoints = highlights
-    .map((square) => ({ square, point: squareToBoardPoint(square, orientation) }))
-    .filter(
-      (item): item is { square: string; point: { x: number; y: number } } => item.point !== null
-    );
-  const dropPoint = dropTarget ? squareToBoardPoint(dropTarget, orientation) : null;
+  const highlightPoints = React.useMemo(
+    () =>
+      highlights
+        .map((square) => ({ square, point: squareToBoardPoint(square, orientation) }))
+        .filter(
+          (item): item is { square: string; point: { x: number; y: number } } => item.point !== null
+        ),
+    [highlights, orientation]
+  );
+  const dropPoint = React.useMemo(
+    () => (dropTarget ? squareToBoardPoint(dropTarget, orientation) : null),
+    [dropTarget, orientation]
+  );
 
   if (geometries.length === 0 && highlightPoints.length === 0 && !dropPoint) return null;
 
@@ -136,4 +147,4 @@ export function BoardArrowOverlay({
       )}
     </>
   );
-}
+});

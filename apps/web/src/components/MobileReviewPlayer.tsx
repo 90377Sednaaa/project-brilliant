@@ -13,7 +13,7 @@ import { Loader2 } from 'lucide-react';
 import { ClassificationBadge } from './ClassificationBadge';
 import { CoachAvatar, type CoachGender } from './CoachAvatar';
 import { CoachSpeechBubble } from './CoachSpeechBubble';
-import { MobileBottomSheet } from './MobileBottomSheet';
+import { MobileFullPage } from './MobileFullPage';
 import { NextIcon, PrevIcon } from './NavIcons';
 
 export interface MobileReviewPlayerProps {
@@ -223,25 +223,33 @@ export function MobileReviewPlayer({
         if (observedCg) ro.unobserve(observedCg);
         ro.observe(nextCg);
         observedCg = nextCg;
+        return true;
       }
+      return Boolean(observedCg);
     };
-    syncObservedCg();
+    const foundCg = syncObservedCg();
     measure();
     scheduleMeasure();
-    const mo = new MutationObserver(() => {
-      syncObservedCg();
-      scheduleMeasure();
-    });
-    mo.observe(wrap, {
-      subtree: true,
-      childList: true,
-      attributes: true,
-      attributeFilter: ['style'],
-    });
+    // Only watch for cg-container mounting — never observe style attributes on the
+    // board subtree, because Chessground mutates piece transform styles every drag frame.
+    let mo: MutationObserver | null = null;
+    if (!foundCg) {
+      mo = new MutationObserver(() => {
+        if (syncObservedCg()) {
+          scheduleMeasure();
+          mo?.disconnect();
+          mo = null;
+        }
+      });
+      mo.observe(wrap, {
+        subtree: true,
+        childList: true,
+      });
+    }
     return () => {
       if (rafId !== null) window.cancelAnimationFrame(rafId);
       ro.disconnect();
-      mo.disconnect();
+      mo?.disconnect();
     };
   }, [boardPx]);
 
@@ -698,15 +706,15 @@ export function MobileReviewPlayer({
         </button>
       </div>
 
-      {/* Draggable Spring Bottom Sheet for Game Review Summary */}
-      <MobileBottomSheet
+      {/* Full-page Game Review Summary */}
+      <MobileFullPage
         open={skillsOpen && Boolean(review) && !reviewing}
         onClose={() => setSkillsOpen(false)}
         title="Game Review"
-        maxHeightClass="max-h-[86dvh]"
+        backLabel="Back to review player"
       >
         {summary}
-      </MobileBottomSheet>
+      </MobileFullPage>
     </div>
   );
 }

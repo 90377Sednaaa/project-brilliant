@@ -17,12 +17,16 @@ import {
 import { ExternalLink, Loader2, RotateCcw, WifiOff } from 'lucide-react';
 import { audioEngine } from '@/lib/audio-engine';
 import { fetchOpeningExplorer, type OpeningExplorerResult } from '@/lib/opening-explorer';
-import { StockfishWasmEngine } from '@/lib/stockfish-engine';
+import {
+  StockfishWasmEngine,
+  acquireStockfishWorker,
+  releaseStockfishWorker,
+} from '@/lib/stockfish-engine';
 import type { UserPreferences } from '@/lib/storage';
 import { ChessBoardStage } from './ChessBoardStage';
 import { DesktopBoardShell } from './DesktopBoardShell';
 import { EvalBar, HorizontalEvalBar } from './EvalBar';
-import { MobileBottomSheet } from './MobileBottomSheet';
+import { MobileFullPage } from './MobileFullPage';
 import { FlipBoardIcon, GameReviewIcon, NextIcon, OpeningsIcon, PrevIcon, SettingsIcon } from './NavIcons';
 import { PromotionPicker } from './PromotionPicker';
 
@@ -83,7 +87,8 @@ export function OpeningExplorerWorkspace({
   useEffect(() => {
     return () => {
       evalAbortRef.current?.abort();
-      engineRef.current?.dispose();
+      releaseStockfishWorker(engineRef.current);
+      engineRef.current = null;
     };
   }, []);
 
@@ -132,7 +137,7 @@ export function OpeningExplorerWorkspace({
       if (ctrl.signal.aborted) return;
       void (async () => {
         try {
-          if (!engineRef.current) engineRef.current = new StockfishWasmEngine();
+          if (!engineRef.current) engineRef.current = acquireStockfishWorker();
           const res = await engineRef.current.analyze({
             fen: currentFen,
             depth: 14,
@@ -635,14 +640,15 @@ export function OpeningExplorerWorkspace({
           </button>
         </div>
 
-        <MobileBottomSheet
+        <MobileFullPage
           open={gamesSheetOpen}
           onClose={() => setGamesSheetOpen(false)}
           title="Top Reference Games"
-          maxHeightClass="max-h-[72dvh]"
+          backLabel="Back to openings"
+          bodyClassName="p-4"
         >
-          <div className="p-4">{topGamesList}</div>
-        </MobileBottomSheet>
+          {topGamesList}
+        </MobileFullPage>
       </div>
     </>
   );

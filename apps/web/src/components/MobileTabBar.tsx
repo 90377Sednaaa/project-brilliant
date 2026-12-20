@@ -7,8 +7,6 @@ export type MobileTabId = 'review' | 'puzzles' | 'play' | 'openings' | 'more';
 interface MobileTabBarProps {
   activeTab: MobileTabId;
   onSelect: (tab: MobileTabId) => void;
-  /** Opens the More sheet instead of navigating. */
-  onOpenMore: () => void;
 }
 
 /* ------------------------------------------------------------------ */
@@ -73,7 +71,7 @@ const TABS: Array<{ id: MobileTabId; label: string; icon: React.ReactNode }> = [
  * indicator on the active destination. Sits as a normal flex child at the bottom
  * of the phone shell (never overlays content) and hides on `md+`.
  */
-export function MobileTabBar({ activeTab, onSelect, onOpenMore }: MobileTabBarProps) {
+export function MobileTabBar({ activeTab, onSelect }: MobileTabBarProps) {
   return (
     <nav
       aria-label="Mobile navigation"
@@ -82,14 +80,12 @@ export function MobileTabBar({ activeTab, onSelect, onOpenMore }: MobileTabBarPr
       <div className="grid h-[58px] grid-cols-5 items-stretch px-1">
         {TABS.map((tab) => {
           const active = activeTab === tab.id;
-          const isMore = tab.id === 'more';
           return (
             <button
               key={tab.id}
               type="button"
-              onClick={() => (isMore ? onOpenMore() : onSelect(tab.id))}
+              onClick={() => onSelect(tab.id)}
               aria-current={active ? 'page' : undefined}
-              aria-haspopup={isMore ? 'dialog' : undefined}
               aria-label={tab.label}
               className={`pb-press flex min-w-0 flex-col items-center justify-center gap-[3px] rounded-[12px] text-[10.5px] font-bold leading-none tracking-[0.01em] transition-colors [-webkit-tap-highlight-color:transparent] ${
                 active ? 'text-[#d9f0ba]' : 'text-[#8f8a82] active:text-ink'

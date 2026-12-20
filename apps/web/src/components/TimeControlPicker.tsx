@@ -2,8 +2,7 @@
 
 import React from 'react';
 import { ChevronDown } from 'lucide-react';
-import { MobileBottomSheet } from './MobileBottomSheet';
-import { BackIcon } from './NavIcons';
+import { MobileFullPage } from './MobileFullPage';
 import {
   TIME_CONTROL_CATEGORIES,
   TIME_CONTROL_PRESETS,
@@ -53,9 +52,9 @@ interface TimeControlPickerProps {
 }
 
 /**
- * Material 3 Time Control modal sheet displaying Bullet, Blitz, Rapid, and
- * Classical categories with custom SVGs and 3-column preset grids.
- * Slides up as a draggable M3 modal bottom sheet on mobile and scales in as a dialog on desktop.
+ * Time Control selector displaying Bullet, Blitz, Rapid, and Classical categories
+ * with custom SVGs and 3-column preset grids. Opens as a separate full-screen
+ * page on mobile and as a centered dialog modal on desktop.
  */
 export function TimeControlPicker({
   open,
@@ -64,28 +63,12 @@ export function TimeControlPicker({
   onClose,
 }: TimeControlPickerProps) {
   return (
-    <MobileBottomSheet
+    <MobileFullPage
       open={open}
       onClose={onClose}
       title="Time"
+      backLabel="Close time selector"
       desktopModal
-      maxHeightClass="max-h-[88dvh]"
-      header={
-        <div className="relative flex h-12 shrink-0 items-center justify-between border-b border-white/8 px-2">
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close time selector"
-            className="pb-m3-state flex h-10 w-10 items-center justify-center rounded-full text-ink-muted hover:bg-white/[0.08] hover:text-ink"
-          >
-            <BackIcon size={22} />
-          </button>
-          <h2 className="pointer-events-none absolute inset-x-0 text-center text-[15.5px] font-extrabold tracking-[-0.01em] text-ink">
-            Time
-          </h2>
-          <span className="h-10 w-10 shrink-0" aria-hidden="true" />
-        </div>
-      }
     >
       <div className="space-y-5 px-4 py-4">
         {TIME_CONTROL_CATEGORIES.map((cat, catIdx) => {
@@ -136,6 +119,6 @@ export function TimeControlPicker({
           );
         })}
       </div>
-    </MobileBottomSheet>
+    </MobileFullPage>
   );
 }

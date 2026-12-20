@@ -34,7 +34,11 @@ import {
 } from '@project-brilliant/chess-core';
 import { FlipVertical2, Loader2, MoreHorizontal, Users } from 'lucide-react';
 import { audioEngine } from '@/lib/audio-engine';
-import { StockfishWasmEngine } from '@/lib/stockfish-engine';
+import {
+  StockfishWasmEngine,
+  acquireStockfishWorker,
+  releaseStockfishWorker,
+} from '@/lib/stockfish-engine';
 import {
   DEFAULT_PLAY_SETUP,
   loadBotStats,
@@ -578,14 +582,14 @@ export function LocalPlayWorkspace({
   }, [botThinking]);
 
   const disposeBotEngine = () => {
-    botEngineRef.current?.dispose();
+    releaseStockfishWorker(botEngineRef.current);
     botEngineRef.current = null;
   };
 
   const disposeEvalEngine = () => {
     evalAbortRef.current?.abort();
     evalAbortRef.current = null;
-    evalEngineRef.current?.dispose();
+    releaseStockfishWorker(evalEngineRef.current);
     evalEngineRef.current = null;
     setEvalScore(null);
     setEvalLoading(false);
@@ -598,7 +602,7 @@ export function LocalPlayWorkspace({
       clearTimeout(hintTimeoutRef.current);
       hintTimeoutRef.current = null;
     }
-    hintEngineRef.current?.dispose();
+    releaseStockfishWorker(hintEngineRef.current);
     hintEngineRef.current = null;
     setHintArrow(null);
     setHintLoading(false);
@@ -660,9 +664,9 @@ export function LocalPlayWorkspace({
     sessionRef.current?.dispose();
     if (!options?.reuseBotEngine) {
       disposeBotEngine();
-      botEngineRef.current = new StockfishWasmEngine();
+      botEngineRef.current = acquireStockfishWorker();
     } else if (!botEngineRef.current) {
-      botEngineRef.current = new StockfishWasmEngine();
+      botEngineRef.current = acquireStockfishWorker();
     }
 
     resetMatchUi();
@@ -736,16 +740,42 @@ export function LocalPlayWorkspace({
   );
 
   // Clocks tick during active games (after move 1), skipped for Unlimited mode.
+  // Use 1s cadence above 20.5s (tenths are only displayed below 20s) and 100ms
+  // precision in time trouble so the workspace isn't re-rendered 10x/sec unnecessarily.
+  const activeClockSec = snap.turn === 'white' ? whiteClock : blackClock;
+  const activeClockRef = useRef(activeClockSec);
+  activeClockRef.current = activeClockSec;
+
   useEffect(() => {
     if (isBotSelect || timeControl.unlimited || snap.status !== 'active' || snap.moves.length === 0) return;
-    const timer = setInterval(() => {
-      if (snap.turn === 'white') {
-        setWhiteClock((c) => Math.max(0, Math.round((c - 0.1) * 10) / 10));
-      } else {
-        setBlackClock((c) => Math.max(0, Math.round((c - 0.1) * 10) / 10));
-      }
-    }, 100);
-    return () => clearInterval(timer);
+    let timer = 0;
+    let lastTick = performance.now();
+    let cancelled = false;
+
+    const scheduleNext = () => {
+      if (cancelled) return;
+      const cur = activeClockRef.current;
+      const delay = cur <= 20.5 ? 100 : Math.min(1000, Math.max(100, (cur - 20) * 1000));
+      timer = window.setTimeout(() => {
+        if (cancelled) return;
+        const now = performance.now();
+        const elapsed = Math.max(0, (now - lastTick) / 1000);
+        lastTick = now;
+        const setClock = snap.turn === 'white' ? setWhiteClock : setBlackClock;
+        setClock((c) => {
+          const next = Math.max(0, Math.round((c - elapsed) * 10) / 10);
+          activeClockRef.current = next;
+          return next;
+        });
+        scheduleNext();
+      }, delay);
+    };
+
+    scheduleNext();
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
   }, [isBotSelect, timeControl.unlimited, snap.status, snap.turn, snap.moves.length]);
 
   // Play acoustic sounds & trigger reactive bot banter on every new move (human or bot).
@@ -886,7 +916,7 @@ export function LocalPlayWorkspace({
     void (async () => {
       try {
         if (!evalEngineRef.current) {
-          evalEngineRef.current = new StockfishWasmEngine();
+          evalEngineRef.current = acquireStockfishWorker();
         }
         const res = await evalEngineRef.current.analyze({
           fen: snap.fen,
@@ -1182,7 +1212,7 @@ export function LocalPlayWorkspace({
     const requestedFen = snap.fen;
     try {
       if (!hintEngineRef.current) {
-        hintEngineRef.current = new StockfishWasmEngine();
+        hintEngineRef.current = acquireStockfishWorker();
       }
       const res = await hintEngineRef.current.analyze({
         fen: requestedFen,

@@ -20,7 +20,13 @@ import {
 } from '@project-brilliant/chess-core';
 import { Cpu, Loader2, Search } from 'lucide-react';
 import { audioEngine } from '@/lib/audio-engine';
-import { StockfishWasmEngine, runClientGameReview, type ReviewProgress } from '@/lib/stockfish-engine';
+import {
+  StockfishWasmEngine,
+  acquireStockfishWorker,
+  releaseStockfishWorker,
+  runClientGameReview,
+  type ReviewProgress,
+} from '@/lib/stockfish-engine';
 import {
   DEFAULT_PREFERENCES,
   deleteGameRecord,
@@ -45,7 +51,7 @@ import { ImportHub } from './ImportHub';
 import { LocalPlayWorkspace } from './LocalPlayWorkspace';
 import { MobileAnalysisView } from './MobileAnalysisView';
 import { MobileAppHeader, MobileHeaderAction } from './MobileAppHeader';
-import { MobileMoreSheet, type MoreDestination } from './MobileMoreSheet';
+import { MobileMorePage, type MoreDestination } from './MobileMorePage';
 import { MobileReviewPlayer } from './MobileReviewPlayer';
 import { MobileReviewSummary } from './MobileReviewSummary';
 import { MobileTabBar, type MobileTabId } from './MobileTabBar';
@@ -76,7 +82,7 @@ import { PromotionPicker } from './PromotionPicker';
 import { SettingsPanel } from './SettingsPanel';
 import { ThemeCustomizer } from './ThemeCustomizer';
 
-type ViewId = 'review' | 'play' | 'puzzles' | 'openings' | 'import' | 'history' | 'themes' | 'settings';
+type ViewId = 'review' | 'play' | 'puzzles' | 'openings' | 'more' | 'import' | 'history' | 'themes' | 'settings';
 
 /** Secondary destinations that live behind the bottom-bar "More" tab. */
 const MORE_VIEWS: ReadonlySet<ViewId> = new Set<ViewId>(['import', 'history', 'themes', 'settings']);
@@ -142,9 +148,8 @@ export function BrilliantApp() {
 
   const [pendingPromotion, setPendingPromotion] = useState<PendingPromotion | null>(null);
   const [boardSyncNonce, setBoardSyncNonce] = useState(0);
-  const [moreSheetOpen, setMoreSheetOpen] = useState(false);
-  /** Primary tab to return to when backing out of a More destination. */
-  const [moreReturnView, setMoreReturnView] = useState<ViewId>('review');
+  /** Primary tab (or 'more') to return to when backing out of a More destination. */
+  const [moreReturnView, setMoreReturnView] = useState<ViewId>('more');
   /** True while Play is showing an active match (hides the bottom tab bar). */
   const [playImmersive, setPlayImmersive] = useState(false);
   const [summaryExpanded, setSummaryExpanded] = useState(false);
@@ -174,8 +179,10 @@ export function BrilliantApp() {
     return () => {
       abortRef.current?.abort();
       liveAbortRef.current?.abort();
-      engineRef.current?.dispose();
-      liveEngineRef.current?.dispose();
+      releaseStockfishWorker(engineRef.current);
+      releaseStockfishWorker(liveEngineRef.current);
+      engineRef.current = null;
+      liveEngineRef.current = null;
       ttsRef.current?.stopAll();
     };
   }, []);
@@ -261,16 +268,14 @@ export function BrilliantApp() {
       setIsPlayingAuto(false);
       stopSpeak();
       setPendingPromotion(null);
-      setMoreSheetOpen(false);
       setView(next);
     },
     [stopSpeak]
   );
 
-  // Push a More destination while remembering which primary tab to return to.
+  // Push a More destination while remembering which tab (including 'more') to return to.
   const openMorePage = useCallback(
     (target: MoreDestination) => {
-      setMoreSheetOpen(false);
       setMoreReturnView((prev) => (MORE_VIEWS.has(view) ? prev : view));
       navigateTo(target);
     },
@@ -280,6 +285,18 @@ export function BrilliantApp() {
   const handleMoreBack = useCallback(() => {
     navigateTo(moreReturnView);
   }, [moreReturnView, navigateTo]);
+
+  // Desktop uses the left sidebar instead of the mobile-only More hub.
+  useEffect(() => {
+    if (view !== 'more') return;
+    const mq = window.matchMedia('(min-width: 768px)');
+    const onChange = () => {
+      if (mq.matches) navigateTo('review');
+    };
+    onChange();
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, [view, navigateTo]);
 
   const cancelPromotion = useCallback(() => {
     setPendingPromotion(null);
@@ -357,7 +374,7 @@ export function BrilliantApp() {
       void (async () => {
         try {
           if (!liveEngineRef.current) {
-            liveEngineRef.current = new StockfishWasmEngine();
+            liveEngineRef.current = acquireStockfishWorker();
           }
           const res = await liveEngineRef.current.analyze({
             fen: activeFen,
@@ -571,7 +588,7 @@ export function BrilliantApp() {
       let succeeded = false;
       try {
         if (!engineRef.current) {
-          engineRef.current = new StockfishWasmEngine();
+          engineRef.current = acquireStockfishWorker();
         }
         const summary = await runClientGameReview(
           engineRef.current,
@@ -927,15 +944,17 @@ export function BrilliantApp() {
         ? 'Puzzles'
         : view === 'openings'
           ? 'Openings'
-          : view === 'import'
-            ? 'Import Game'
-            : view === 'history'
-              ? 'Game History'
-              : view === 'play'
-                ? 'Play'
-                : view === 'themes'
-                  ? 'Themes & Audio'
-                  : 'Settings';
+          : view === 'more'
+            ? 'More'
+            : view === 'import'
+              ? 'Import Game'
+              : view === 'history'
+                ? 'Game History'
+                : view === 'play'
+                  ? 'Play'
+                  : view === 'themes'
+                    ? 'Themes & Audio'
+                    : 'Settings';
 
   const progressPct = progress
     ? Math.max(
@@ -1160,14 +1179,6 @@ export function BrilliantApp() {
           }
         />
       )}
-
-      {/* Native "More" hub sheet (Import, History, Themes, Settings) */}
-      <MobileMoreSheet
-        open={moreSheetOpen}
-        onClose={() => setMoreSheetOpen(false)}
-        activeView={view}
-        onNavigate={openMorePage}
-      />
 
       {/* Main Content Area */}
       <main
@@ -1598,6 +1609,12 @@ export function BrilliantApp() {
           />
         )}
 
+        {view === 'more' && (
+          <div key="mobile-more-page" className="pb-view-enter md:hidden">
+            <MobileMorePage onNavigate={openMorePage} />
+          </div>
+        )}
+
         {view === 'import' && (
           <div className="pb-view-enter">
             <ImportHub
@@ -1668,10 +1685,7 @@ export function BrilliantApp() {
       {showMobileTabBar && (
         <MobileTabBar
           activeTab={activeMobileTab}
-          onSelect={(tab) => {
-            if (tab !== 'more') navigateTo(tab);
-          }}
-          onOpenMore={() => setMoreSheetOpen(true)}
+          onSelect={(tab) => navigateTo(tab)}
         />
       )}
     </div>

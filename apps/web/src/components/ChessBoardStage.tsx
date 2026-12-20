@@ -97,7 +97,7 @@ function squareToPercentPosition(
   };
 }
 
-export function ChessBoardStage({
+export const ChessBoardStage = React.memo(function ChessBoardStage({
   fen,
   orientation,
   boardThemeId,
@@ -701,4 +701,4 @@ export function ChessBoardStage({
       )}
     </div>
   );
-}
+});

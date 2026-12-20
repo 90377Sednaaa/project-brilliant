@@ -34,8 +34,8 @@ export function MobileBottomSheet({
   children,
 }: MobileBottomSheetProps) {
   const [phase, setPhase] = useState<SheetPhase>(open ? 'entering' : 'closed');
-  const [dragY, setDragY] = useState(0);
 
+  const backdropRef = useRef<HTMLDivElement | null>(null);
   const sheetRef = useRef<HTMLDivElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const dragStateRef = useRef<{
@@ -48,12 +48,42 @@ export function MobileBottomSheet({
     engaged: boolean;
   } | null>(null);
   const dragYRef = useRef(0);
-  dragYRef.current = dragY;
+
+  const applyDragTransform = (y: number) => {
+    dragYRef.current = y;
+    const sheet = sheetRef.current;
+    if (sheet) {
+      sheet.style.transition = 'none';
+      sheet.style.transform = `translateY(${y}px)`;
+    }
+    const backdrop = backdropRef.current;
+    if (backdrop) {
+      const sheetHeight = sheet?.offsetHeight ?? 420;
+      backdrop.style.transition = 'none';
+      backdrop.style.opacity = String(
+        Math.max(0.12, 1 - Math.max(0, y) / Math.max(260, sheetHeight))
+      );
+    }
+  };
+
+  const resetDragTransform = () => {
+    dragYRef.current = 0;
+    const sheet = sheetRef.current;
+    if (sheet) {
+      sheet.style.transition = '';
+      sheet.style.transform = '';
+    }
+    const backdrop = backdropRef.current;
+    if (backdrop) {
+      backdrop.style.transition = '';
+      backdrop.style.opacity = '';
+    }
+  };
 
   // Open / close lifecycle driven by the `open` prop
   useEffect(() => {
     if (open) {
-      setDragY(0);
+      resetDragTransform();
       setPhase((prev) => (prev === 'closed' || prev === 'closing' || prev === 'dismissing' ? 'entering' : prev));
       return;
     }
@@ -76,7 +106,7 @@ export function MobileBottomSheet({
     if (phase !== 'closing' && phase !== 'dismissing') return;
     const timer = window.setTimeout(() => {
       setPhase('closed');
-      setDragY(0);
+      resetDragTransform();
     }, 220);
     return () => window.clearTimeout(timer);
   }, [phase]);
@@ -144,7 +174,7 @@ export function MobileBottomSheet({
     drag.lastY = e.clientY;
     drag.lastTime = now;
     const dy = e.clientY - drag.startY;
-    setDragY(dy < 0 ? Math.max(-28, dy * 0.14) : dy);
+    applyDragTransform(dy < 0 ? Math.max(-28, dy * 0.14) : dy);
   };
 
   const handleHeaderPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -163,7 +193,7 @@ export function MobileBottomSheet({
     if (dragYRef.current > threshold || drag.velocity > 0.45) {
       beginDismissFromDrag();
     } else {
-      setDragY(0);
+      resetDragTransform();
       setPhase('open');
     }
   };
@@ -209,7 +239,7 @@ export function MobileBottomSheet({
     drag.velocity = (touch.clientY - drag.lastY) / dt;
     drag.lastY = touch.clientY;
     drag.lastTime = now;
-    setDragY(dy < 0 ? 0 : dy);
+    applyDragTransform(dy < 0 ? 0 : dy);
   };
 
   const handleBodyTouchEnd = () => {
@@ -222,7 +252,7 @@ export function MobileBottomSheet({
     if (dragYRef.current > threshold || drag.velocity > 0.45) {
       beginDismissFromDrag();
     } else {
-      setDragY(0);
+      resetDragTransform();
       setPhase('open');
     }
   };
@@ -231,17 +261,13 @@ export function MobileBottomSheet({
   const isDragging = phase === 'dragging';
   const isDismissing = phase === 'dismissing';
   const isClosing = phase === 'closing';
-  const sheetHeight = sheetRef.current?.offsetHeight ?? 420;
-  const scrimAlpha = isDragging
-    ? Math.max(0.12, 1 - Math.max(0, dragY) / Math.max(260, sheetHeight))
-    : undefined;
 
   let backdropStyle: React.CSSProperties | undefined;
   let backdropAnimClass = '';
   if (isEntering) {
     backdropAnimClass = 'pb-backdrop-enter';
   } else if (isDragging) {
-    backdropStyle = { opacity: scrimAlpha };
+    backdropStyle = { opacity: 1 };
   } else if (isDismissing) {
     backdropStyle = { opacity: 0, transition: 'opacity 190ms ease-in' };
   } else if (isClosing) {
@@ -254,7 +280,7 @@ export function MobileBottomSheet({
     sheetAnimClass = 'pb-sheet-enter';
   } else if (isDragging) {
     sheetStyle = {
-      transform: `translateY(${dragY}px)`,
+      transform: `translateY(${dragYRef.current}px)`,
       transition: 'none',
     };
   } else if (isDismissing) {
@@ -273,12 +299,13 @@ export function MobileBottomSheet({
 
   return (
     <div
+      ref={backdropRef}
       role="dialog"
       aria-modal="true"
       aria-label={title ?? 'Sheet'}
       onClick={onClose}
       style={backdropStyle}
-      className={`fixed inset-0 z-50 flex items-end justify-center bg-black/65 backdrop-blur-[2px] ${
+      className={`fixed inset-0 z-50 flex items-end justify-center bg-black/72 md:backdrop-blur-[2px] ${
         desktopModal ? 'md:items-center md:p-4' : ''
       } ${backdropAnimClass}`}
     >

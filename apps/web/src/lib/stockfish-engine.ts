@@ -49,8 +49,14 @@ export function getRecommendedReviewWorkerCount(isMultiThreaded: boolean): numbe
   const cores = Math.max(1, navigator.hardwareConcurrency || 4);
   const deviceMemory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
   const compactViewport = typeof window !== 'undefined' && window.innerWidth < 768;
+  const veryLowMemory = typeof deviceMemory === 'number' && deviceMemory <= 3;
   const lowMemory = typeof deviceMemory === 'number' && deviceMemory <= 4;
-  const cap = compactViewport || lowMemory ? 3 : 4;
+  // Keep phones responsive during Game Review: avoid saturating big/little cores and RAM.
+  if (compactViewport) {
+    if (veryLowMemory || cores <= 4) return 1;
+    return 2;
+  }
+  const cap = lowMemory ? 2 : 4;
   return Math.max(1, Math.min(cap, Math.max(2, Math.floor(cores * 0.75))));
 }
 
@@ -345,6 +351,24 @@ export class StockfishWasmEngine implements EngineAdapter {
     this.activeReject?.(new Error('Analysis stopped'));
   }
 
+  /** Whether this worker has been initialized and holds a live Web Worker. */
+  isInitialized(): boolean {
+    return this.worker !== null;
+  }
+
+  /**
+   * Interrupt any in-flight search without terminating the underlying Worker,
+   * allowing the warmed WASM module to be parked and reused across views.
+   */
+  park(): void {
+    if (!this.worker) return;
+    if (this.isSearching) {
+      this.send('stop');
+    }
+    this.activeReject?.(new Error('Analysis cancelled'));
+    this.activeReject = null;
+  }
+
   dispose(): void {
     try {
       this.send('quit');
@@ -352,6 +376,44 @@ export class StockfishWasmEngine implements EngineAdapter {
       // ignore
     }
     this.resetWorker(new Error('Engine disposed'));
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/*  Shared warm Stockfish worker pool (avoids WASM re-compile on nav) */
+/* ------------------------------------------------------------------ */
+
+const WARM_ENGINE_POOL: StockfishWasmEngine[] = [];
+
+function getMaxWarmEngines(): number {
+  if (typeof window === 'undefined') return 1;
+  return window.innerWidth < 768 ? 1 : 2;
+}
+
+/** Acquire a warm Stockfish WASM engine if one is parked, otherwise create a new one. */
+export function acquireStockfishWorker(options?: StockfishEngineOptions): StockfishWasmEngine {
+  const canReuse = !options?.forceSingleThreaded && (options?.hashMb === undefined || options.hashMb === 32);
+  if (canReuse && WARM_ENGINE_POOL.length > 0) {
+    const reused = WARM_ENGINE_POOL.pop();
+    if (reused) return reused;
+  }
+  return new StockfishWasmEngine(options);
+}
+
+/** Return an engine to the warm pool so view switches avoid re-compiling Stockfish WASM. */
+export function releaseStockfishWorker(engine: StockfishWasmEngine | null | undefined): void {
+  if (!engine) return;
+  if (!engine.isInitialized()) {
+    engine.dispose();
+    return;
+  }
+  engine.park();
+  if (WARM_ENGINE_POOL.length >= getMaxWarmEngines()) {
+    engine.dispose();
+    return;
+  }
+  if (!WARM_ENGINE_POOL.includes(engine)) {
+    WARM_ENGINE_POOL.push(engine);
   }
 }
 

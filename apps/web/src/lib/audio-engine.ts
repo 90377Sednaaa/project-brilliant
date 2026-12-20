@@ -80,10 +80,29 @@ class RealAudioEngine {
   private customPackCache: StoredCustomSoundPack | null | undefined = undefined;
   private customPackPromise: Promise<StoredCustomSoundPack | null> | null = null;
 
+  private scheduledPreloadPack: Exclude<SoundPackId, 'muted'> | null = null;
+
   setPack(pack: SoundPackId): void {
     this.pack = pack;
     if (pack !== 'muted' && typeof window !== 'undefined') {
+      this.schedulePreloadPack(pack);
+    }
+  }
+
+  private schedulePreloadPack(pack: Exclude<SoundPackId, 'muted'>): void {
+    if (this.scheduledPreloadPack === pack) return;
+    this.scheduledPreloadPack = pack;
+    const run = () => {
+      if (this.pack !== pack) return;
       this.preloadPack(pack);
+    };
+    const w = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+    };
+    if (typeof w.requestIdleCallback === 'function') {
+      w.requestIdleCallback(run, { timeout: 2000 });
+    } else {
+      window.setTimeout(run, 1200);
     }
   }
 

@@ -177,11 +177,11 @@ function AnimatedCount({ value }: { value: number }) {
 }
 
 /**
- * Post-game result modal: Chess.com-inspired dark dialog that first shuffles
- * classification badges (Great / Best / Excellent …) back and forth as its
- * loading state, then reveals the outcome (custom flat-2D emblem, 64px avatar +
- * pure-white speech bubble, three dark stat cards with staggered entrance, and
- * tactile 3D CTAs).
+ * Post-game result modal: Chess.com-inspired dark dialog showing the outcome
+ * immediately (custom flat-2D emblem, 64px avatar + pure-white speech bubble,
+ * three dark stat cards, and tactile 3D CTAs). While move stats settle in, the
+ * three stat-card tiles flip through classification badges (Great / Best /
+ * Excellent …) in place before revealing the real counts.
  */
 export function GameOverOverlay({
   summary,
@@ -207,9 +207,24 @@ export function GameOverOverlay({
   const closeTimerRef = useRef<number | null>(null);
   const closingRef = useRef(false);
 
-  // Flip through classification badges for a beat before revealing the outcome.
+  const pills = stats
+    ? PILL_ORDER.filter(
+        (classification) =>
+          PRIMARY_PILLS.has(classification) || (stats[classification] ?? 0) > 0
+      )
+        .map((classification) => ({
+          id: classification,
+          count: stats[classification] ?? 0,
+        }))
+        .slice(0, 3)
+    : [];
+
+  const hasStats = pills.length > 0;
+  const evaluating = hasStats && phase === 'evaluating';
+
+  // Flip through classification badges in place for a beat before revealing the real stat counts.
   useEffect(() => {
-    if (phase !== 'evaluating') return;
+    if (!evaluating) return;
     const revealTimer = window.setTimeout(() => setPhase('result'), RESULT_EVAL_REVEAL_MS);
     const reduceMotion =
       typeof window !== 'undefined' &&
@@ -224,9 +239,8 @@ export function GameOverOverlay({
       window.clearTimeout(revealTimer);
       if (shuffleTimer !== null) window.clearInterval(shuffleTimer);
     };
-  }, [phase]);
+  }, [evaluating]);
 
-  const evaluating = phase === 'evaluating';
   const shuffleSlot = EVAL_SHUFFLE_FRAMES[shuffleFrame % EVAL_SHUFFLE_FRAMES.length]!;
 
   const requestDismiss = React.useCallback(() => {
@@ -265,18 +279,6 @@ export function GameOverOverlay({
       <DefeatCrownIcon size={36} className="pb-emblem-pop shrink-0" />
     );
 
-  const pills = stats
-    ? PILL_ORDER.filter(
-        (classification) =>
-          PRIMARY_PILLS.has(classification) || (stats[classification] ?? 0) > 0
-      )
-        .map((classification) => ({
-          id: classification,
-          count: stats[classification] ?? 0,
-        }))
-        .slice(0, 3)
-    : [];
-
   const handleShare = () => {
     if (!onShare) return;
     onShare();
@@ -289,36 +291,29 @@ export function GameOverOverlay({
     <div
       role="dialog"
       aria-modal="true"
-      aria-busy={evaluating || undefined}
-      aria-label={
-        evaluating
-          ? 'Game over: evaluating final position'
-          : `Game over: ${summary.title}, ${summary.reason}`
-      }
+      aria-label={`Game over: ${summary.title}, ${summary.reason}`}
       onPointerDown={requestDismiss}
-      className={`${closing ? 'pb-backdrop-exit' : 'pb-backdrop-enter'} fixed inset-0 z-[60] flex items-center justify-center bg-black/72 p-4 backdrop-blur-[2px] md:absolute md:z-40`}
+      className={`${closing ? 'pb-backdrop-exit' : 'pb-backdrop-enter'} fixed inset-0 z-[60] flex items-center justify-center bg-black/76 p-4 md:backdrop-blur-[2px] md:absolute md:z-40`}
     >
       <div
         onPointerDown={(e) => e.stopPropagation()}
         className={`${closing ? 'pb-dialog-exit' : 'pb-dialog-enter'} relative max-h-full w-full max-w-[392px] overflow-y-auto rounded-[24px] border border-white/10 bg-[#262421] shadow-[0_24px_60px_rgba(0,0,0,0.65)]`}
       >
-        {!evaluating && summary.tone === 'win' && <WinConfetti />}
+        {summary.tone === 'win' && <WinConfetti />}
 
-        {/* Top utility bar: Share on left (once the result is revealed), Close X on right */}
+        {/* Top utility bar: Share on left, Close X on right */}
         <div className="relative flex items-center justify-between px-3.5 pt-3">
           <div className="flex items-center gap-0.5">
-            {!evaluating && (
-              <button
-                type="button"
-                onClick={handleShare}
-                disabled={!onShare}
-                aria-label={shared ? 'PGN copied' : 'Share game PGN'}
-                title={shared ? 'Copied!' : 'Share game'}
-                className="pb-press flex h-9 w-9 items-center justify-center rounded-[8px] text-ink-dim transition-colors hover:bg-white/[0.08] hover:text-ink disabled:opacity-30"
-              >
-                {shared ? <Check size={19} className="pb-chip-pop text-[#a9d874]" /> : <Share2 size={19} />}
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={handleShare}
+              disabled={!onShare}
+              aria-label={shared ? 'PGN copied' : 'Share game PGN'}
+              title={shared ? 'Copied!' : 'Share game'}
+              className="pb-press flex h-9 w-9 items-center justify-center rounded-[8px] text-ink-dim transition-colors hover:bg-white/[0.08] hover:text-ink disabled:opacity-30"
+            >
+              {shared ? <Check size={19} className="pb-chip-pop text-[#a9d874]" /> : <Share2 size={19} />}
+            </button>
           </div>
 
           <button
@@ -332,166 +327,172 @@ export function GameOverOverlay({
           </button>
         </div>
 
-        {evaluating ? (
-          /* Phase 1: classification chips shuffle back and forth while the final result is read */
-          <div className="px-5 pb-6 pt-1.5" aria-live="polite">
-            <span className="sr-only">Evaluating final position…</span>
-            {/* Preload every medallion so shuffled tiles never flash on first appearance. */}
-            <div className="hidden" aria-hidden="true">
-              {PILL_ORDER.map((classification) => (
-                <ClassificationBadge key={classification} classification={classification} size="md" />
-              ))}
-            </div>
-            <div aria-hidden="true" className="grid grid-cols-3 gap-2.5">
-              {shuffleSlot.map((classification, idx) => {
-                const meta = CLASSIFICATION_META[classification];
-                return (
-                  <div
-                    key={idx}
-                    className="flex min-w-0 flex-col items-center justify-center rounded-[10px] border border-white/[0.05] bg-[#312e2b] px-2 py-3"
-                  >
-                    <div
-                      key={`${shuffleFrame}-${idx}`}
-                      className="pb-eval-swap flex min-w-0 flex-col items-center justify-center gap-1.5"
-                    >
-                      <ClassificationBadge classification={classification} size="md" />
-                      <span
-                        className="max-w-full truncate text-[12px] font-bold leading-none"
-                        style={{ color: meta.textColor }}
-                      >
-                        {meta.label}
-                      </span>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+        {/* Full-width centered emblem + title + subtitle */}
+        <div className="relative -mt-1 px-5 text-center">
+          <div className="flex items-center justify-center gap-2.5">
+            {outcomeEmblem}
+            <h2 className="text-[26px] font-black leading-[1.1] tracking-[-0.02em] text-white">
+              {summary.title}
+            </h2>
           </div>
-        ) : (
-          /* Phase 2: the actual outcome */
-          <div className="pb-result-reveal">
-            {/* Full-width centered emblem + title + subtitle */}
-            <div className="relative -mt-1 px-5 text-center">
-              <div className="flex items-center justify-center gap-2.5">
-                {outcomeEmblem}
-                <h2 className="text-[26px] font-black leading-[1.1] tracking-[-0.02em] text-white">
-                  {summary.title}
-                </h2>
-              </div>
-              <p className="mt-1.5 text-[14px] font-bold leading-none text-ink-muted">
-                {summary.reason}
+          <p className="mt-1.5 text-[14px] font-bold leading-none text-ink-muted">
+            {summary.reason}
+          </p>
+          {showStars && (
+            <div className="mt-2 flex justify-center">
+              <BotStars stars={stars} size={16} />
+            </div>
+          )}
+        </div>
+
+        {/* Body */}
+        <div className="relative px-5 pb-5 pt-5">
+          {/* 64px Avatar + crisp white speech bubble */}
+          <div className="flex items-end gap-3.5 text-left">
+            <div className="shrink-0">{avatar ?? <CoachAvatar gender={coachGender} size={64} />}</div>
+            <ModalSpeechBubble>
+              <p className="relative text-[14px] font-semibold leading-[1.35] text-[#262421]">
+                {summary.tip}
               </p>
-              {showStars && (
-                <div className="mt-2 flex justify-center">
-                  <BotStars stars={stars} size={16} />
-                </div>
+            </ModalSpeechBubble>
+          </div>
+
+          {/* 3 horizontal dark stat cards: shuffles classification medallions in place, then settles into real counts */}
+          {hasStats && (
+            <div
+              className="mt-4"
+              aria-live="polite"
+              aria-busy={evaluating || undefined}
+            >
+              {evaluating && (
+                <>
+                  <span className="sr-only">Evaluating move classifications…</span>
+                  {/* Preload every medallion so shuffled tiles never flash on first appearance. */}
+                  <div className="hidden" aria-hidden="true">
+                    {PILL_ORDER.map((classification) => (
+                      <ClassificationBadge key={classification} classification={classification} size="sm" />
+                    ))}
+                  </div>
+                </>
               )}
-            </div>
-
-            {/* Body */}
-            <div className="relative px-5 pb-5 pt-5">
-              {/* 64px Avatar + crisp white speech bubble */}
-              <div className="flex items-end gap-3.5 text-left">
-                <div className="shrink-0">{avatar ?? <CoachAvatar gender={coachGender} size={64} />}</div>
-                <ModalSpeechBubble>
-                  <p className="relative text-[14px] font-semibold leading-[1.35] text-[#262421]">
-                    {summary.tip}
-                  </p>
-                </ModalSpeechBubble>
-              </div>
-
-              {/* 3 horizontal dark stat cards: badge + big count on top, colored label below */}
-              {pills.length > 0 && (
-                <div className="mt-4 grid grid-cols-3 gap-2.5">
-                  {pills.map(({ id, count }, idx) => {
-                    const meta = CLASSIFICATION_META[id];
-                    return (
-                      <div
-                        key={id}
-                        style={{ animationDelay: `${110 + idx * 70}ms` }}
-                        className="pb-stat-enter flex min-w-0 flex-col items-center justify-center gap-1.5 rounded-[10px] border border-white/[0.05] bg-[#312e2b] px-2 py-3 transition-colors hover:bg-[#383531]"
-                      >
-                        <div className="flex items-center justify-center gap-1.5">
-                          <ClassificationBadge classification={id} size="sm" animate />
-                          <span
-                            className="font-mono text-[20px] font-black leading-none tabular-nums"
-                            style={{ color: meta.textColor }}
+              <div className="grid grid-cols-3 gap-2.5">
+                {evaluating
+                  ? shuffleSlot.map((classification, idx) => {
+                      const meta = CLASSIFICATION_META[classification];
+                      return (
+                        <div
+                          key={idx}
+                          aria-hidden="true"
+                          className="flex min-w-0 flex-col items-center justify-center rounded-[10px] border border-white/[0.05] bg-[#312e2b] px-2 py-3"
+                        >
+                          <div
+                            key={`${shuffleFrame}-${idx}`}
+                            className="pb-eval-swap flex min-w-0 flex-col items-center justify-center gap-1.5"
                           >
-                            <AnimatedCount value={count} />
-                          </span>
+                            <ClassificationBadge classification={classification} size="sm" />
+                            <span
+                              className="max-w-full truncate text-[12px] font-bold leading-none"
+                              style={{ color: meta.textColor }}
+                            >
+                              {meta.label}
+                            </span>
+                          </div>
                         </div>
-                        <span
-                          className="truncate text-[12px] font-bold leading-none"
-                          style={{ color: meta.textColor }}
+                      );
+                    })
+                  : pills.map(({ id, count }, idx) => {
+                      const meta = CLASSIFICATION_META[id];
+                      return (
+                        <div
+                          key={idx}
+                          className="flex min-w-0 flex-col items-center justify-center rounded-[10px] border border-white/[0.05] bg-[#312e2b] px-2 py-3 transition-colors hover:bg-[#383531]"
                         >
-                          {meta.label}
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-
-              {/* Tall 3D green CTA + 2-column secondary actions */}
-              <div className="mt-4 flex flex-col gap-2.5">
-                <button
-                  type="button"
-                  disabled={!canReview}
-                  onClick={onReview}
-                  className="pb-btn-primary inline-flex min-h-[54px] w-full items-center justify-center gap-2.5 rounded-[10px] px-5 py-3.5 text-[18px] font-black tracking-[-0.015em] disabled:opacity-45"
-                >
-                  <GameReviewCtaIcon size={24} />
-                  <span>Game Review</span>
-                </button>
-                <div className="grid w-full grid-cols-2 gap-2.5">
-                  {isBotMatch ? (
-                    <>
-                      {onChangeBot && (
-                        <button
-                          type="button"
-                          onClick={onChangeBot}
-                          className="pb-btn-secondary inline-flex min-h-[44px] items-center justify-center gap-2 rounded-[10px] px-3 py-2.5 text-[14.5px] font-extrabold"
-                        >
-                          <NewBotIcon size={20} />
-                          <span>New Bot</span>
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={onRematch}
-                        className="pb-btn-secondary inline-flex min-h-[44px] items-center justify-center gap-2 rounded-[10px] px-3 py-2.5 text-[14.5px] font-extrabold"
-                      >
-                        <RematchIcon size={20} />
-                        <span>Rematch</span>
-                      </button>
-                    </>
-                  ) : (
-                    <>
-                      <button
-                        type="button"
-                        onClick={onRematch}
-                        className="pb-btn-secondary inline-flex min-h-[44px] items-center justify-center gap-2 rounded-[10px] px-3 py-2.5 text-[14.5px] font-extrabold"
-                      >
-                        <RematchIcon size={20} />
-                        <span>New Game</span>
-                      </button>
-                      {onPlayBots && (
-                        <button
-                          type="button"
-                          onClick={onPlayBots}
-                          className="pb-btn-secondary inline-flex min-h-[44px] items-center justify-center gap-2 rounded-[10px] px-3 py-2.5 text-[14.5px] font-extrabold"
-                        >
-                          <BotGlyphIcon size={20} />
-                          <span>Play Bots</span>
-                        </button>
-                      )}
-                    </>
-                  )}
-                </div>
+                          <div
+                            key={id}
+                            style={{ animationDelay: `${idx * 55}ms` }}
+                            className="pb-eval-swap flex min-w-0 flex-col items-center justify-center gap-1.5"
+                          >
+                            <div className="flex items-center justify-center gap-1.5">
+                              <ClassificationBadge classification={id} size="sm" animate />
+                              <span
+                                className="font-mono text-[20px] font-black leading-none tabular-nums"
+                                style={{ color: meta.textColor }}
+                              >
+                                <AnimatedCount value={count} />
+                              </span>
+                            </div>
+                            <span
+                              className="max-w-full truncate text-[12px] font-bold leading-none"
+                              style={{ color: meta.textColor }}
+                            >
+                              {meta.label}
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })}
               </div>
+            </div>
+          )}
+
+          {/* Tall 3D green CTA + 2-column secondary actions */}
+          <div className="mt-4 flex flex-col gap-2.5">
+            <button
+              type="button"
+              disabled={!canReview}
+              onClick={onReview}
+              className="pb-btn-primary inline-flex min-h-[54px] w-full items-center justify-center gap-2.5 rounded-[10px] px-5 py-3.5 text-[18px] font-black tracking-[-0.015em] disabled:opacity-45"
+            >
+              <GameReviewCtaIcon size={24} />
+              <span>Game Review</span>
+            </button>
+            <div className="grid w-full grid-cols-2 gap-2.5">
+              {isBotMatch ? (
+                <>
+                  {onChangeBot && (
+                    <button
+                      type="button"
+                      onClick={onChangeBot}
+                      className="pb-btn-secondary inline-flex min-h-[44px] items-center justify-center gap-2 rounded-[10px] px-3 py-2.5 text-[14.5px] font-extrabold"
+                    >
+                      <NewBotIcon size={20} />
+                      <span>New Bot</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={onRematch}
+                    className="pb-btn-secondary inline-flex min-h-[44px] items-center justify-center gap-2 rounded-[10px] px-3 py-2.5 text-[14.5px] font-extrabold"
+                  >
+                    <RematchIcon size={20} />
+                    <span>Rematch</span>
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={onRematch}
+                    className="pb-btn-secondary inline-flex min-h-[44px] items-center justify-center gap-2 rounded-[10px] px-3 py-2.5 text-[14.5px] font-extrabold"
+                  >
+                    <RematchIcon size={20} />
+                    <span>New Game</span>
+                  </button>
+                  {onPlayBots && (
+                    <button
+                      type="button"
+                      onClick={onPlayBots}
+                      className="pb-btn-secondary inline-flex min-h-[44px] items-center justify-center gap-2 rounded-[10px] px-3 py-2.5 text-[14.5px] font-extrabold"
+                    >
+                      <BotGlyphIcon size={20} />
+                      <span>Play Bots</span>
+                    </button>
+                  )}
+                </>
+              )}
             </div>
           </div>
-        )}
+        </div>
       </div>
     </div>
   );
@@ -548,7 +549,7 @@ export function ResignConfirmDialog({
       aria-modal="true"
       aria-label="Confirm resignation"
       onPointerDown={requestCancel}
-      className={`${closing ? 'pb-backdrop-exit' : 'pb-backdrop-enter'} fixed inset-0 z-[60] flex items-center justify-center bg-black/72 p-4 backdrop-blur-[2px]`}
+      className={`${closing ? 'pb-backdrop-exit' : 'pb-backdrop-enter'} fixed inset-0 z-[60] flex items-center justify-center bg-black/76 p-4 md:backdrop-blur-[2px]`}
     >
       <div
         onPointerDown={(e) => e.stopPropagation()}

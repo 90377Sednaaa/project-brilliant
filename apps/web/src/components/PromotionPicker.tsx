@@ -45,7 +45,7 @@ export function PromotionPicker({ color, pieceSetId, onPick, onCancel }: Promoti
       aria-modal="true"
       aria-label="Choose promotion piece"
       onPointerDown={onCancel}
-      className="pb-fade-in absolute inset-0 z-30 flex items-center justify-center rounded-[7px] bg-black/55 p-3 backdrop-blur-[2px]"
+      className="pb-fade-in absolute inset-0 z-30 flex items-center justify-center rounded-[7px] bg-black/62 p-3 md:backdrop-blur-[2px]"
     >
       <div
         onPointerDown={(e) => e.stopPropagation()}

@@ -33,11 +33,12 @@ export function EvalBar({
   const label = hasEval ? formatScore(score) : '—';
   const whiteAhead = hasEval ? (score.type === 'mate' ? score.value > 0 : score.value >= 0) : true;
 
-  // When oriented as White, White fill grows from the bottom; when flipped as Black, from the top.
+  // When oriented as White, White fill scales from the bottom; when flipped as Black, from the top.
+  const scaleY = whitePct / 100;
   const whiteStyle: React.CSSProperties =
     orientation === 'white'
-      ? { bottom: 0, height: `${whitePct}%` }
-      : { top: 0, height: `${whitePct}%` };
+      ? { bottom: 0, height: '100%', transformOrigin: 'bottom', transform: `scaleY(${scaleY})` }
+      : { top: 0, height: '100%', transformOrigin: 'top', transform: `scaleY(${scaleY})` };
 
   const labelOnTop =
     (orientation === 'white' && !whiteAhead) || (orientation === 'black' && whiteAhead);
@@ -138,8 +139,8 @@ export function HorizontalEvalBar({
       >
         {/* Crisp white fill anchored right (dark left / white right matching Chess.com Analysis) */}
         <div
-          className="absolute inset-y-0 right-0 bg-[#f0eee9] transition-[width] duration-[380ms] ease-[cubic-bezier(0.22,1,0.36,1)]"
-          style={{ width: `${whitePct}%` }}
+          className="absolute inset-0 origin-right bg-[#f0eee9] transition-transform duration-[380ms] ease-[cubic-bezier(0.22,1,0.36,1)] will-change-transform"
+          style={{ transform: `scaleX(${whitePct / 100})` }}
         />
         <span
           key={`${label}-${whiteAhead ? 'w' : 'b'}`}
@@ -177,8 +178,8 @@ export function HorizontalEvalBar({
       </div>
       <div className="relative h-2.5 w-full overflow-hidden rounded-full border border-white/10 bg-[#403d39]">
         <div
-          className="absolute inset-y-0 right-0 bg-[#f0eee9] transition-[width] duration-[380ms] ease-[cubic-bezier(0.22,1,0.36,1)]"
-          style={{ width: `${whitePct}%` }}
+          className="absolute inset-0 origin-right bg-[#f0eee9] transition-transform duration-[380ms] ease-[cubic-bezier(0.22,1,0.36,1)] will-change-transform"
+          style={{ transform: `scaleX(${whitePct / 100})` }}
         />
       </div>
     </div>

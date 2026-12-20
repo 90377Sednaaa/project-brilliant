@@ -14,6 +14,7 @@ import { Compass, List, Loader2, Pencil } from 'lucide-react';
 import { ClassificationBadge } from './ClassificationBadge';
 import { HorizontalEvalBar } from './EvalBar';
 import { MobileBottomSheet } from './MobileBottomSheet';
+import { MobileFullPage } from './MobileFullPage';
 import {
   FlipBoardIcon,
   GameReviewCtaIcon,
@@ -445,15 +446,15 @@ export function MobileAnalysisView({
         </div>
       </MobileBottomSheet>
 
-      {/* Summary Bottom Sheet */}
-      <MobileBottomSheet
+      {/* Full-page Game Review Summary */}
+      <MobileFullPage
         open={summaryOpen && Boolean(review) && !reviewing}
         onClose={() => setSummaryOpen(false)}
         title="Game Review"
-        maxHeightClass="max-h-[86dvh]"
+        backLabel="Back to analysis"
       >
         {summary}
-      </MobileBottomSheet>
+      </MobileFullPage>
     </div>
   );
 }

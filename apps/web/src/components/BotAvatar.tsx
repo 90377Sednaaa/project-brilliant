@@ -48,6 +48,8 @@ export function BotAvatar({ bot, size = 44, className = '' }: BotAvatarProps) {
         aria-hidden="true"
         width={size}
         height={size}
+        loading="lazy"
+        decoding="async"
         draggable={false}
         style={{ width: size, height: size }}
         className={`block shrink-0 select-none object-cover ${hasRadius ? '' : 'rounded-[8px]'} ${className}`}

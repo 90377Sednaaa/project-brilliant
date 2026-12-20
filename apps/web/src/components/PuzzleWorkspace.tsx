@@ -24,7 +24,7 @@ import { audioEngine } from '@/lib/audio-engine';
 import { loadPuzzleStats, savePuzzleStats, type UserPreferences } from '@/lib/storage';
 import { ChessBoardStage, type BoardArrow } from './ChessBoardStage';
 import { DesktopBoardShell } from './DesktopBoardShell';
-import { MobileBottomSheet } from './MobileBottomSheet';
+import { MobileFullPage } from './MobileFullPage';
 import { GameReviewIcon, HintIcon, PuzzleIcon, SettingsIcon } from './NavIcons';
 import { PromotionPicker } from './PromotionPicker';
 
@@ -927,11 +927,11 @@ export function PuzzleWorkspace({ prefs, onAnalyzeGame, onOpenSettings }: Puzzle
           </button>
         </div>
 
-        <MobileBottomSheet
+        <MobileFullPage
           open={mobileSheetOpen}
           onClose={() => setMobileSheetOpen(false)}
           title="Puzzle Modes"
-          maxHeightClass="max-h-[70dvh]"
+          backLabel="Back to puzzles"
         >
           <div className="space-y-4 p-4">
             {modeControls}
@@ -950,7 +950,7 @@ export function PuzzleWorkspace({ prefs, onAnalyzeGame, onOpenSettings }: Puzzle
               </div>
             </div>
           </div>
-        </MobileBottomSheet>
+        </MobileFullPage>
       </div>
     </>
   );
