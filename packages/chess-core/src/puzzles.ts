@@ -37,13 +37,19 @@ export const PUZZLE_THEME_LABELS: Record<PuzzleTheme, string> = {
 
 export interface ChessPuzzle {
   id: string;
-  /** FEN BEFORE `moves[0]` (the opponent's setup move). */
+  /** FEN BEFORE `moves[0]` (when `hasSetupMove !== false`), or directly on the solver's turn (`hasSetupMove === false`). */
   fen: string;
-  /** Standard Lichess format: `moves[0]` = opponent setup, `moves[1,3,...]` = player solution. */
+  /** Standard Lichess format: `moves[0]` = opponent setup, `moves[1,3,...]` = player solution. When `hasSetupMove === false`, `moves[0,2,...]` = player solution. */
   moves: string[];
   rating: number;
   themes: PuzzleTheme[];
   title: string;
+  /** Defaults to true. Set to false for API puzzles (Daily Lichess / Chess.com) where `fen` is already the solver's move. */
+  hasSetupMove?: boolean;
+  /** Optional last move highlight `[from, to]` when `hasSetupMove === false`. */
+  setupLastMove?: [string, string];
+  /** Optional source badge label (e.g. 'Lichess Daily', 'Chess.com Daily'). */
+  sourceLabel?: string;
 }
 
 export type PuzzleMode = 'rated' | 'rush-3m' | 'rush-5m' | 'survival';

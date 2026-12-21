@@ -19,11 +19,13 @@ import {
 } from '@project-brilliant/chess-core';
 import {
   ArrowRight,
+  Calendar,
   Check,
   Database,
   Flame,
   Loader2,
   Play,
+  Shuffle,
   SlidersHorizontal,
   Sparkles,
   Star,
@@ -35,6 +37,9 @@ import { audioEngine } from '@/lib/audio-engine';
 import {
   PUZZLE_LEVELS,
   buildLiveRushQueue,
+  fetchChessComDailyPuzzle,
+  fetchChessComRandomPuzzle,
+  fetchLichessDailyPuzzle,
   fetchLichessPuzzleBatch,
   getLevelForRating,
   loadSeenPuzzleIds,
@@ -59,11 +64,14 @@ interface PuzzleWorkspaceProps {
   onOpenSettings: () => void;
 }
 
+type UiPuzzleMode = PuzzleMode | 'daily';
+type DailyProvider = 'lichess-daily' | 'chesscom-daily' | 'chesscom-random';
 type RunPhase = 'idle' | 'playing' | 'summary';
 type SolveStatus = 'setup' | 'prompt' | 'correct-step' | 'wrong' | 'solved' | 'solution-shown';
 
-const MODE_OPTIONS: Array<{ id: PuzzleMode; label: string }> = [
+const MODE_OPTIONS: Array<{ id: UiPuzzleMode; label: string }> = [
   { id: 'rated', label: 'Themes' },
+  { id: 'daily', label: 'Daily' },
   { id: 'rush-3m', label: 'Rush 3m' },
   { id: 'rush-5m', label: 'Rush 5m' },
   { id: 'survival', label: 'Survival' },
@@ -103,7 +111,9 @@ function displayPuzzleId(id: string): string {
 export function PuzzleWorkspace({ prefs, onAnalyzeGame, onOpenSettings }: PuzzleWorkspaceProps) {
   const [stats, setStats] = useState<PuzzleStats>(() => loadPuzzleStats());
   const [themeProgress, setThemeProgress] = useState<ThemeLevelProgress>(() => loadThemeLevelProgress());
-  const [mode, setMode] = useState<PuzzleMode>('rated');
+  const [mode, setMode] = useState<UiPuzzleMode>('rated');
+  const [dailyProvider, setDailyProvider] = useState<DailyProvider>('lichess-daily');
+  const [dailyError, setDailyError] = useState<string | null>(null);
   const [selectedTheme, setSelectedTheme] = useState<PuzzleThemeSelection>('all');
   const [selectedLevel, setSelectedLevel] = useState<PuzzleLevelNumber | 'auto'>(1);
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
@@ -142,19 +152,24 @@ export function PuzzleWorkspace({ prefs, onAnalyzeGame, onOpenSettings }: Puzzle
   const statsRef = useRef(stats);
   statsRef.current = stats;
 
-  const isTimedOrSurvival = mode !== 'rated';
+  const isTimedOrSurvival = mode !== 'rated' && mode !== 'daily';
+  const hasSetupMove = puzzle.hasSetupMove !== false;
   const solverColor = useMemo<Color>(() => {
-    const preSetupColor = colorFromFen(puzzle.fen);
-    return preSetupColor === 'white' ? 'black' : 'white';
-  }, [puzzle.fen]);
+    const baseColor = colorFromFen(puzzle.fen);
+    return hasSetupMove ? (baseColor === 'white' ? 'black' : 'white') : baseColor;
+  }, [puzzle.fen, hasSetupMove]);
 
   const dests = useMemo(() => getLegalDests(currentFen), [currentFen]);
   const puzzleLevelDef = useMemo(() => getLevelForRating(puzzle.rating), [puzzle.rating]);
-  const totalPlayerSteps = Math.max(1, Math.floor(puzzle.moves.length / 2));
+  const totalPlayerSteps = hasSetupMove
+    ? Math.max(1, Math.floor(puzzle.moves.length / 2))
+    : Math.max(1, Math.ceil(puzzle.moves.length / 2));
   const completedPlayerSteps =
     status === 'solved' || status === 'solution-shown'
       ? totalPlayerSteps
-      : Math.max(0, Math.floor(Math.max(0, solutionIdx - 1) / 2));
+      : hasSetupMove
+        ? Math.max(0, Math.floor(Math.max(0, solutionIdx - 1) / 2))
+        : Math.max(0, Math.ceil(solutionIdx / 2));
 
   const clearTimers = useCallback(() => {
     if (setupTimerRef.current !== null) {
@@ -177,7 +192,8 @@ export function PuzzleWorkspace({ prefs, onAnalyzeGame, onOpenSettings }: Puzzle
     });
   }, []);
 
-  // Load puzzle and animate `moves[0]` (opponent setup move) after 260ms
+  // Load puzzle: either directly on the solver's turn (`hasSetupMove === false`, Daily APIs)
+  // or animate `moves[0]` (opponent setup move) after 260ms.
   const loadPuzzle = useCallback(
     (nextPuzzle: ChessPuzzle, playAudio = true) => {
       clearTimers();
@@ -186,14 +202,19 @@ export function PuzzleWorkspace({ prefs, onAnalyzeGame, onOpenSettings }: Puzzle
       setPuzzle(nextPuzzle);
       setCurrentFen(nextPuzzle.fen);
       setSolutionIdx(0);
-      setLastMove(undefined);
+      setLastMove(nextPuzzle.setupLastMove);
       setHintArrow(null);
       setLastDelta(null);
       setPendingPromo(null);
       setFailedCurrentPuzzle(false);
       setJustCompletedLevel(null);
-      setStatus('setup');
 
+      if (nextPuzzle.hasSetupMove === false) {
+        setStatus('prompt');
+        return;
+      }
+
+      setStatus('setup');
       const setupUci = nextPuzzle.moves[0];
       if (!setupUci) {
         setStatus('prompt');
@@ -224,6 +245,35 @@ export function PuzzleWorkspace({ prefs, onAnalyzeGame, onOpenSettings }: Puzzle
       }, 260);
     },
     [clearTimers]
+  );
+
+  const loadDailyPuzzle = useCallback(
+    async (provider: DailyProvider, playAudio = true) => {
+      const seq = ++fetchSeqRef.current;
+      setDailyProvider(provider);
+      setDailyError(null);
+      setFetchingDb(true);
+      try {
+        const next =
+          provider === 'lichess-daily'
+            ? await fetchLichessDailyPuzzle()
+            : provider === 'chesscom-daily'
+              ? await fetchChessComDailyPuzzle()
+              : await fetchChessComRandomPuzzle();
+        if (fetchSeqRef.current !== seq) return;
+        loadPuzzle(next, playAudio);
+      } catch (err) {
+        if (fetchSeqRef.current !== seq) return;
+        setDailyError(
+          err instanceof Error
+            ? err.message
+            : 'Could not load daily puzzle. Check your connection and try again.'
+        );
+      } finally {
+        if (fetchSeqRef.current === seq) setFetchingDb(false);
+      }
+    },
+    [loadPuzzle]
   );
 
   // Pick a fresh puzzle from the live Lichess DB (fetching a batch if needed)
@@ -302,7 +352,7 @@ export function PuzzleWorkspace({ prefs, onAnalyzeGame, onOpenSettings }: Puzzle
   }, [runPhase, mode]);
 
   const finishRushRun = useCallback(
-    (finalScore: number, runMode: PuzzleMode) => {
+    (finalScore: number, runMode: UiPuzzleMode) => {
       clearTimers();
       setRunPhase('summary');
       persistStats((prev) => {
@@ -342,7 +392,7 @@ export function PuzzleWorkspace({ prefs, onAnalyzeGame, onOpenSettings }: Puzzle
   );
 
   const handleStartRush = useCallback(
-    async (targetMode: PuzzleMode) => {
+    async (targetMode: UiPuzzleMode) => {
       setFetchingDb(true);
       try {
         const { source } = await fetchLichessPuzzleBatch('all', false);
@@ -367,14 +417,18 @@ export function PuzzleWorkspace({ prefs, onAnalyzeGame, onOpenSettings }: Puzzle
   );
 
   const handleSwitchMode = useCallback(
-    (nextMode: PuzzleMode) => {
+    (nextMode: UiPuzzleMode) => {
       clearTimers();
       setMode(nextMode);
       setHintArrow(null);
       setLastDelta(null);
+      setDailyError(null);
       if (nextMode === 'rated') {
         setRunPhase('idle');
         void loadNextThemePuzzle(selectedTheme, selectedLevel, true);
+      } else if (nextMode === 'daily') {
+        setRunPhase('idle');
+        void loadDailyPuzzle(dailyProvider, true);
       } else {
         setRunPhase('idle');
         setRushScore(0);
@@ -382,7 +436,7 @@ export function PuzzleWorkspace({ prefs, onAnalyzeGame, onOpenSettings }: Puzzle
         setRushSecondsLeft(nextMode === 'rush-3m' ? 180 : 300);
       }
     },
-    [clearTimers, selectedTheme, selectedLevel, loadNextThemePuzzle]
+    [clearTimers, selectedTheme, selectedLevel, loadNextThemePuzzle, dailyProvider, loadDailyPuzzle]
   );
 
   const advanceRushPuzzle = useCallback(
@@ -435,6 +489,15 @@ export function PuzzleWorkspace({ prefs, onAnalyzeGame, onOpenSettings }: Puzzle
               failedIds: prev.failedIds.includes(puzzle.id)
                 ? prev.failedIds
                 : [...prev.failedIds.slice(-300), puzzle.id],
+            }));
+          }
+        } else if (mode === 'daily') {
+          if (!failedCurrentPuzzle) {
+            setFailedCurrentPuzzle(true);
+            persistStats((prev) => ({
+              ...prev,
+              streak: 0,
+              totalAttempted: prev.totalAttempted + 1,
             }));
           }
         } else if (runPhase === 'playing') {
@@ -508,6 +571,21 @@ export function PuzzleWorkspace({ prefs, onAnalyzeGame, onOpenSettings }: Puzzle
                 : [...prev.solvedIds.slice(-500), puzzle.id],
             }));
           }
+        } else if (mode === 'daily') {
+          persistStats((prev) => {
+            const already = prev.solvedIds.includes(puzzle.id);
+            const nextStreak = already || failedCurrentPuzzle ? prev.streak : prev.streak + 1;
+            return {
+              ...prev,
+              streak: nextStreak,
+              bestStreak: Math.max(prev.bestStreak, nextStreak),
+              totalSolved: already ? prev.totalSolved : prev.totalSolved + 1,
+              totalAttempted: already || failedCurrentPuzzle ? prev.totalAttempted : prev.totalAttempted + 1,
+              solvedIds: already
+                ? prev.solvedIds
+                : [...prev.solvedIds.slice(-500), puzzle.id],
+            };
+          });
         } else if (runPhase === 'playing') {
           const nextScore = rushScore + 1;
           setRushScore(nextScore);
@@ -603,7 +681,7 @@ export function PuzzleWorkspace({ prefs, onAnalyzeGame, onOpenSettings }: Puzzle
 
   const boardInteractive =
     !fetchingDb &&
-    (mode === 'rated' || runPhase === 'playing') &&
+    (mode === 'rated' || mode === 'daily' || runPhase === 'playing') &&
     (status === 'prompt' || status === 'wrong');
 
   const boardNode = (
@@ -695,7 +773,7 @@ export function PuzzleWorkspace({ prefs, onAnalyzeGame, onOpenSettings }: Puzzle
   const modeControls = (
     <div className="space-y-3">
       {/* Mode switcher */}
-      <div className="grid grid-cols-4 gap-1 rounded-[10px] bg-[#1b1a18] p-1">
+      <div className="grid grid-cols-5 gap-1 rounded-[10px] bg-[#1b1a18] p-1">
         {MODE_OPTIONS.map((opt) => {
           const active = mode === opt.id;
           return (
@@ -704,7 +782,7 @@ export function PuzzleWorkspace({ prefs, onAnalyzeGame, onOpenSettings }: Puzzle
               type="button"
               onClick={() => handleSwitchMode(opt.id)}
               aria-pressed={active}
-              className={`pb-press rounded-[7px] px-1.5 py-2 text-[11.5px] font-extrabold transition-colors ${
+              className={`pb-press rounded-[7px] px-1 py-2 text-[10.5px] font-extrabold transition-colors ${
                 active ? 'bg-[#3b3833] text-ink shadow-xs' : 'text-ink-muted hover:text-ink'
               }`}
             >
@@ -713,6 +791,59 @@ export function PuzzleWorkspace({ prefs, onAnalyzeGame, onOpenSettings }: Puzzle
           );
         })}
       </div>
+
+      {mode === 'daily' && (
+        <div className="space-y-2.5 rounded-[12px] border border-white/8 bg-[#1f1e1c] p-3">
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 text-[10.5px] font-bold uppercase tracking-[0.07em] text-ink-dim">
+              <Calendar size={11} className="text-[#a9d874]" />
+              <span>Daily &amp; Archive APIs</span>
+            </span>
+            <span className="rounded-full bg-white/[0.06] px-2 py-0.5 text-[10px] font-bold text-[#a9d874]">
+              Live
+            </span>
+          </div>
+          <div className="grid grid-cols-3 gap-1.5">
+            {(
+              [
+                { id: 'lichess-daily', label: 'Lichess Daily' },
+                { id: 'chesscom-daily', label: 'Chess.com' },
+                { id: 'chesscom-random', label: 'Random' },
+              ] as const
+            ).map((src) => {
+              const active = dailyProvider === src.id;
+              return (
+                <button
+                  key={src.id}
+                  type="button"
+                  disabled={fetchingDb}
+                  onClick={() => void loadDailyPuzzle(src.id, true)}
+                  aria-pressed={active}
+                  className={`pb-press rounded-[8px] border px-1.5 py-2 text-[11px] font-extrabold transition-colors disabled:opacity-55 ${
+                    active
+                      ? 'border-[#7fbf45] bg-[#2a3522] text-white'
+                      : 'border-white/8 bg-[#252421] text-ink-muted hover:border-white/18 hover:text-ink'
+                  }`}
+                >
+                  {src.label}
+                </button>
+              );
+            })}
+          </div>
+          {dailyError && (
+            <div className="pb-shake-x rounded-[8px] border border-[#ca3431]/45 bg-[#3d2120] px-2.5 py-2 text-[11.5px] font-semibold text-[#f7c0bd]">
+              {dailyError}
+            </div>
+          )}
+          <p className="text-[11px] leading-snug text-ink-muted">
+            {dailyProvider === 'lichess-daily'
+              ? 'Today’s official Lichess Daily Puzzle (cached per day).'
+              : dailyProvider === 'chesscom-daily'
+                ? 'Today’s official titled Chess.com Daily Puzzle.'
+                : 'Unlimited random titled puzzles from the Chess.com Daily archive.'}
+          </p>
+        </div>
+      )}
 
       {mode === 'rated' && (
         <div className="space-y-3 rounded-[12px] border border-white/8 bg-[#1f1e1c] p-3">
@@ -737,7 +868,7 @@ export function PuzzleWorkspace({ prefs, onAnalyzeGame, onOpenSettings }: Puzzle
             aria-label="Select puzzle theme"
             className="pb-input w-full rounded-[9px] px-3 py-2 text-[13px] font-bold"
           >
-            <option value="all">All Themes (Mixed Tactics)</option>
+            <option value="all">All Themes ({PUZZLE_CATALOG.length} offline + Live DB)</option>
             {AVAILABLE_THEMES.map((t) => {
               const c = themeProgress[t] ?? {};
               const mastered = PUZZLE_LEVELS.filter((l) => (c[l.level] ?? 0) >= l.goalCount).length;
@@ -1113,15 +1244,20 @@ export function PuzzleWorkspace({ prefs, onAnalyzeGame, onOpenSettings }: Puzzle
                   <span>Review</span>
                 </button>
               </div>
-              {mode === 'rated' && (
+              {(mode === 'rated' || (mode === 'daily' && dailyProvider === 'chesscom-random')) && (
                 <button
                   type="button"
                   disabled={fetchingDb}
-                  onClick={() => handleNextRated()}
+                  onClick={() =>
+                    mode === 'daily'
+                      ? void loadDailyPuzzle('chesscom-random', true)
+                      : handleNextRated()
+                  }
                   className="pb-btn-primary inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-[10px] px-4 py-2.5 text-[15.5px] font-black disabled:opacity-60"
                 >
-                  <span>Next Puzzle</span>
-                  <ArrowRight size={17} />
+                  {mode === 'daily' ? <Shuffle size={17} /> : null}
+                  <span>{mode === 'daily' ? 'Another Random Puzzle' : 'Next Puzzle'}</span>
+                  {mode === 'rated' ? <ArrowRight size={17} /> : null}
                 </button>
               )}
             </div>
@@ -1256,10 +1392,24 @@ export function PuzzleWorkspace({ prefs, onAnalyzeGame, onOpenSettings }: Puzzle
           <button
             type="button"
             disabled={fetchingDb}
-            onClick={() => (mode === 'rated' ? handleNextRated() : void handleStartRush(mode))}
+            onClick={() =>
+              mode === 'rated'
+                ? handleNextRated()
+                : mode === 'daily'
+                  ? void loadDailyPuzzle(dailyProvider === 'chesscom-random' ? 'chesscom-random' : dailyProvider, true)
+                  : void handleStartRush(mode)
+            }
             className="pb-btn-primary pb-cta-green flex h-[46px] items-center justify-center rounded-[10px] px-2 text-[13.5px] font-extrabold text-white disabled:opacity-60"
           >
-            {mode === 'rated' ? 'Next' : runPhase === 'playing' ? 'Restart' : 'Start'}
+            {mode === 'rated'
+              ? 'Next'
+              : mode === 'daily'
+                ? dailyProvider === 'chesscom-random'
+                  ? 'Random'
+                  : 'Reload'
+                : runPhase === 'playing'
+                  ? 'Restart'
+                  : 'Start'}
           </button>
         </div>
 

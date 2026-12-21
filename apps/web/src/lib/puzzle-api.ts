@@ -3,6 +3,7 @@ import {
   PUZZLE_CATALOG,
   PUZZLE_THEME_LABELS,
   applyMoveToFen,
+  parsePgnGame,
   type ChessPuzzle,
   type PromotionPiece,
   type PuzzleTheme,
@@ -389,4 +390,155 @@ export function buildLiveRushQueue(excludeIds: ReadonlySet<string>): ChessPuzzle
     .map((p) => ({ p, sortKey: p.rating + (Math.random() - 0.5) * 80 }))
     .sort((a, b) => a.sortKey - b.sortKey)
     .map((x) => x.p);
+}
+
+// ── Daily & Archive Puzzle APIs (Lichess Daily + Chess.com Daily/Random) ────
+
+const DAILY_CACHE_PREFIX = 'pb_daily_puzzle_v1_';
+
+function todayUtcKey(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function readDailyCache(provider: 'lichess' | 'chesscom'): ChessPuzzle | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(`${DAILY_CACHE_PREFIX}${provider}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { date?: string; puzzle?: ChessPuzzle };
+    if (parsed.date === todayUtcKey() && parsed.puzzle?.id && parsed.puzzle?.fen) {
+      return parsed.puzzle;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function writeDailyCache(provider: 'lichess' | 'chesscom', puzzle: ChessPuzzle): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(
+      `${DAILY_CACHE_PREFIX}${provider}`,
+      JSON.stringify({ date: todayUtcKey(), puzzle })
+    );
+  } catch {
+    // ignore storage errors
+  }
+}
+
+interface LichessDailyResponse {
+  puzzle?: {
+    id?: string;
+    rating?: number;
+    plays?: number;
+    solution?: string[];
+    themes?: string[];
+    fen?: string;
+    lastMove?: string;
+  };
+}
+
+/**
+ * Fetches today's official Lichess Daily Puzzle (CORS-enabled, no auth, cached per UTC day).
+ */
+export async function fetchLichessDailyPuzzle(): Promise<ChessPuzzle> {
+  const cached = readDailyCache('lichess');
+  if (cached) return cached;
+
+  const data = await fetchJson<LichessDailyResponse>('https://lichess.org/api/puzzle/daily');
+  const p = data.puzzle;
+  if (!p?.id || !p.fen || !Array.isArray(p.solution) || p.solution.length === 0) {
+    throw new Error('Could not parse Lichess daily puzzle.');
+  }
+
+  const matchedThemes: PuzzleTheme[] = [];
+  for (const t of p.themes ?? []) {
+    if (KNOWN_THEMES.has(t as PuzzleTheme) && !matchedThemes.includes(t as PuzzleTheme)) {
+      matchedThemes.push(t as PuzzleTheme);
+    }
+  }
+  const rating = typeof p.rating === 'number' && Number.isFinite(p.rating) ? Math.round(p.rating) : 1500;
+  const setupLastMove: [string, string] | undefined =
+    p.lastMove && p.lastMove.length >= 4
+      ? [p.lastMove.slice(0, 2), p.lastMove.slice(2, 4)]
+      : undefined;
+
+  const built: ChessPuzzle = {
+    id: `ld-${p.id}`,
+    fen: p.fen,
+    moves: p.solution,
+    rating,
+    themes: matchedThemes.length > 0 ? matchedThemes : ['sacrifice'],
+    title: `Lichess Daily · ${todayUtcKey()}`,
+    hasSetupMove: false,
+    setupLastMove,
+    sourceLabel: 'Lichess Daily',
+  };
+  writeDailyCache('lichess', built);
+  return built;
+}
+
+interface ChessComPuzzleResponse {
+  title?: string;
+  url?: string;
+  publish_time?: number;
+  fen?: string;
+  pgn?: string;
+}
+
+function parseChessComPuzzle(raw: ChessComPuzzleResponse, sourceLabel: string, prefix: string): ChessPuzzle {
+  if (!raw.fen || !raw.pgn) {
+    throw new Error(`Could not parse ${sourceLabel} puzzle.`);
+  }
+  const parsed = parsePgnGame(raw.pgn);
+  if (parsed.moves.length === 0) {
+    throw new Error(`${sourceLabel} puzzle contained no legal solution moves.`);
+  }
+  const uciMoves = parsed.moves.map((m) => m.uci);
+  const slug = raw.url?.split('/').pop() ?? String(raw.publish_time ?? Date.now());
+  const titleLower = (raw.title ?? '').toLowerCase();
+  const themes: PuzzleTheme[] = [];
+  if (/mate in 1\b/.test(titleLower)) themes.push('mateIn1');
+  else if (/mate in 2\b/.test(titleLower)) themes.push('mateIn2');
+  else if (/mate in [3-9]\b/.test(titleLower)) themes.push('mateIn3');
+  if (titleLower.includes('fork')) themes.push('fork');
+  if (titleLower.includes('pin')) themes.push('pin');
+  if (titleLower.includes('skewer')) themes.push('skewer');
+  if (titleLower.includes('smothered')) themes.push('smotheredMate');
+  if (titleLower.includes('back rank')) themes.push('backRankMate');
+  if (titleLower.includes('deflect')) themes.push('deflection');
+  if (titleLower.includes('sacrific')) themes.push('sacrifice');
+  if (themes.length === 0) themes.push('sacrifice');
+
+  return {
+    id: `${prefix}-${slug}`,
+    fen: raw.fen,
+    moves: uciMoves,
+    rating: 1500,
+    themes,
+    title: raw.title?.trim() || `${sourceLabel} Puzzle`,
+    hasSetupMove: false,
+    sourceLabel,
+  };
+}
+
+/**
+ * Fetches today's official Chess.com Daily Puzzle (CORS *, no auth, cached per UTC day).
+ */
+export async function fetchChessComDailyPuzzle(): Promise<ChessPuzzle> {
+  const cached = readDailyCache('chesscom');
+  if (cached) return cached;
+  const data = await fetchJson<ChessComPuzzleResponse>('https://api.chess.com/pub/puzzle');
+  const built = parseChessComPuzzle(data, 'Chess.com Daily', 'cd');
+  writeDailyCache('chesscom', built);
+  return built;
+}
+
+/**
+ * Fetches a random titled puzzle from the Chess.com Daily Puzzle archive (CORS *, no auth).
+ */
+export async function fetchChessComRandomPuzzle(): Promise<ChessPuzzle> {
+  const data = await fetchJson<ChessComPuzzleResponse>('https://api.chess.com/pub/puzzle/random');
+  return parseChessComPuzzle(data, 'Chess.com Archive', 'ca');
 }
