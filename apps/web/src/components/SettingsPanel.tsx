@@ -222,11 +222,13 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
       depthPreset: DEFAULT_PREFERENCES.depthPreset,
       showBestMoveArrow: DEFAULT_PREFERENCES.showBestMoveArrow,
       ttsTier: DEFAULT_PREFERENCES.ttsTier,
+      ttsEnabled: DEFAULT_PREFERENCES.ttsEnabled,
       ttsAutoRead: DEFAULT_PREFERENCES.ttsAutoRead,
       ttsAnnounceMoves: false,
       ttsRate: DEFAULT_PREFERENCES.ttsRate,
       ttsVoiceId: undefined,
       ttsVoiceGender: undefined,
+      aiCoachAutoExplain: DEFAULT_PREFERENCES.aiCoachAutoExplain,
       byokCoach: undefined,
       byokTts: undefined,
     });
@@ -369,7 +371,7 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
                   role="radio"
                   aria-checked={active}
                   onClick={() => onUpdate({ depthPreset: id })}
-                  className={`group relative rounded-[11px] border p-3.5 text-left transition-colors ${
+                  className={`pb-card-lift group relative rounded-[11px] border p-3.5 text-left ${
                     active
                       ? 'border-[#7fbf45] bg-[#252d20]'
                       : 'border-white/8 bg-[#201f1c] hover:border-white/20 hover:bg-[#24221f]'
@@ -378,8 +380,8 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[14px] font-extrabold text-ink">{p.label}</span>
                     <span
-                      className={`flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full border-2 ${
-                        active ? 'border-[#7fbf45] bg-[#7fbf45] text-[#17200f]' : 'border-white/18 text-transparent'
+                      className={`flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full border-2 transition-colors ${
+                        active ? 'pb-chip-pop border-[#7fbf45] bg-[#7fbf45] text-[#17200f]' : 'border-white/18 text-transparent'
                       }`}
                       aria-hidden="true"
                     >
@@ -490,11 +492,29 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
           </div>
           <div className="pb-subcard space-y-3 rounded-[10px] p-3.5">
             <ToggleRow
-              title="Auto-read explanations"
-              description="Speak the coach's notes automatically when stepping through moves."
-              checked={prefs.ttsAutoRead}
-              onChange={() => onUpdate({ ttsAutoRead: !prefs.ttsAutoRead })}
+              title="Coach voiceover (Speaker)"
+              description="Enable spoken audio for coach explanations during Game Review."
+              checked={prefs.ttsEnabled}
+              onChange={() =>
+                onUpdate({
+                  ttsEnabled: !prefs.ttsEnabled,
+                  ...(!prefs.ttsEnabled ? {} : { ttsAutoRead: false }),
+                })
+              }
             />
+            <div className="border-t border-white/8 pt-3">
+              <ToggleRow
+                title="Auto-read explanations (Auto)"
+                description="Speak the coach's notes automatically when stepping through moves."
+                checked={prefs.ttsEnabled && prefs.ttsAutoRead}
+                onChange={() =>
+                  onUpdate({
+                    ttsAutoRead: !prefs.ttsAutoRead,
+                    ...(!prefs.ttsAutoRead ? { ttsEnabled: true } : {}),
+                  })
+                }
+              />
+            </div>
             <div className="flex flex-col gap-2 border-t border-white/8 pt-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
               <div>
                 <div className="text-[13px] font-bold text-ink">Speaking speed</div>
@@ -920,6 +940,15 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
           subtitle="The built-in coach always works offline for free. Add your own key for deeper conversational explanations, sent straight from your browser."
           right={<StatusChip tone={hasKey ? 'teal' : 'neutral'}>{hasKey ? 'Key saved locally' : 'Not configured'}</StatusChip>}
         >
+          <div className="pb-subcard rounded-[10px] p-3.5">
+            <ToggleRow
+              title="Ask AI automatically"
+              description="Automatically enrich Game Review coach notes using your configured AI provider."
+              checked={Boolean(prefs.aiCoachAutoExplain)}
+              onChange={() => onUpdate({ aiCoachAutoExplain: !prefs.aiCoachAutoExplain })}
+            />
+          </div>
+
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="block">
               <span className="mb-1.5 block text-[11.5px] font-bold uppercase tracking-[0.06em] text-ink-dim">

@@ -1,10 +1,10 @@
 'use client';
 
 import React from 'react';
-import { ChevronRight, History, Palette, Settings, Upload } from 'lucide-react';
+import { ChevronRight, GraduationCap, History, Palette, Settings, Upload } from 'lucide-react';
 import { BrilliantLogo } from './BrilliantLogo';
 
-export type MoreDestination = 'import' | 'history' | 'themes' | 'settings';
+export type MoreDestination = 'lessons' | 'import' | 'history' | 'themes' | 'settings';
 
 interface MobileMorePageProps {
   onNavigate: (destination: MoreDestination) => void;
@@ -19,6 +19,17 @@ const GROUPS: Array<{
     icon: React.ReactNode;
   }>;
 }> = [
+  {
+    label: 'Learn',
+    items: [
+      {
+        id: 'lessons',
+        title: 'Interactive Lessons',
+        description: 'Guided courses from New to Chess to Advanced',
+        icon: <GraduationCap size={20} strokeWidth={2.2} />,
+      },
+    ],
+  },
   {
     label: 'Library',
     items: [

@@ -12,4 +12,6 @@ export * from './arrows.js';
 export * from './bots.js';
 export * from './puzzles.js';
 export * from './data/puzzles.js';
+export * from './lessons.js';
+export * from './data/lessons.js';
 export * from './explorer.js';

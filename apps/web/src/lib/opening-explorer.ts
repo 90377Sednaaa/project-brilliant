@@ -73,15 +73,56 @@ function buildOfflineResult(
   };
 }
 
+async function fetchExplorerEndpoint(
+  url: string,
+  signal: AbortSignal,
+  bearerToken?: string
+): Promise<Response> {
+  const headers: Record<string, string> = { Accept: 'application/json' };
+  const cleanToken = bearerToken?.trim();
+  if (cleanToken) headers['Authorization'] = `Bearer ${cleanToken}`;
+  return fetch(url, { headers, signal });
+}
+
+function parseExplorerRaw(raw: LichessExplorerRawResponse): ExplorerResponse {
+  const moves: ExplorerMoveStat[] = (raw.moves ?? []).map((m) => ({
+    uci: m.uci,
+    san: m.san,
+    white: m.white ?? 0,
+    draws: m.draws ?? 0,
+    black: m.black ?? 0,
+    total: (m.white ?? 0) + (m.draws ?? 0) + (m.black ?? 0),
+    averageRating: m.averageRating,
+    opening: m.opening,
+  }));
+  const topGames: ExplorerTopGame[] = (raw.topGames ?? []).map((g) => ({
+    id: g.id,
+    white: { name: g.white?.name ?? 'Unknown', rating: g.white?.rating },
+    black: { name: g.black?.name ?? 'Unknown', rating: g.black?.rating },
+    winner: g.winner ?? null,
+    year: g.year,
+    month: g.month,
+  }));
+  return {
+    white: raw.white ?? 0,
+    draws: raw.draws ?? 0,
+    black: raw.black ?? 0,
+    opening: raw.opening ?? null,
+    moves,
+    topGames,
+  };
+}
+
 /**
  * Fetches live Masters or Lichess community opening statistics with caching and
- * automatic fallback to the offline CC0 ECO trie when offline or rate-limited.
+ * automatic fallback to live Masters (on Lichess 401) or the offline CC0 ECO trie.
  */
 export async function fetchOpeningExplorer(
   fen: string,
   sanMoves: readonly string[],
   database: ExplorerDatabase,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  lichessToken?: string
 ): Promise<OpeningExplorerResult> {
   if (database === 'eco') {
     return buildOfflineResult(sanMoves, fen);
@@ -94,9 +135,10 @@ export async function fetchOpeningExplorer(
   }
 
   const encodedFen = encodeURIComponent(fen);
+  const mastersUrl = `https://explorer.lichess.ovh/masters?fen=${encodedFen}&topGames=6&moves=12`;
   const url =
     database === 'masters'
-      ? `https://explorer.lichess.ovh/masters?fen=${encodedFen}&topGames=6&moves=12`
+      ? mastersUrl
       : `https://explorer.lichess.ovh/lichess?variant=standard&speeds=blitz,rapid,classical&ratings=1600,1800,2000,2200,2500&fen=${encodedFen}&topGames=4&moves=12`;
 
   const timeoutCtrl = new AbortController();
@@ -105,10 +147,43 @@ export async function fetchOpeningExplorer(
   signal?.addEventListener('abort', onParentAbort, { once: true });
 
   try {
-    const res = await fetch(url, {
-      headers: { Accept: 'application/json' },
-      signal: timeoutCtrl.signal,
-    });
+    const res = await fetchExplorerEndpoint(
+      url,
+      timeoutCtrl.signal,
+      database === 'lichess' ? lichessToken : undefined
+    );
+
+    if (res.status === 401 && database === 'lichess') {
+      // Lichess now requires auth for /lichess while /masters remains public & free.
+      // Automatically serve live Masters stats instead of degrading to an empty offline table.
+      const mastersKey = fenCacheKey('masters', fen);
+      const cachedMasters = explorerCache.get(mastersKey);
+      if (cachedMasters) {
+        return {
+          ...cachedMasters,
+          source: 'masters',
+          fallbackNotice:
+            'Lichess community stats now require a Lichess token — showing live Masters database.',
+        };
+      }
+      const mastersRes = await fetchExplorerEndpoint(mastersUrl, timeoutCtrl.signal);
+      if (mastersRes.ok) {
+        const parsedMasters = parseExplorerRaw((await mastersRes.json()) as LichessExplorerRawResponse);
+        setCached(mastersKey, parsedMasters);
+        return {
+          ...parsedMasters,
+          source: 'masters',
+          fallbackNotice:
+            'Lichess community stats now require a Lichess token — showing live Masters database.',
+        };
+      }
+      return buildOfflineResult(
+        sanMoves,
+        fen,
+        'Lichess community database requires a token (401) — showing offline ECO book.'
+      );
+    }
+
     if (!res.ok) {
       return buildOfflineResult(
         sanMoves,
@@ -116,33 +191,9 @@ export async function fetchOpeningExplorer(
         `Live ${database === 'masters' ? 'Masters' : 'Lichess'} database unavailable (${res.status}) — showing offline ECO book.`
       );
     }
+
     const raw = (await res.json()) as LichessExplorerRawResponse;
-    const moves: ExplorerMoveStat[] = (raw.moves ?? []).map((m) => ({
-      uci: m.uci,
-      san: m.san,
-      white: m.white ?? 0,
-      draws: m.draws ?? 0,
-      black: m.black ?? 0,
-      total: (m.white ?? 0) + (m.draws ?? 0) + (m.black ?? 0),
-      averageRating: m.averageRating,
-      opening: m.opening,
-    }));
-    const topGames: ExplorerTopGame[] = (raw.topGames ?? []).map((g) => ({
-      id: g.id,
-      white: { name: g.white?.name ?? 'Unknown', rating: g.white?.rating },
-      black: { name: g.black?.name ?? 'Unknown', rating: g.black?.rating },
-      winner: g.winner ?? null,
-      year: g.year,
-      month: g.month,
-    }));
-    const parsed: ExplorerResponse = {
-      white: raw.white ?? 0,
-      draws: raw.draws ?? 0,
-      black: raw.black ?? 0,
-      opening: raw.opening ?? null,
-      moves,
-      topGames,
-    };
+    const parsed = parseExplorerRaw(raw);
     setCached(key, parsed);
     return { ...parsed, source: database };
   } catch (err) {

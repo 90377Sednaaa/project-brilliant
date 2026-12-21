@@ -17,18 +17,23 @@ function mid(a: [number, number], b: [number, number]): [number, number] {
   return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
 }
 
-function buildSmoothLine(points: Array<[number, number]>): string {
+function buildSmoothLine(
+  points: Array<[number, number]>,
+  minY: number,
+  maxY: number
+): string {
   if (points.length === 0) return '';
-  if (points.length === 1) return `M ${points[0]![0]} ${points[0]![1]}`;
-  let d = `M ${points[0]![0].toFixed(1)} ${points[0]![1].toFixed(1)}`;
+  if (points.length === 1) return `M ${points[0]![0].toFixed(1)} ${points[0]![1].toFixed(1)}`;
+  const clampY = (y: number) => Math.max(minY, Math.min(maxY, y));
+  let d = `M ${points[0]![0].toFixed(1)} ${clampY(points[0]![1]).toFixed(1)}`;
   for (let i = 1; i < points.length - 1; i++) {
     const cur = points[i]!;
     const next = points[i + 1]!;
     const m = mid(cur, next);
-    d += ` Q ${cur[0].toFixed(1)} ${cur[1].toFixed(1)} ${m[0].toFixed(1)} ${m[1].toFixed(1)}`;
+    d += ` Q ${cur[0].toFixed(1)} ${clampY(cur[1]).toFixed(1)} ${m[0].toFixed(1)} ${clampY(m[1]).toFixed(1)}`;
   }
   const last = points[points.length - 1]!;
-  d += ` L ${last[0].toFixed(1)} ${last[1].toFixed(1)}`;
+  d += ` L ${last[0].toFixed(1)} ${clampY(last[1]).toFixed(1)}`;
   return d;
 }
 
@@ -46,29 +51,31 @@ export function EvalGraph({ review, currentPly, onSelectPly }: EvalGraphProps) {
 
   const model = useMemo(() => {
     const W = 360;
-    const H = 82;
-    const PAD_X = 6;
+    const H = 94;
+    const PAD_X = 10;
+    const PAD_Y = 10;
     const innerW = W - PAD_X * 2;
+    const innerH = H - PAD_Y * 2;
     const midY = H / 2;
     const maxPly = Math.max(1, series[series.length - 1]?.ply ?? series.length - 1);
     const toX = (ply: number) => PAD_X + (Math.max(0, Math.min(maxPly, ply)) / maxPly) * innerW;
     const toY = (barPct: number) => {
       const safe = Number.isFinite(barPct) ? Math.max(0, Math.min(100, barPct)) : 50;
-      return H - (safe / 100) * H;
+      return H - PAD_Y - (safe / 100) * innerH;
     };
     const byPly = new Map(series.map((pt) => [pt.ply, pt]));
     const movesByPly = new Map(review.moves.map((m) => [m.ply, m]));
     const points = series.map((pt) => [toX(pt.ply), toY(pt.barPercent)] as [number, number]);
-    const line = buildSmoothLine(points);
+    const line = buildSmoothLine(points, PAD_Y, H - PAD_Y);
     const firstX = points[0]?.[0] ?? PAD_X;
     const lastX = points[points.length - 1]?.[0] ?? W - PAD_X;
-    const area = `${line} L ${lastX.toFixed(1)} ${midY} L ${firstX.toFixed(1)} ${midY} Z`;
-    return { W, H, PAD_X, innerW, midY, maxPly, toX, toY, byPly, movesByPly, line, area };
+    const area = `${line} L ${lastX.toFixed(1)} ${midY.toFixed(1)} L ${firstX.toFixed(1)} ${midY.toFixed(1)} Z`;
+    return { W, H, PAD_X, PAD_Y, innerW, innerH, midY, maxPly, toX, toY, byPly, movesByPly, line, area };
   }, [series, review.moves]);
 
   if (series.length < 2) return null;
 
-  const { W, H, PAD_X, innerW, midY, maxPly, toX, toY, byPly, movesByPly, line, area } = model;
+  const { W, H, PAD_X, PAD_Y, innerH, midY, maxPly, toX, toY, byPly, movesByPly, line, area } = model;
   const activePly = hoverPly ?? currentPly;
   const activePt =
     byPly.get(activePly) ??
@@ -128,7 +135,7 @@ export function EvalGraph({ review, currentPly, onSelectPly }: EvalGraphProps) {
 
   return (
     <div className="pb-subcard rounded-[10px] p-2">
-      <div className="mb-1 flex items-center justify-between gap-2 px-0.5">
+      <div className="mb-1.5 flex items-center justify-between gap-2 px-0.5">
         <div className="flex min-w-0 items-center gap-1.5">
           <span className="text-[11px] font-bold uppercase tracking-[0.08em] text-ink-dim">
             Advantage
@@ -168,56 +175,99 @@ export function EvalGraph({ review, currentPly, onSelectPly }: EvalGraphProps) {
         }}
         role="img"
         aria-label="Game evaluation advantage graph. Click or drag to scrub through moves."
-        className="block h-auto w-full cursor-pointer touch-none overflow-hidden rounded-[6px] bg-[#191816] ring-1 ring-black/40"
+        className="block h-auto w-full cursor-pointer touch-none overflow-hidden rounded-[7px] bg-[#191816] ring-1 ring-white/[0.06]"
       >
         <defs>
           <clipPath id={`${uid}-top`}>
             <rect x="0" y="0" width={W} height={midY} />
           </clipPath>
           <clipPath id={`${uid}-bottom`}>
-            <rect x="0" y={midY} width={W} height={midY} />
+            <rect x="0" y={midY} width={W} height={H - midY} />
           </clipPath>
+          <linearGradient id={`${uid}-white-fill`} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#f2efe8" stopOpacity="0.95" />
+            <stop offset="100%" stopColor="#dcd8ce" stopOpacity="0.82" />
+          </linearGradient>
+          <linearGradient id={`${uid}-black-fill`} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#141311" stopOpacity="0.82" />
+            <stop offset="100%" stopColor="#0c0b0a" stopOpacity="0.96" />
+          </linearGradient>
         </defs>
 
+        {/* Background + subtle quadrant guides */}
         <rect x="0" y="0" width={W} height={H} fill="#1b1a18" />
-        <line x1="0" y1={midY} x2={W} y2={midY} stroke="#34312d" strokeWidth="1" />
+        <line
+          x1={PAD_X}
+          y1={PAD_Y + innerH * 0.25}
+          x2={W - PAD_X}
+          y2={PAD_Y + innerH * 0.25}
+          stroke="#ffffff"
+          strokeOpacity="0.045"
+          strokeWidth="1"
+          strokeDasharray="3 3"
+        />
+        <line
+          x1={PAD_X}
+          y1={PAD_Y + innerH * 0.75}
+          x2={W - PAD_X}
+          y2={PAD_Y + innerH * 0.75}
+          stroke="#ffffff"
+          strokeOpacity="0.045"
+          strokeWidth="1"
+          strokeDasharray="3 3"
+        />
+        <line x1="0" y1={midY} x2={W} y2={midY} stroke="#3c3934" strokeWidth="1" />
 
-        <path d={area} fill="#e9e6df" clipPath={`url(#${uid}-top)`} />
-        <path d={area} fill="#121110" clipPath={`url(#${uid}-bottom)`} />
+        {/* Filled advantage regions */}
+        <path d={area} fill={`url(#${uid}-white-fill)`} clipPath={`url(#${uid}-top)`} />
+        <path d={area} fill={`url(#${uid}-black-fill)`} clipPath={`url(#${uid}-bottom)`} />
 
+        {/* Advantage curve */}
         <path
           d={line}
           fill="none"
           stroke="#27c6bb"
-          strokeWidth="2"
+          strokeWidth="1.9"
           strokeLinejoin="round"
           strokeLinecap="round"
         />
 
+        {/* Key moment dots (never clipped thanks to PAD_X/PAD_Y) */}
         {keyMoments.map((m) => {
           const pt = byPly.get(m.ply);
           if (!pt) return null;
+          const isCurrent = m.ply === activePly;
           return (
             <circle
               key={m.ply}
               cx={toX(m.ply)}
               cy={toY(pt.barPercent)}
-              r={m.ply === activePly ? '4.2' : '3.3'}
+              r={isCurrent ? '4.1' : '3.2'}
               fill={CLASSIFICATION_META[m.classification].color}
-              stroke="#121110"
-              strokeWidth={m.ply === activePly ? '1.6' : '1.1'}
+              stroke="#141311"
+              strokeWidth={isCurrent ? '1.6' : '1.3'}
             />
           );
         })}
 
+        {/* Active ply scrubber line + dot */}
         <g
           style={{
             transform: `translateX(${activeX}px)`,
             transition: scrubbingRef.current ? 'none' : 'transform 130ms cubic-bezier(0.2, 0.8, 0.2, 1)',
           }}
         >
-          <line x1={0} y1={0} x2={0} y2={H} stroke="#f3f0e9" strokeWidth="1.5" strokeOpacity="0.85" />
-          <circle cx={0} cy={activeY} r="4.2" fill="#27c6bb" stroke="#f3f0e9" strokeWidth="1.4" />
+          <line
+            x1={0}
+            y1={PAD_Y - 5}
+            x2={0}
+            y2={H - PAD_Y + 5}
+            stroke="#f3f0e9"
+            strokeWidth="1.4"
+            strokeOpacity="0.82"
+          />
+          <circle cx={0} cy={activeY} r="6.2" fill="#27c6bb" fillOpacity="0.22" />
+          <circle cx={0} cy={activeY} r="3.9" fill="#27c6bb" stroke="#f3f0e9" strokeWidth="1.4" />
         </g>
       </svg>
     </div>

@@ -530,6 +530,7 @@ export function LocalPlayWorkspace({
   const [premove, setPremove] = useState<{ orig: string; dest: string } | null>(null);
   const [premoveResetKey, setPremoveResetKey] = useState(0);
   const [resultDismissed, setResultDismissed] = useState(false);
+  const [resultAnimPlayed, setResultAnimPlayed] = useState(false);
   const [resignOpen, setResignOpen] = useState(false);
   /** True once the end-of-game board has been shown long enough for the result card. */
   const [resultReady, setResultReady] = useState(false);
@@ -625,6 +626,7 @@ export function LocalPlayWorkspace({
     setShowThinking(false);
     setEvalScore(null);
     setResultDismissed(false);
+    setResultAnimPlayed(false);
     setResignOpen(false);
     setPremove(null);
     setPremoveResetKey((n) => n + 1);
@@ -1412,9 +1414,11 @@ export function LocalPlayWorkspace({
   useEffect(() => {
     if (!gameOverKey) {
       setResultReady(false);
+      setResultAnimPlayed(false);
       return;
     }
     setResultReady(false);
+    setResultAnimPlayed(false);
     const timer = window.setTimeout(() => setResultReady(true), RESULT_CARD_DELAY_MS);
     return () => window.clearTimeout(timer);
   }, [gameOverKey]);
@@ -1504,10 +1508,15 @@ export function LocalPlayWorkspace({
         onRematch={handleRematch}
         onChangeBot={isBotPlaying ? handleChangeBot : undefined}
         onPlayBots={playMode === 'local' ? () => handleChangePlayMode('bots') : undefined}
-        onDismiss={() => setResultDismissed(true)}
+        onDismiss={() => {
+          setResultAnimPlayed(true);
+          setResultDismissed(true);
+        }}
         onShare={snap.moves.length > 0 ? handleSharePgn : undefined}
         avatar={resultAvatar}
         coachGender={coachGender}
+        skipEvalAnimation={resultAnimPlayed}
+        onEvalAnimationDone={() => setResultAnimPlayed(true)}
       />
     ) : null;
 

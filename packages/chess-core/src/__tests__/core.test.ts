@@ -46,14 +46,18 @@ import {
   parseTimeControl,
   applyMoveToFen,
   PUZZLE_CATALOG,
+  LESSON_CATALOG,
+  LESSON_TRACKS,
   PIECE_SETS,
   SOUND_PACKS,
   buildRushPuzzleQueue,
+  computeLessonStars,
   getOfflineOpeningContinuations,
   getPieceAssetUrl,
   pickNextRatedPuzzle,
   puzzleToImportedGame,
   updatePuzzleElo,
+  validateLessonMove,
   validatePuzzleMove,
 } from '../index.js';
 import { Chess } from 'chessops/chess';
@@ -853,5 +857,54 @@ describe('Puzzles & Opening Explorer core', () => {
     expect(getPieceAssetUrl('brilliant-classic', 'bK')).toBe('/pieces/brilliant-classic/bK.svg');
     expect(SOUND_PACKS[0]?.id).toBe('classic');
     expect(SOUND_PACKS.every((p) => (p.id as string) !== 'standard' && (p.id as string) !== 'chesscom')).toBe(true);
+  });
+
+  it('validates every interactive lesson FEN, setup move, and solution sequence via chessops', () => {
+    expect(LESSON_TRACKS.length).toBe(4);
+    expect(LESSON_CATALOG.length).toBeGreaterThanOrEqual(12);
+
+    const ids = new Set<string>();
+    for (const lesson of LESSON_CATALOG) {
+      expect(ids.has(lesson.id), `Duplicate lesson id ${lesson.id}`).toBe(false);
+      ids.add(lesson.id);
+      expect(lesson.steps.length).toBeGreaterThanOrEqual(2);
+      expect(lesson.takeaways.length).toBeGreaterThanOrEqual(2);
+
+      for (const step of lesson.steps) {
+        const setup = parseFen(step.fen);
+        expect(setup.isOk, `Invalid FEN in ${lesson.id}/${step.id}`).toBe(true);
+        if (!setup.isOk) continue;
+        const pos = Chess.fromSetup(setup.value);
+        expect(pos.isOk, `Illegal position in ${lesson.id}/${step.id}`).toBe(true);
+
+        let fen = step.fen;
+        if (step.setupMove) {
+          const res = applyMoveToFen(fen, step.setupMove.slice(0, 2), step.setupMove.slice(2, 4));
+          expect(res, `Illegal setupMove ${step.setupMove} in ${lesson.id}/${step.id}`).not.toBeNull();
+          fen = res!.fen;
+        }
+
+        if (step.kind === 'challenge') {
+          expect(step.solution && step.solution.length >= 1, `Missing solution in ${lesson.id}/${step.id}`).toBe(true);
+          for (const alt of step.acceptedFirstMoves ?? []) {
+            const altRes = applyMoveToFen(fen, alt.slice(0, 2), alt.slice(2, 4), alt[4] as any);
+            expect(altRes, `Illegal acceptedFirstMove ${alt} in ${lesson.id}/${step.id}`).not.toBeNull();
+          }
+          for (const uci of step.solution ?? []) {
+            const res = applyMoveToFen(fen, uci.slice(0, 2), uci.slice(2, 4), uci[4] as any);
+            expect(res, `Illegal solution move ${uci} in ${lesson.id}/${step.id}`).not.toBeNull();
+            fen = res!.fen;
+          }
+        }
+      }
+    }
+
+    // Exercise validateLessonMove & star scoring
+    const check = validateLessonMove('4k3/8/8/3b4/8/8/8/3R2K1 w - - 0 1', 'd1d5', 'd1', 'd5');
+    expect(check.correct).toBe(true);
+    expect(check.isCapture).toBe(true);
+    expect(computeLessonStars(0, 0)).toBe(3);
+    expect(computeLessonStars(1, 1)).toBe(2);
+    expect(computeLessonStars(3, 0)).toBe(1);
   });
 });

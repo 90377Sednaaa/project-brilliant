@@ -51,12 +51,16 @@ interface GameOverOverlayProps {
   /** Avatar shown beside the coach/bot speech bubble. */
   avatar?: React.ReactNode;
   coachGender?: CoachGender;
+  /** When true, skip the one-time evaluation shuffle & confetti (e.g. when reopening the result modal). */
+  skipEvalAnimation?: boolean;
+  /** Called once the initial evaluation reveal animation finishes. */
+  onEvalAnimationDone?: () => void;
 }
 
-/** How long the classification badges shuffle before the outcome is revealed. */
-const RESULT_EVAL_REVEAL_MS = 1350;
-/** Cadence of the badge shuffle during the evaluating phase. */
-const EVAL_SHUFFLE_MS = 165;
+/** Staggered lock-in timestamps (ms) for each of the 3 stat cards. */
+const LOCK_IN_DELAYS_MS = [560, 840, 1120] as const;
+/** Cadence of the badge reel during the evaluating phase. */
+const EVAL_SHUFFLE_MS = 115;
 
 /**
  * Triples of classifications the loading state flips through (Great / Best /
@@ -154,16 +158,16 @@ function ModalSpeechBubble({ children }: { children: React.ReactNode }) {
 /**
  * Animated integer counter for the post-game classification stat cards.
  */
-function AnimatedCount({ value }: { value: number }) {
-  const [shown, setShown] = useState(0);
+function AnimatedCount({ value, instant = false }: { value: number; instant?: boolean }) {
+  const [shown, setShown] = useState(instant ? value : 0);
   useEffect(() => {
-    if (value <= 0) {
-      setShown(0);
+    if (instant || value <= 0) {
+      setShown(value);
       return;
     }
     let raf = 0;
     const start = performance.now();
-    const duration = Math.min(440, 190 + value * 18);
+    const duration = Math.min(480, 220 + value * 14);
     const tick = (now: number) => {
       const t = Math.min(1, (now - start) / duration);
       const eased = 1 - Math.pow(1 - t, 3);
@@ -172,7 +176,7 @@ function AnimatedCount({ value }: { value: number }) {
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [value]);
+  }, [value, instant]);
   return <>{shown}</>;
 }
 
@@ -198,15 +202,11 @@ export function GameOverOverlay({
   onShare,
   avatar,
   coachGender = 'male',
+  skipEvalAnimation = false,
+  onEvalAnimationDone,
 }: GameOverOverlayProps) {
   const [shared, setShared] = useState(false);
   const [closing, setClosing] = useState(false);
-  const [phase, setPhase] = useState<'evaluating' | 'result'>('evaluating');
-  const [shuffleFrame, setShuffleFrame] = useState(0);
-  const shareTimerRef = useRef<number | null>(null);
-  const closeTimerRef = useRef<number | null>(null);
-  const closingRef = useRef(false);
-
   const pills = stats
     ? PILL_ORDER.filter(
         (classification) =>
@@ -220,26 +220,60 @@ export function GameOverOverlay({
     : [];
 
   const hasStats = pills.length > 0;
-  const evaluating = hasStats && phase === 'evaluating';
+  const [lockedCount, setLockedCount] = useState<number>(() =>
+    skipEvalAnimation || !hasStats ? pills.length : 0
+  );
+  const [shuffleFrame, setShuffleFrame] = useState(0);
+  const shareTimerRef = useRef<number | null>(null);
+  const closeTimerRef = useRef<number | null>(null);
+  const closingRef = useRef(false);
+  const doneCallbackRef = useRef(onEvalAnimationDone);
+  doneCallbackRef.current = onEvalAnimationDone;
 
-  // Flip through classification badges in place for a beat before revealing the real stat counts.
+  const evaluating = hasStats && lockedCount < pills.length;
+
+  // Staggered slot-reel lock-in: cards spin smoothly, then snap into their real counts left-to-right.
   useEffect(() => {
-    if (!evaluating) return;
-    const revealTimer = window.setTimeout(() => setPhase('result'), RESULT_EVAL_REVEAL_MS);
+    if (!hasStats) {
+      if (!skipEvalAnimation) doneCallbackRef.current?.();
+      return;
+    }
+    if (skipEvalAnimation) {
+      setLockedCount(pills.length);
+      return;
+    }
     const reduceMotion =
       typeof window !== 'undefined' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const shuffleTimer = reduceMotion
-      ? null
-      : window.setInterval(
-          () => setShuffleFrame((frame) => (frame + 1) % EVAL_SHUFFLE_FRAMES.length),
-          EVAL_SHUFFLE_MS
-        );
+    if (reduceMotion) {
+      setLockedCount(pills.length);
+      doneCallbackRef.current?.();
+      return;
+    }
+
+    const timers: number[] = [];
+    for (let i = 0; i < pills.length; i++) {
+      const delay = LOCK_IN_DELAYS_MS[i] ?? 560 + i * 280;
+      timers.push(
+        window.setTimeout(() => {
+          setLockedCount((prev) => Math.max(prev, i + 1));
+          if (i === pills.length - 1) {
+            doneCallbackRef.current?.();
+          }
+        }, delay)
+      );
+    }
+
+    const shuffleTimer = window.setInterval(
+      () => setShuffleFrame((frame) => (frame + 1) % EVAL_SHUFFLE_FRAMES.length),
+      EVAL_SHUFFLE_MS
+    );
+
     return () => {
-      window.clearTimeout(revealTimer);
-      if (shuffleTimer !== null) window.clearInterval(shuffleTimer);
+      for (const t of timers) window.clearTimeout(t);
+      window.clearInterval(shuffleTimer);
     };
-  }, [evaluating]);
+  }, [hasStats, pills.length, skipEvalAnimation]);
 
   const shuffleSlot = EVAL_SHUFFLE_FRAMES[shuffleFrame % EVAL_SHUFFLE_FRAMES.length]!;
 
@@ -299,7 +333,7 @@ export function GameOverOverlay({
         onPointerDown={(e) => e.stopPropagation()}
         className={`${closing ? 'pb-dialog-exit' : 'pb-dialog-enter'} relative max-h-full w-full max-w-[392px] overflow-y-auto rounded-[24px] border border-white/10 bg-[#262421] shadow-[0_24px_60px_rgba(0,0,0,0.65)]`}
       >
-        {summary.tone === 'win' && <WinConfetti />}
+        {summary.tone === 'win' && !skipEvalAnimation && <WinConfetti />}
 
         {/* Top utility bar: Share on left, Close X on right */}
         <div className="relative flex items-center justify-between px-3.5 pt-3">
@@ -328,18 +362,16 @@ export function GameOverOverlay({
         </div>
 
         {/* Full-width centered emblem + title + subtitle */}
-        <div className="relative -mt-1 px-5 text-center">
-          <div className="flex items-center justify-center gap-2.5">
-            {outcomeEmblem}
-            <h2 className="text-[26px] font-black leading-[1.1] tracking-[-0.02em] text-white">
-              {summary.title}
-            </h2>
-          </div>
-          <p className="mt-1.5 text-[14px] font-bold leading-none text-ink-muted">
+        <div className="relative -mt-2 flex flex-col items-center px-5 text-center">
+          <div className="flex items-center justify-center">{outcomeEmblem}</div>
+          <h2 className="mt-1.5 w-full text-center text-[25px] font-black leading-[1.12] tracking-[-0.02em] text-white">
+            {summary.title}
+          </h2>
+          <p className="mt-1.5 w-full text-center text-[13.5px] font-bold leading-none text-ink-muted">
             {summary.reason}
           </p>
           {showStars && (
-            <div className="mt-2 flex justify-center">
+            <div className="mt-2 flex w-full justify-center">
               <BotStars stars={stars} size={16} />
             </div>
           )}
@@ -376,61 +408,74 @@ export function GameOverOverlay({
                 </>
               )}
               <div className="grid grid-cols-3 gap-2.5">
-                {evaluating
-                  ? shuffleSlot.map((classification, idx) => {
-                      const meta = CLASSIFICATION_META[classification];
-                      return (
+                {pills.map(({ id, count }, idx) => {
+                  const isLocked = idx < lockedCount;
+                  if (!isLocked) {
+                    const spinClass = shuffleSlot[idx % shuffleSlot.length]!;
+                    const spinMeta = CLASSIFICATION_META[spinClass];
+                    return (
+                      <div
+                        key={idx}
+                        aria-hidden="true"
+                        className="pb-eval-shimmer relative flex min-h-[78px] min-w-0 flex-col items-center justify-center overflow-hidden rounded-[10px] border border-white/[0.06] bg-[#312e2b] px-2 py-3 text-center"
+                      >
                         <div
-                          key={idx}
-                          aria-hidden="true"
-                          className="flex min-w-0 flex-col items-center justify-center rounded-[10px] border border-white/[0.05] bg-[#312e2b] px-2 py-3"
+                          key={`${shuffleFrame}-${idx}`}
+                          className="pb-eval-slot flex w-full min-w-0 flex-col items-center justify-center gap-1.5 text-center"
                         >
-                          <div
-                            key={`${shuffleFrame}-${idx}`}
-                            className="pb-eval-swap flex min-w-0 flex-col items-center justify-center gap-1.5"
+                          <ClassificationBadge classification={spinClass} size="sm" />
+                          <span
+                            className="w-full truncate text-center text-[12px] font-bold leading-none"
+                            style={{ color: spinMeta.textColor }}
                           >
-                            <ClassificationBadge classification={classification} size="sm" />
-                            <span
-                              className="max-w-full truncate text-[12px] font-bold leading-none"
-                              style={{ color: meta.textColor }}
-                            >
-                              {meta.label}
-                            </span>
-                          </div>
+                            {spinMeta.label}
+                          </span>
                         </div>
-                      );
-                    })
-                  : pills.map(({ id, count }, idx) => {
-                      const meta = CLASSIFICATION_META[id];
-                      return (
-                        <div
-                          key={idx}
-                          className="flex min-w-0 flex-col items-center justify-center rounded-[10px] border border-white/[0.05] bg-[#312e2b] px-2 py-3 transition-colors hover:bg-[#383531]"
+                      </div>
+                    );
+                  }
+                  const meta = CLASSIFICATION_META[id];
+                  return (
+                    <div
+                      key={idx}
+                      style={
+                        !skipEvalAnimation
+                          ? ({ '--pb-glow': `${meta.color}88` } as React.CSSProperties)
+                          : undefined
+                      }
+                      className={`${
+                        !skipEvalAnimation ? 'pb-eval-card-glow' : ''
+                      } flex min-h-[78px] min-w-0 flex-col items-center justify-center rounded-[10px] border border-white/[0.06] bg-[#312e2b] px-2 py-3 text-center transition-colors hover:bg-[#383531]`}
+                    >
+                      <div
+                        key={`${id}-locked`}
+                        className={`${
+                          !skipEvalAnimation ? 'pb-eval-lock' : ''
+                        } flex w-full min-w-0 flex-col items-center justify-center gap-1.5 text-center`}
+                      >
+                        <div className="flex items-center justify-center gap-1.5">
+                          <ClassificationBadge
+                            classification={id}
+                            size="sm"
+                            animate={!skipEvalAnimation}
+                          />
+                          <span
+                            className="font-mono text-[20px] font-black leading-none tabular-nums"
+                            style={{ color: meta.textColor }}
+                          >
+                            <AnimatedCount value={count} instant={skipEvalAnimation} />
+                          </span>
+                        </div>
+                        <span
+                          className="w-full truncate text-center text-[12px] font-bold leading-none"
+                          style={{ color: meta.textColor }}
                         >
-                          <div
-                            key={id}
-                            style={{ animationDelay: `${idx * 55}ms` }}
-                            className="pb-eval-swap flex min-w-0 flex-col items-center justify-center gap-1.5"
-                          >
-                            <div className="flex items-center justify-center gap-1.5">
-                              <ClassificationBadge classification={id} size="sm" animate />
-                              <span
-                                className="font-mono text-[20px] font-black leading-none tabular-nums"
-                                style={{ color: meta.textColor }}
-                              >
-                                <AnimatedCount value={count} />
-                              </span>
-                            </div>
-                            <span
-                              className="max-w-full truncate text-[12px] font-bold leading-none"
-                              style={{ color: meta.textColor }}
-                            >
-                              {meta.label}
-                            </span>
-                          </div>
-                        </div>
-                      );
-                    })}
+                          {meta.label}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             </div>
           )}
@@ -441,7 +486,7 @@ export function GameOverOverlay({
               type="button"
               disabled={!canReview}
               onClick={onReview}
-              className="pb-btn-primary inline-flex min-h-[54px] w-full items-center justify-center gap-2.5 rounded-[10px] px-5 py-3.5 text-[18px] font-black tracking-[-0.015em] disabled:opacity-45"
+              className="pb-btn-primary inline-flex min-h-[54px] w-full items-center justify-center gap-2.5 rounded-[10px] px-5 py-3.5 text-center text-[18px] font-black leading-none tracking-[-0.015em] disabled:opacity-45"
             >
               <GameReviewCtaIcon size={24} />
               <span>Game Review</span>
@@ -453,7 +498,7 @@ export function GameOverOverlay({
                     <button
                       type="button"
                       onClick={onChangeBot}
-                      className="pb-btn-secondary inline-flex min-h-[44px] items-center justify-center gap-2 rounded-[10px] px-3 py-2.5 text-[14.5px] font-extrabold"
+                      className="pb-btn-secondary inline-flex min-h-[44px] items-center justify-center gap-2 rounded-[10px] px-3 py-2.5 text-center text-[14.5px] font-extrabold leading-none"
                     >
                       <NewBotIcon size={20} />
                       <span>New Bot</span>
@@ -462,7 +507,7 @@ export function GameOverOverlay({
                   <button
                     type="button"
                     onClick={onRematch}
-                    className="pb-btn-secondary inline-flex min-h-[44px] items-center justify-center gap-2 rounded-[10px] px-3 py-2.5 text-[14.5px] font-extrabold"
+                    className="pb-btn-secondary inline-flex min-h-[44px] items-center justify-center gap-2 rounded-[10px] px-3 py-2.5 text-center text-[14.5px] font-extrabold leading-none"
                   >
                     <RematchIcon size={20} />
                     <span>Rematch</span>
@@ -473,7 +518,7 @@ export function GameOverOverlay({
                   <button
                     type="button"
                     onClick={onRematch}
-                    className="pb-btn-secondary inline-flex min-h-[44px] items-center justify-center gap-2 rounded-[10px] px-3 py-2.5 text-[14.5px] font-extrabold"
+                    className="pb-btn-secondary inline-flex min-h-[44px] items-center justify-center gap-2 rounded-[10px] px-3 py-2.5 text-center text-[14.5px] font-extrabold leading-none"
                   >
                     <RematchIcon size={20} />
                     <span>New Game</span>
@@ -482,7 +527,7 @@ export function GameOverOverlay({
                     <button
                       type="button"
                       onClick={onPlayBots}
-                      className="pb-btn-secondary inline-flex min-h-[44px] items-center justify-center gap-2 rounded-[10px] px-3 py-2.5 text-[14.5px] font-extrabold"
+                      className="pb-btn-secondary inline-flex min-h-[44px] items-center justify-center gap-2 rounded-[10px] px-3 py-2.5 text-center text-[14.5px] font-extrabold leading-none"
                     >
                       <BotGlyphIcon size={20} />
                       <span>Play Bots</span>

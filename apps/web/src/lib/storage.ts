@@ -6,6 +6,7 @@ import {
   normalizeArrowHue,
   normalizeArrowOpacity,
   normalizeHighlightOpacity,
+  type LessonProgressMap,
   type PuzzleStats,
 } from '@project-brilliant/chess-core';
 import { getBotBestStars } from '@project-brilliant/chess-core';
@@ -48,12 +49,16 @@ export interface UserPreferences {
   /** Opacity (0.10–0.90) for semi-transparent red right-click highlights. */
   highlightOpacity: number;
   ttsTier: TtsTierId;
+  /** Master toggle for coach voiceover (speaker). */
+  ttsEnabled: boolean;
   ttsAutoRead: boolean;
   ttsAnnounceMoves?: boolean;
   ttsRate: number;
   ttsVoiceId?: string;
   /** Optional explicit coach voice gender override ('male' | 'female'). */
   ttsVoiceGender?: 'male' | 'female';
+  /** Automatically ask the configured BYOK AI Coach for reviewed moves. */
+  aiCoachAutoExplain: boolean;
   byokCoach?: ByokCoachConfig;
   byokTts?: ByokTtsConfig;
 }
@@ -71,9 +76,11 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   arrowOpacity: DEFAULT_ARROW_OPACITY,
   highlightOpacity: DEFAULT_HIGHLIGHT_OPACITY,
   ttsTier: 'os',
+  ttsEnabled: true,
   ttsAutoRead: false,
   ttsAnnounceMoves: false,
   ttsRate: 1.02,
+  aiCoachAutoExplain: false,
 };
 
 const PREFS_KEY = 'pb_prefs_v2';
@@ -259,6 +266,53 @@ export const DEFAULT_PLAY_SETUP: PlaySetupPrefs = {
 const PLAY_SETUP_KEY = 'pb_play_setup_v1';
 const BOT_STATS_KEY = 'pb_bot_stats_v1';
 const PUZZLE_STATS_KEY = 'pb_puzzle_stats_v1';
+const LESSON_PROGRESS_KEY = 'pb_lesson_progress_v1';
+
+export function loadLessonProgress(): LessonProgressMap {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = localStorage.getItem(LESSON_PROGRESS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const safe: LessonProgressMap = {};
+    for (const [id, rec] of Object.entries(parsed as Record<string, unknown>)) {
+      if (!rec || typeof rec !== 'object' || Array.isArray(rec)) continue;
+      const r = rec as Record<string, unknown>;
+      const stars = r.stars === 3 ? 3 : r.stars === 2 ? 2 : 1;
+      safe[id] = {
+        completed: Boolean(r.completed),
+        stars,
+        completedAt: typeof r.completedAt === 'number' ? r.completedAt : Date.now(),
+      };
+    }
+    return safe;
+  } catch {
+    return {};
+  }
+}
+
+export function saveLessonCompletion(lessonId: string, stars: 1 | 2 | 3): LessonProgressMap {
+  const prev = loadLessonProgress();
+  const existing = prev[lessonId];
+  const bestStars = existing ? (Math.max(existing.stars, stars) as 1 | 2 | 3) : stars;
+  const next: LessonProgressMap = {
+    ...prev,
+    [lessonId]: {
+      completed: true,
+      stars: bestStars,
+      completedAt: Date.now(),
+    },
+  };
+  if (typeof window !== 'undefined') {
+    try {
+      localStorage.setItem(LESSON_PROGRESS_KEY, JSON.stringify(next));
+    } catch {
+      // ignore storage quota errors
+    }
+  }
+  return next;
+}
 
 export function loadPuzzleStats(): PuzzleStats {
   if (typeof window === 'undefined') return DEFAULT_PUZZLE_STATS;

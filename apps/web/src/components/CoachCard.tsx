@@ -8,7 +8,7 @@ import {
   type ImportedGame,
   type ParsedMove,
 } from '@project-brilliant/chess-core';
-import { Repeat, Sparkles, Volume2 } from 'lucide-react';
+import { Sparkles } from 'lucide-react';
 import { ClassificationBadge } from './ClassificationBadge';
 import { CoachAvatar, type CoachGender } from './CoachAvatar';
 import { RedoIcon } from './NavIcons';
@@ -19,16 +19,11 @@ interface CoachCardProps {
   move?: ParsedMove;
   analyzed?: AnalyzedMove;
   coachGender: CoachGender;
-  isSpeaking: boolean;
-  ttsAutoRead: boolean;
   byokCoach?: ByokCoachConfig;
+  aiCoachAutoExplain?: boolean;
   retryState: 'idle' | 'active' | 'success' | 'wrong';
-  onSpeak: (text: string) => void;
-  onStopSpeak: () => void;
-  onToggleAutoRead: () => void;
   onStartRetry: () => void;
   onCancelRetry: () => void;
-  onOpenSettings: () => void;
 }
 
 export function CoachCard({
@@ -36,16 +31,11 @@ export function CoachCard({
   move,
   analyzed,
   coachGender,
-  isSpeaking,
-  ttsAutoRead,
   byokCoach,
+  aiCoachAutoExplain = false,
   retryState,
-  onSpeak,
-  onStopSpeak,
-  onToggleAutoRead,
   onStartRetry,
   onCancelRetry,
-  onOpenSettings,
 }: CoachCardProps) {
   const [aiReply, setAiReply] = useState<string | null>(null);
   const [aiLoading, setAiLoading] = useState(false);
@@ -53,11 +43,31 @@ export function CoachCard({
   const aiSeqRef = useRef(0);
 
   useEffect(() => {
-    aiSeqRef.current += 1;
+    const seq = ++aiSeqRef.current;
     setAiReply(null);
     setAiError(null);
     setAiLoading(false);
-  }, [move?.ply]);
+
+    if (!aiCoachAutoExplain || !byokCoach?.apiKey?.trim() || !move || !analyzed) {
+      return;
+    }
+
+    setAiLoading(true);
+    const provider = createByokCoachProvider(byokCoach);
+    void provider
+      .explain({ game, move, analyzed })
+      .then((reply) => {
+        if (aiSeqRef.current === seq) setAiReply(reply);
+      })
+      .catch((err) => {
+        if (aiSeqRef.current === seq) {
+          setAiError(err instanceof Error ? err.message : 'AI explanation failed.');
+        }
+      })
+      .finally(() => {
+        if (aiSeqRef.current === seq) setAiLoading(false);
+      });
+  }, [game, move, analyzed, aiCoachAutoExplain, byokCoach]);
 
   if (!move || !analyzed) {
     return (
@@ -85,27 +95,6 @@ export function CoachCard({
     analyzed.classification === 'mistake' ||
     analyzed.classification === 'miss' ||
     analyzed.classification === 'blunder';
-
-  const handleAskAi = async () => {
-    if (!byokCoach?.apiKey?.trim()) {
-      onOpenSettings();
-      return;
-    }
-    const seq = ++aiSeqRef.current;
-    setAiLoading(true);
-    setAiError(null);
-    try {
-      const provider = createByokCoachProvider(byokCoach);
-      const reply = await provider.explain({ game, move, analyzed });
-      if (aiSeqRef.current === seq) setAiReply(reply);
-    } catch (err) {
-      if (aiSeqRef.current === seq) {
-        setAiError(err instanceof Error ? err.message : 'AI explanation failed.');
-      }
-    } finally {
-      if (aiSeqRef.current === seq) setAiLoading(false);
-    }
-  };
 
   return (
     <div key={move.ply} className="pb-fade-slide-in flex items-start gap-3">
@@ -176,70 +165,25 @@ export function CoachCard({
           </div>
         )}
 
-        {/* Action row: Retry / AI Coach on left, Speak + Auto on right */}
-        <div className="relative mt-2.5 flex flex-wrap items-center justify-between gap-1.5">
-          <div className="flex flex-wrap items-center gap-1.5">
-            {canRetry && retryState !== 'active' && (
-              <button
-                type="button"
-                onClick={onStartRetry}
-                className="pb-press inline-flex h-8 items-center gap-1.5 rounded-[7px] bg-[#e6f3d8] px-3 text-[12px] font-extrabold text-[#365314] transition-colors hover:bg-[#d7eac2]"
-              >
-                <RedoIcon size={14} />
-                <span>Retry</span>
-              </button>
-            )}
+        {canRetry && retryState !== 'active' && (
+          <div className="relative mt-2.5 flex items-center">
             <button
               type="button"
-              onClick={handleAskAi}
-              disabled={aiLoading}
-              className="pb-press inline-flex h-8 items-center gap-1.5 rounded-[7px] bg-[#f1efe9] px-3 text-[12px] font-bold text-[#262421] transition-colors hover:bg-[#e5e2da] disabled:opacity-50"
+              onClick={onStartRetry}
+              className="pb-press inline-flex h-8 items-center gap-1.5 rounded-[7px] bg-[#e6f3d8] px-3 text-[12px] font-extrabold text-[#365314] transition-colors hover:bg-[#d7eac2]"
             >
-              <Sparkles size={13} className="text-[#168580]" />
-              <span>{aiLoading ? 'Thinking...' : byokCoach?.apiKey ? 'AI Explain' : 'Ask AI'}</span>
+              <RedoIcon size={14} />
+              <span>Retry</span>
             </button>
           </div>
+        )}
 
-          <div className="flex shrink-0 items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => (isSpeaking ? onStopSpeak() : onSpeak(analyzed.coach.spokenText))}
-              title={isSpeaking ? 'Stop voiceover' : 'Read explanation aloud'}
-              aria-label={isSpeaking ? 'Stop voiceover' : 'Read explanation aloud'}
-              className={`pb-press flex h-8 w-8 items-center justify-center rounded-[7px] border transition-colors ${
-                isSpeaking
-                  ? 'border-[#168580] bg-[#1baca6] text-white'
-                  : 'border-black/10 bg-[#f1efe9] text-[#262421] hover:bg-[#e5e2da]'
-              }`}
-            >
-              {isSpeaking ? (
-                <span className="inline-flex h-3 items-end gap-[2px]" aria-hidden="true">
-                  <span className="pb-eq-bar h-full w-[2.5px] rounded-full bg-white" />
-                  <span className="pb-eq-bar h-full w-[2.5px] rounded-full bg-white [animation-delay:160ms]" />
-                  <span className="pb-eq-bar h-full w-[2.5px] rounded-full bg-white [animation-delay:320ms]" />
-                </span>
-              ) : (
-                <Volume2 size={15} />
-              )}
-            </button>
-            <button
-              type="button"
-              onClick={onToggleAutoRead}
-              title={ttsAutoRead ? 'Auto-read is on' : 'Auto-read is off'}
-              aria-label={ttsAutoRead ? 'Disable auto-read voiceover' : 'Enable auto-read voiceover'}
-              aria-pressed={ttsAutoRead}
-              className={`pb-press inline-flex h-8 items-center gap-1 rounded-[7px] border px-2.5 text-[11.5px] font-bold transition-colors ${
-                ttsAutoRead
-                  ? 'border-[#168580] bg-[#1baca6] text-white'
-                  : 'border-black/10 bg-[#f1efe9] text-[#3a3833] hover:bg-[#e5e2da]'
-              }`}
-            >
-              <Repeat size={12} />
-              <span>Auto</span>
-            </button>
-          </div>
-        </div>
-
+        {aiLoading && (
+          <p className="relative mt-2 inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-[#168580]">
+            <Sparkles size={12} className="animate-pulse" />
+            <span>AI Coach is analyzing…</span>
+          </p>
+        )}
         {aiError && <p className="relative mt-2 text-[12px] font-semibold text-[#b91c1c]">{aiError}</p>}
         {aiReply && (
           <p className="relative mt-2 rounded-[7px] bg-[#f1efe9] p-2.5 text-[12px] leading-relaxed text-[#262421]">
