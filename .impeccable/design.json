@@ -24,15 +24,15 @@
     "boardDarkDefault": "#769656"
   },
   "typography": {
-    "sans": "Figtree",
+    "sans": "Montserrat",
     "mono": "JetBrains Mono",
     "tabularNumerals": true
   },
   "assets": {
-    "defaultPieceSet": "chessnut",
-    "pieceSets": ["chessnut", "cburnett", "merida", "spatial", "fantasy", "pirouetti"],
+    "defaultPieceSet": "brilliant-hd",
+    "pieceSets": ["brilliant-hd", "brilliant-classic", "chessnut", "merida", "spatial", "fantasy", "pirouetti"],
     "defaultSoundPack": "classic",
-    "soundPacks": ["classic", "piano", "muted"],
+    "soundPacks": ["classic", "piano", "custom", "muted"],
     "boardThemesCount": 10
   }
 }

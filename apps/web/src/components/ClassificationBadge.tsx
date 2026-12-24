@@ -22,7 +22,7 @@ const BADGE_FILE: Record<MoveClassification, string> = {
   brilliant: 'brilliant.svg',
   great: 'great.svg',
   best: 'best.svg',
-  excellent: 'excellent.png',
+  excellent: 'excellent.svg',
   good: 'good.svg',
   book: 'book.svg',
   inaccuracy: 'inaccuracy.svg',

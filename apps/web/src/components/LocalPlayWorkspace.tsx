@@ -32,7 +32,7 @@ import {
   type PieceSetId,
   type PromotionPiece,
 } from '@project-brilliant/chess-core';
-import { FlipVertical2, Loader2, MoreHorizontal, Users } from 'lucide-react';
+import { Clock, FlipVertical2, Loader2, MoreHorizontal, Users } from 'lucide-react';
 import { audioEngine } from '@/lib/audio-engine';
 import {
   StockfishWasmEngine,
@@ -84,7 +84,8 @@ import {
   SettingsIcon,
   UndoIcon,
 } from './NavIcons';
-import { PlayerBar } from './PlayerBar';
+import { PlayerBar, formatClock } from './PlayerBar';
+import { usePrefersReducedMotion } from '@/lib/use-reduced-motion';
 import { PromotionPicker } from './PromotionPicker';
 
 interface LocalPlayWorkspaceProps {
@@ -121,7 +122,7 @@ type BotStage = 'select' | 'playing';
 const NEUTRAL_SCORE: EngineScore = { type: 'cp', value: 0 };
 
 /** Keep the final position unobstructed for a beat before the result card appears. */
-const RESULT_CARD_DELAY_MS = 1600;
+const RESULT_CARD_DELAY_MS = 900;
 
 const ROLE_TO_CODE: Record<Exclude<PieceRole, 'king'>, string> = {
   pawn: 'P',
@@ -458,6 +459,7 @@ export function LocalPlayWorkspace({
 }: LocalPlayWorkspaceProps) {
   const coachGender = resolveCoachGender(prefs);
   const isMobile = useIsMobile();
+  const reducedMotion = usePrefersReducedMotion();
 
   // Play setup & persistent bot stats (hydrated client-side to avoid SSR mismatch).
   const [hydrated, setHydrated] = useState(false);
@@ -1419,9 +1421,10 @@ export function LocalPlayWorkspace({
     }
     setResultReady(false);
     setResultAnimPlayed(false);
-    const timer = window.setTimeout(() => setResultReady(true), RESULT_CARD_DELAY_MS);
+    const delay = reducedMotion ? 0 : RESULT_CARD_DELAY_MS;
+    const timer = window.setTimeout(() => setResultReady(true), delay);
     return () => window.clearTimeout(timer);
-  }, [gameOverKey]);
+  }, [gameOverKey, reducedMotion]);
 
   const gameOverStats = gameOverSummary
     ? estimateGameStats(
@@ -1440,13 +1443,39 @@ export function LocalPlayWorkspace({
     ? `${gameOverSummary.title} · ${gameOverSummary.reason}`
     : null;
 
-  const handleSharePgn = () => {
+  const handleSharePgn = async (): Promise<boolean> => {
     const pgn = buildPgn(snap, pgnMeta);
     if (typeof navigator !== 'undefined' && navigator.share) {
-      void navigator.share({ title: 'Project Brilliant game', text: pgn }).catch(() => undefined);
-      return;
+      try {
+        await navigator.share({ title: 'Project Brilliant game', text: pgn });
+        return true;
+      } catch (err) {
+        // User cancelled the native share sheet — treat as handled, not a failure.
+        if (err instanceof DOMException && err.name === 'AbortError') return true;
+      }
     }
-    void navigator.clipboard?.writeText(pgn).catch(() => undefined);
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(pgn);
+        return true;
+      }
+    } catch {
+      // fall through to legacy copy
+    }
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = pgn;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      return ok;
+    } catch {
+      return false;
+    }
   };
 
   const canHint =
@@ -1512,7 +1541,7 @@ export function LocalPlayWorkspace({
           setResultAnimPlayed(true);
           setResultDismissed(true);
         }}
-        onShare={snap.moves.length > 0 ? handleSharePgn : undefined}
+        onShare={snap.moves.length > 0 ? () => handleSharePgn() : undefined}
         avatar={resultAvatar}
         coachGender={coachGender}
         skipEvalAnimation={resultAnimPlayed}
@@ -1600,8 +1629,22 @@ export function LocalPlayWorkspace({
     const bottomAdvantage =
       bottomColor === 'white' ? Math.max(0, materialDiff) : Math.max(0, -materialDiff);
 
+    const topClockSec = timeControl.unlimited
+      ? undefined
+      : topColor === 'white'
+        ? whiteClock
+        : blackClock;
+    const bottomClockSec = timeControl.unlimited
+      ? undefined
+      : bottomColor === 'white'
+        ? whiteClock
+        : blackClock;
+    const topClockActive = snap.status === 'active' && snap.turn === topColor;
+    const bottomClockActive = snap.status === 'active' && snap.turn === bottomColor;
+
     return (
       <div key="mobile-active-match" className="pb-view-enter flex h-full min-h-0 w-full flex-1 flex-col overflow-hidden bg-transparent md:hidden">
+        <h1 className="sr-only">{isBotPlaying ? `Play vs ${selectedBot.name}` : 'Pass & Play'}</h1>
         {resignDialog}
         {/* Mobile top bar */}
         <header className="flex min-h-[48px] shrink-0 items-center justify-between border-b border-white/8 bg-[#22211f] px-2 pt-[env(safe-area-inset-top)]">
@@ -1621,6 +1664,19 @@ export function LocalPlayWorkspace({
                 {selectedBot.rating}
               </span>
               <BotStars stars={liveStars} size={12} />
+              {topClockSec !== undefined && (
+                <span
+                  aria-label={`${selectedBot.name} clock ${formatClock(topClockSec)}`}
+                  className={`ml-0.5 inline-flex shrink-0 items-center gap-1 rounded-[5px] border px-1.5 py-1 font-mono text-[11px] font-bold leading-none tabular-nums ${
+                    topClockActive
+                      ? 'border-[#6f6a62] bg-[#3a3632] text-ink'
+                      : 'border-white/10 bg-[#24221f] text-ink-muted'
+                  }`}
+                >
+                  <Clock size={11} aria-hidden="true" />
+                  {formatClock(topClockSec)}
+                </span>
+              )}
             </div>
           ) : (
             <div className="flex min-w-0 items-center gap-2">
@@ -1776,13 +1832,26 @@ export function LocalPlayWorkspace({
                       advantage={topAdvantage}
                     />
                   </div>
-                  <div className="flex min-w-0 shrink items-center justify-end overflow-hidden">
+                  <div className="flex min-w-0 shrink items-center justify-end gap-1.5 overflow-hidden">
                     <CapturedStrip
                       pieces={bottomCaptured}
                       capturedColor={bottomColor === 'white' ? 'b' : 'w'}
                       pieceSetId={prefs.pieceSetId}
                       advantage={bottomAdvantage}
                     />
+                    {bottomClockSec !== undefined && (
+                      <span
+                        aria-label={`${isBotPlaying ? 'Your' : 'Bottom player'} clock ${formatClock(bottomClockSec)}`}
+                        className={`inline-flex shrink-0 items-center gap-1 rounded-[5px] border px-1.5 py-1 font-mono text-[11px] font-bold leading-none tabular-nums ${
+                          bottomClockActive
+                            ? 'border-[#6f6a62] bg-[#3a3632] text-ink'
+                            : 'border-white/10 bg-[#24221f] text-ink-muted'
+                        }`}
+                      >
+                        <Clock size={11} aria-hidden="true" />
+                        {formatClock(bottomClockSec)}
+                      </span>
+                    )}
                   </div>
                 </>
               )
@@ -1801,13 +1870,13 @@ export function LocalPlayWorkspace({
           )}
 
           {/* Move navigation strip */}
-          <div className="flex h-10 shrink-0 items-center gap-1 border-y border-white/8 bg-[#1f1e1c] px-1.5">
+          <div className="flex h-12 shrink-0 items-center gap-1 border-y border-white/8 bg-[#1f1e1c] px-1.5">
             <button
               type="button"
               onClick={handlePrevMove}
               disabled={viewedPly <= 0}
               aria-label="Previous move"
-              className="flex h-9 w-8 shrink-0 items-center justify-center rounded-[8px] active:bg-white/[0.06] disabled:opacity-30"
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[8px] active:bg-white/[0.06] disabled:opacity-30"
             >
               <PrevIcon size={21} />
             </button>
@@ -1861,7 +1930,7 @@ export function LocalPlayWorkspace({
               onClick={handleNextMove}
               disabled={viewPly === null}
               aria-label="Next move"
-              className="flex h-9 w-8 shrink-0 items-center justify-center rounded-[8px] active:bg-white/[0.06] disabled:opacity-30"
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[8px] active:bg-white/[0.06] disabled:opacity-30"
             >
               <NextIcon size={21} />
             </button>

@@ -6,6 +6,8 @@ import { BackIcon } from './NavIcons';
 
 interface MobileAppHeaderProps {
   title: string;
+  /** Render the title as an h1 (default) or a plain div when the page supplies its own h1. */
+  titleAs?: 'h1' | 'div';
   /** Optional leading icon rendered right before the title (e.g. Analysis glyph). */
   titleIcon?: React.ReactNode;
   /** Pushed-page mode: shows a back chevron instead of the brand mark. */
@@ -23,11 +25,13 @@ interface MobileAppHeaderProps {
  */
 export function MobileAppHeader({
   title,
+  titleAs = 'h1',
   titleIcon,
   onBack,
   backLabel = 'Go back',
   right,
 }: MobileAppHeaderProps) {
+  const TitleTag = titleAs === 'div' ? 'div' : 'h1';
   return (
     <header className="shrink-0 border-b border-white/8 bg-[#22211f] pt-[env(safe-area-inset-top)] md:hidden">
       <div className="flex h-[52px] items-center justify-between gap-2 pl-3 pr-1.5">
@@ -37,7 +41,7 @@ export function MobileAppHeader({
               type="button"
               onClick={onBack}
               aria-label={backLabel}
-              className="pb-press -ml-1.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-ink active:bg-white/10"
+              className="pb-press -ml-1.5 flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-ink active:bg-white/10"
             >
               <BackIcon size={22} />
             </button>
@@ -46,10 +50,10 @@ export function MobileAppHeader({
               <BrilliantLogo size={26} compact />
             </span>
           )}
-          <h1 className="flex min-w-0 items-center gap-1.5 truncate text-[19px] font-extrabold leading-none tracking-[-0.02em] text-ink">
+          <TitleTag className="flex min-w-0 items-center gap-1.5 truncate text-[19px] font-extrabold leading-none tracking-[-0.02em] text-ink">
             {titleIcon}
             <span className="truncate">{title}</span>
-          </h1>
+          </TitleTag>
         </div>
         {right ? <div className="flex shrink-0 items-center gap-0.5">{right}</div> : null}
       </div>
@@ -75,7 +79,7 @@ export function MobileHeaderAction({
       onClick={onClick}
       aria-label={label}
       title={title ?? label}
-      className="pb-press relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-ink-muted active:bg-white/10 active:text-ink"
+      className="pb-press relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-ink-muted active:bg-white/10 active:text-ink"
     >
       {children}
     </button>

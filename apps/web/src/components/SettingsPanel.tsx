@@ -1,25 +1,38 @@
 'use client';
 
 import { CoachAvatar, type CoachGender } from './CoachAvatar';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   REVIEW_DEPTH_PRESETS,
   type ReviewDepthPresetId,
   type TtsVoiceOption,
 } from '@project-brilliant/chess-core';
 import {
+  AlertTriangle,
   Check,
   Cpu,
+  Database,
   Download,
   Eye,
   EyeOff,
   KeyRound,
   Loader2,
+  ShieldCheck,
   Sparkles,
   Trash2,
+  Upload,
   Volume2,
 } from 'lucide-react';
-import { DEFAULT_PREFERENCES, type UserPreferences } from '@/lib/storage';
+import {
+  applyBackup,
+  buildBackup,
+  clearAllLocalData,
+  DEFAULT_PREFERENCES,
+  getStorageSummary,
+  type UserPreferences,
+} from '@/lib/storage';
+import { testByokCoachConnection } from '@/lib/byok-test';
+import { useDialogFocusTrap } from './GameOverOverlay';
 import { getRecommendedReviewWorkerCount } from '@/lib/stockfish-engine';
 import {
   KOKORO_VOICES,
@@ -136,6 +149,29 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
   const [workerCount, setWorkerCount] = useState(1);
   const [showKey, setShowKey] = useState(false);
   const [showTtsKey, setShowTtsKey] = useState(false);
+  const [resetDialogOpen, setResetDialogOpen] = useState(false);
+  const [resetIncludeKeys, setResetIncludeKeys] = useState(false);
+  const [clearDialogOpen, setClearDialogOpen] = useState(false);
+  const [storageSummary, setStorageSummary] = useState<{ games: number; bytes: number } | null>(null);
+  const [dataNotice, setDataNotice] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
+  const [byokTest, setByokTest] = useState<{ busy: boolean; ok?: boolean; text: string } | null>(null);
+  const resetDialogRef = useRef<HTMLDivElement | null>(null);
+  const clearDialogRef = useRef<HTMLDivElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  useDialogFocusTrap(resetDialogRef, resetDialogOpen);
+  useDialogFocusTrap(clearDialogRef, clearDialogOpen);
+
+  useEffect(() => {
+    if (resetDialogOpen || clearDialogOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setResetDialogOpen(false);
+        setClearDialogOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [resetDialogOpen, clearDialogOpen]);
 
   useEffect(() => {
     const isolated =
@@ -144,6 +180,7 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
     setIsIsolated(isolated);
     setWorkerCount(getRecommendedReviewWorkerCount(isolated));
     void osTts.listVoices().then(setOsVoices);
+    void getStorageSummary().then(setStorageSummary);
   }, []);
 
   // Keep the Piper dropdown in sync with the active preference.
@@ -217,7 +254,7 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
     }
   };
 
-  const handleReset = () => {
+  const confirmReset = () => {
     onUpdate({
       depthPreset: DEFAULT_PREFERENCES.depthPreset,
       showBestMoveArrow: DEFAULT_PREFERENCES.showBestMoveArrow,
@@ -229,9 +266,67 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
       ttsVoiceId: undefined,
       ttsVoiceGender: undefined,
       aiCoachAutoExplain: DEFAULT_PREFERENCES.aiCoachAutoExplain,
-      byokCoach: undefined,
-      byokTts: undefined,
+      // API keys are preserved by default; only wiped when explicitly opted in.
+      ...(resetIncludeKeys ? { byokCoach: undefined, byokTts: undefined } : {}),
     });
+    setResetDialogOpen(false);
+    setResetIncludeKeys(false);
+    setDataNotice({ tone: 'ok', text: resetIncludeKeys ? 'Settings reset and API keys cleared.' : 'Settings reset. Your API keys were kept.' });
+  };
+
+  const refreshStorage = () => {
+    void getStorageSummary().then(setStorageSummary);
+  };
+
+  const handleExport = async () => {
+    try {
+      const backup = await buildBackup();
+      const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `project-brilliant-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      setDataNotice({ tone: 'ok', text: `Backup downloaded (${backup.savedGames.length} saved games).` });
+    } catch {
+      setDataNotice({ tone: 'error', text: 'Could not create the backup file.' });
+    }
+  };
+
+  const handleImportFile = async (file: File | undefined) => {
+    if (!file) return;
+    setDataNotice(null);
+    try {
+      const text = await file.text();
+      await applyBackup(JSON.parse(text));
+      setDataNotice({ tone: 'ok', text: 'Backup restored. Reload the page to see all changes.' });
+      refreshStorage();
+    } catch (err) {
+      setDataNotice({ tone: 'error', text: err instanceof Error ? err.message : 'Could not read the backup file.' });
+    } finally {
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
+
+  const confirmClearData = async () => {
+    await clearAllLocalData();
+    setClearDialogOpen(false);
+    setDataNotice({ tone: 'ok', text: 'All local data cleared. Reload the page to start fresh.' });
+    refreshStorage();
+  };
+
+  const handleTestByok = async () => {
+    if (!prefs.byokCoach) return;
+    setByokTest({ busy: true, text: 'Testing connection…' });
+    try {
+      const msg = await testByokCoachConnection(prefs.byokCoach);
+      setByokTest({ busy: false, ok: true, text: msg });
+    } catch (err) {
+      setByokTest({ busy: false, ok: false, text: err instanceof Error ? err.message : 'Connection failed.' });
+    }
   };
 
   const updateByok = (patch: Partial<NonNullable<UserPreferences['byokCoach']>>) => {
@@ -336,15 +431,37 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
         </div>
         <button
           type="button"
-          onClick={handleReset}
-          className="pb-btn-secondary inline-flex items-center gap-1.5 rounded-[8px] px-3 py-2 text-[12px] font-bold"
+          onClick={() => setResetDialogOpen(true)}
+          className="pb-btn-secondary inline-flex min-h-[40px] items-center gap-1.5 rounded-[8px] px-3 py-2 text-[12px] font-bold"
         >
           <RedoIcon size={16} />
           <span>Reset to defaults</span>
         </button>
       </div>
 
-      <div className="mt-6 space-y-5">
+      {/* Sticky in-page section jump nav */}
+      <nav
+        aria-label="Settings sections"
+        className="pb-scroll sticky top-0 z-10 -mx-4 mt-5 flex gap-1.5 overflow-x-auto border-b border-white/8 bg-[#1b1a18]/95 px-4 py-2 backdrop-blur sm:-mx-8 sm:px-8"
+      >
+        {[
+          { id: 'settings-engine', label: 'Engine' },
+          { id: 'settings-voice', label: 'Voice' },
+          { id: 'settings-coach', label: 'AI Coach' },
+          { id: 'settings-data', label: 'Data & privacy' },
+        ].map((s) => (
+          <button
+            key={s.id}
+            type="button"
+            onClick={() => document.getElementById(s.id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+            className="pb-press inline-flex min-h-[36px] shrink-0 items-center rounded-[8px] px-3 text-[12px] font-bold text-ink-muted hover:bg-white/[0.06] hover:text-ink"
+          >
+            {s.label}
+          </button>
+        ))}
+      </nav>
+
+      <div id="settings-engine" className="mt-6 space-y-5 scroll-mt-16">
         {/* Engine Settings */}
         <SettingsCard
           icon={<Cpu size={17} />}
@@ -353,10 +470,10 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
           right={
             <StatusChip tone={isIsolated || workerCount > 1 ? 'teal' : 'neutral'}>
               {isIsolated
-                ? 'Multi-Threaded WASM'
+                ? `Engine ready · ${workerCount} threads`
                 : workerCount > 1
-                  ? `Parallel WASM · ${workerCount} Workers`
-                  : 'Single-Threaded WASM'}
+                  ? `Engine ready · ${workerCount} threads`
+                  : 'Engine ready'}
             </StatusChip>
           }
         >
@@ -408,6 +525,7 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
         </SettingsCard>
 
         {/* Voiceovers (TTS) */}
+        <div id="settings-voice" className="scroll-mt-16">
         <SettingsCard
           icon={<Volume2 size={17} />}
           title="Coach Voiceover"
@@ -689,8 +807,8 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
                 {downloading && (
                   <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#151412]">
                     <div
-                      className="h-full rounded-full bg-[#7fbf45] transition-all duration-200"
-                      style={{ width: `${dlProgress}%` }}
+                      className="h-full w-full origin-left rounded-full bg-[#7fbf45] transition-transform duration-200"
+                      style={{ transform: `scaleX(${Math.max(0, Math.min(1, dlProgress / 100))})` }}
                     />
                   </div>
                 )}
@@ -795,8 +913,8 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
                 {piperDownloading && (
                   <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#151412]">
                     <div
-                      className="h-full rounded-full bg-[#7fbf45] transition-all duration-200"
-                      style={{ width: `${piperProgress}%` }}
+                      className="h-full w-full origin-left rounded-full bg-[#7fbf45] transition-transform duration-200"
+                      style={{ transform: `scaleX(${Math.max(0, Math.min(1, piperProgress / 100))})` }}
                     />
                   </div>
                 )}
@@ -892,48 +1010,55 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
               </label>
             </div>
 
-            <div className="mt-2.5 flex gap-2">
-              <div className="relative min-w-0 flex-1">
-                <KeyRound
-                  size={14}
-                  className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-dim"
-                />
-                <input
-                  type={showTtsKey ? 'text' : 'password'}
-                  value={prefs.byokTts?.apiKey ?? ''}
-                  onChange={(e) => updateByokTts({ apiKey: e.target.value.trim() })}
-                  placeholder="Paste TTS API key (stored locally)"
-                  autoComplete="off"
-                  spellCheck={false}
-                  className="pb-input w-full rounded-[8px] py-1.5 pl-9 pr-10 text-[12.5px]"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowTtsKey((v) => !v)}
-                  aria-label={showTtsKey ? 'Hide TTS API key' : 'Show TTS API key'}
-                  className="absolute right-2 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-[6px] text-ink-muted hover:bg-white/[0.06] hover:text-ink"
-                >
-                  {showTtsKey ? <EyeOff size={14} /> : <Eye size={14} />}
-                </button>
+            <label className="mt-2.5 block">
+              <span className="mb-1 block text-[10.5px] font-bold uppercase tracking-[0.06em] text-ink-dim">
+                Cloud TTS API key
+              </span>
+              <div className="flex gap-2">
+                <div className="relative min-w-0 flex-1">
+                  <KeyRound
+                    size={14}
+                    className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-dim"
+                  />
+                  <input
+                    type={showTtsKey ? 'text' : 'password'}
+                    value={prefs.byokTts?.apiKey ?? ''}
+                    onChange={(e) => updateByokTts({ apiKey: e.target.value.trim() })}
+                    placeholder="Paste TTS API key (stored locally)"
+                    autoComplete="off"
+                    spellCheck={false}
+                    className="pb-input w-full rounded-[8px] py-2 pl-9 pr-10 text-[12.5px]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowTtsKey((v) => !v)}
+                    aria-label={showTtsKey ? 'Hide TTS API key' : 'Show TTS API key'}
+                    className="absolute right-1.5 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-[6px] text-ink-muted hover:bg-white/[0.06] hover:text-ink"
+                  >
+                    {showTtsKey ? <EyeOff size={14} /> : <Eye size={14} />}
+                  </button>
+                </div>
+                {hasTtsKey && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      updateByokTts({ apiKey: '' });
+                      if (prefs.ttsTier === 'byok') onUpdate({ ttsTier: 'os', ttsVoiceId: undefined });
+                    }}
+                    className="pb-btn-secondary inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-[8px] px-3 text-[12px] font-bold hover:text-[#f27977]"
+                  >
+                    <Trash2 size={13} />
+                    <span className="hidden sm:inline">Clear</span>
+                  </button>
+                )}
               </div>
-              {hasTtsKey && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    updateByokTts({ apiKey: '' });
-                    if (prefs.ttsTier === 'byok') onUpdate({ ttsTier: 'os', ttsVoiceId: undefined });
-                  }}
-                  className="pb-btn-secondary inline-flex shrink-0 items-center gap-1.5 rounded-[8px] px-3 py-1.5 text-[12px] font-bold hover:text-[#f27977]"
-                >
-                  <Trash2 size={13} />
-                  <span className="hidden sm:inline">Clear</span>
-                </button>
-              )}
-            </div>
+            </label>
           </div>
         </SettingsCard>
+        </div>
 
         {/* Optional BYOK AI Coach */}
+        <div id="settings-coach" className="scroll-mt-16">
         <SettingsCard
           icon={<Sparkles size={17} />}
           title="AI Coach (Bring Your Own Key)"
@@ -1016,8 +1141,8 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
                 <button
                   type="button"
                   onClick={() => setShowKey((v) => !v)}
-                  aria-label={showKey ? 'Hide API key' : 'Show API key'}
-                  className="absolute right-2 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-[6px] text-ink-muted transition-colors hover:bg-white/[0.06] hover:text-ink"
+                    aria-label={showKey ? 'Hide API key' : 'Show API key'}
+                    className="absolute right-1.5 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-[6px] text-ink-muted transition-colors hover:bg-white/[0.06] hover:text-ink"
                 >
                   {showKey ? <EyeOff size={14} /> : <Eye size={14} />}
                 </button>
@@ -1035,6 +1160,23 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
             </div>
           </label>
 
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              disabled={!hasKey || byokTest?.busy}
+              onClick={() => void handleTestByok()}
+              className="pb-btn-secondary inline-flex min-h-[40px] items-center gap-1.5 rounded-[8px] px-3.5 text-[12.5px] font-bold disabled:opacity-45"
+            >
+              {byokTest?.busy ? <Loader2 size={15} className="animate-spin" /> : <ShieldCheck size={15} />}
+              <span>Test connection</span>
+            </button>
+            {byokTest && !byokTest.busy && (
+              <span className={`text-[12px] font-semibold ${byokTest.ok ? 'text-[#a9d874]' : 'text-[#f59c99]'}`} role="status">
+                {byokTest.text}
+              </span>
+            )}
+          </div>
+
           <div className="pb-subcard flex items-start gap-2.5 rounded-[9px] px-3 py-2.5 text-[11.5px] leading-relaxed text-ink-muted">
             <KeyRound size={14} className="mt-0.5 shrink-0 text-[#a9d874]" />
             <span>
@@ -1043,7 +1185,176 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
             </span>
           </div>
         </SettingsCard>
+        </div>
+
+        {/* Data & Privacy */}
+        <div id="settings-data" className="scroll-mt-16">
+        <SettingsCard
+          icon={<Database size={17} />}
+          title="Data & privacy"
+          subtitle="Everything stays in this browser — no account, no cloud sync. Export a backup before clearing browser data or switching devices."
+        >
+          {dataNotice && (
+            <div
+              role="status"
+              className={`rounded-[8px] border px-3 py-2 text-[12.5px] font-semibold ${
+                dataNotice.tone === 'ok'
+                  ? 'border-[#7fbf45]/40 bg-[#252e1e] text-[#d9f0ba]'
+                  : 'border-[#ca3431]/40 bg-[#3a1f1e] text-[#f5b4b2]'
+              }`}
+            >
+              {dataNotice.text}
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => void handleExport()}
+              className="pb-btn-primary inline-flex min-h-[42px] items-center gap-2 rounded-[9px] px-4 text-[13px] font-extrabold"
+            >
+              <Download size={16} />
+              <span>Export backup</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="pb-btn-secondary inline-flex min-h-[42px] items-center gap-2 rounded-[9px] px-4 text-[13px] font-extrabold"
+            >
+              <Upload size={16} />
+              <span>Import backup</span>
+            </button>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="application/json,.json"
+              aria-label="Import backup JSON file"
+              className="sr-only"
+              onChange={(e) => void handleImportFile(e.target.files?.[0])}
+            />
+          </div>
+
+          <p className="text-[12px] text-ink-muted">
+            {storageSummary
+              ? `Saved locally: ${storageSummary.games} reviewed game${storageSummary.games === 1 ? '' : 's'} · ~${(storageSummary.bytes / 1024).toFixed(1)} KB used.`
+              : 'Checking local storage…'}
+          </p>
+
+          <div className="border-t border-white/8 pt-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-[13px] font-bold text-ink">Clear all local data</div>
+                <div className="mt-0.5 text-[11.5px] leading-snug text-ink-muted">
+                  Deletes saved games, bot stars, puzzle and lesson progress, and settings from this browser.
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setClearDialogOpen(true)}
+                className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-[8px] border border-[#ca3431]/45 bg-[#3a1f1e] px-3.5 text-[12.5px] font-extrabold text-[#f5b4b2] hover:bg-[#4a2524]"
+              >
+                <Trash2 size={15} />
+                <span>Clear data</span>
+              </button>
+            </div>
+          </div>
+        </SettingsCard>
+        </div>
       </div>
+
+      {/* Reset confirmation */}
+      {resetDialogOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="reset-dialog-title"
+          onPointerDown={() => setResetDialogOpen(false)}
+          className="pb-backdrop-enter fixed inset-0 z-[60] flex items-center justify-center bg-black/76 p-4 backdrop-blur-[2px]"
+        >
+          <div
+            ref={resetDialogRef}
+            onPointerDown={(e) => e.stopPropagation()}
+            className="pb-dialog-enter w-full max-w-[400px] rounded-[16px] border border-white/10 bg-[#262421] p-5 shadow-[0_24px_60px_rgba(0,0,0,0.65)]"
+          >
+            <h2 id="reset-dialog-title" className="text-[17px] font-extrabold text-ink">
+              Reset settings to defaults?
+            </h2>
+            <p className="mt-2 text-[13px] leading-relaxed text-ink-muted">
+              Your saved games, bot stars and puzzle progress are not affected. API keys are kept unless you choose otherwise.
+            </p>
+            <label className="mt-4 flex cursor-pointer items-start gap-2.5 rounded-[9px] bg-[#1f1e1c] p-3 text-[12.5px] text-ink">
+              <input
+                type="checkbox"
+                checked={resetIncludeKeys}
+                onChange={(e) => setResetIncludeKeys(e.target.checked)}
+                className="mt-0.5 h-4 w-4 shrink-0 accent-[#ca3431]"
+              />
+              <span>Also clear my AI Coach and Cloud TTS API keys</span>
+            </label>
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => { setResetDialogOpen(false); setResetIncludeKeys(false); }}
+                className="pb-btn-secondary min-h-[40px] rounded-[8px] px-4 text-[13px] font-bold"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                data-autofocus
+                onClick={confirmReset}
+                className="min-h-[40px] rounded-[8px] bg-[#ca3431] px-4 text-[13px] font-extrabold text-white"
+              >
+                Reset settings
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Clear data confirmation */}
+      {clearDialogOpen && (
+        <div
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="clear-dialog-title"
+          onPointerDown={() => setClearDialogOpen(false)}
+          className="pb-backdrop-enter fixed inset-0 z-[60] flex items-center justify-center bg-black/76 p-4 backdrop-blur-[2px]"
+        >
+          <div
+            ref={clearDialogRef}
+            onPointerDown={(e) => e.stopPropagation()}
+            className="pb-dialog-enter w-full max-w-[400px] rounded-[16px] border border-white/10 bg-[#262421] p-5 shadow-[0_24px_60px_rgba(0,0,0,0.65)]"
+          >
+            <div className="flex items-center gap-2.5">
+              <AlertTriangle size={20} className="shrink-0 text-[#f5b4b2]" />
+              <h2 id="clear-dialog-title" className="text-[17px] font-extrabold text-ink">
+                Clear all local data?
+              </h2>
+            </div>
+            <p className="mt-2 text-[13px] leading-relaxed text-ink-muted">
+              This permanently deletes all saved games, bot stars, puzzle and lesson progress, and settings on this device. This cannot be undone — export a backup first if you want to keep them.
+            </p>
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                data-autofocus
+                onClick={() => setClearDialogOpen(false)}
+                className="pb-btn-secondary min-h-[40px] rounded-[8px] px-4 text-[13px] font-bold"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => void confirmClearData()}
+                className="min-h-[40px] rounded-[8px] bg-[#ca3431] px-4 text-[13px] font-extrabold text-white"
+              >
+                Delete everything
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

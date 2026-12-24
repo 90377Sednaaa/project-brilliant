@@ -20,6 +20,8 @@ export const metadata: Metadata = {
   title: 'Project Brilliant',
   description:
     'Open-source, free-for-all chess analysis workspace. Paste any Chess.com or Lichess game URL for unlimited client-side Stockfish Game Review, move classifications, Evaluation Bar, Virtual Coach, themes, and optional neural voiceovers.',
+  manifest: '/manifest.webmanifest',
+  appleWebApp: { capable: true, title: 'Project Brilliant', statusBarStyle: 'black-translucent' },
 };
 
 export const viewport: Viewport = {

@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useRef } from 'react';
-import type { AnalyzedMove, Color, ParsedMove } from '@project-brilliant/chess-core';
+import { CLASSIFICATION_META, type AnalyzedMove, type Color, type ParsedMove } from '@project-brilliant/chess-core';
 import { ClassificationBadge } from './ClassificationBadge';
 
 interface MoveListProps {
@@ -115,19 +115,16 @@ export function MoveList({
     if (!move) return <div className="flex-1" />;
     const active = move.ply === currentPly;
     const analyzed = analyzedByPly.get(move.ply);
-    const showBadge =
-      analyzed &&
-      analyzed.classification !== 'good' &&
-      analyzed.classification !== 'excellent';
+    const classificationLabel = analyzed ? `, ${CLASSIFICATION_META[analyzed.classification].label}` : '';
 
     return (
       <button
         ref={active ? activeRef : undefined}
         type="button"
         onClick={() => onSelectPly(move.ply)}
-        aria-current={active ? 'true' : undefined}
-        aria-label={`Move ${move.moveNumber} ${move.color}: ${move.san}`}
-        className={`group relative flex flex-1 items-center gap-2 rounded-[6px] border px-2.5 py-[6px] text-left transition-[background-color,border-color,color] duration-150 ${
+        aria-current={active ? 'step' : undefined}
+        aria-label={`Move ${move.moveNumber} ${move.color}: ${move.san}${classificationLabel}`}
+        className={`group relative flex min-h-[40px] flex-1 items-center gap-2 rounded-[6px] border px-2.5 py-[6px] text-left transition-[background-color,border-color,color] duration-150 ${
           active
             ? 'pb-active-ply border-white/20 bg-[#524f49] text-white'
             : 'border-transparent text-[#dedad1] hover:bg-white/[0.065]'
@@ -139,7 +136,7 @@ export function MoveList({
             className="pointer-events-none absolute inset-y-[4px] left-0 w-[2.5px] rounded-r-full bg-[#81b64c]"
           />
         )}
-        {showBadge && analyzed ? (
+        {analyzed ? (
           <ClassificationBadge classification={analyzed.classification} size="sm" animate={active} />
         ) : (
           <span aria-hidden="true" className="h-[22px] w-[22px] shrink-0" />
@@ -194,7 +191,11 @@ export function MoveList({
                     {renderMoveCell(row.black)}
                   </div>
                   {hasClocks && (
-                    <div className="hidden w-[54px] shrink-0 flex-col items-end justify-center gap-[3px] pl-1 pr-0.5 sm:flex">
+                    <div
+                      title="Time spent on each move (White above, Black below)"
+                      aria-hidden="true"
+                      className="hidden w-[54px] shrink-0 flex-col items-end justify-center gap-[3px] pl-1 pr-0.5 sm:flex"
+                    >
                       <div className="flex h-[11px] w-full items-center justify-end gap-1">
                         {wValid && (
                           <>

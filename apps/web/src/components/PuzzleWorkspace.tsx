@@ -797,10 +797,10 @@ export function PuzzleWorkspace({ prefs, onAnalyzeGame, onOpenSettings }: Puzzle
           <div className="flex items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1.5 text-[10.5px] font-bold uppercase tracking-[0.07em] text-ink-dim">
               <Calendar size={11} className="text-[#a9d874]" />
-              <span>Daily &amp; Archive APIs</span>
+              <span>Daily Puzzle</span>
             </span>
             <span className="rounded-full bg-white/[0.06] px-2 py-0.5 text-[10px] font-bold text-[#a9d874]">
-              Live
+              Online
             </span>
           </div>
           <div className="grid grid-cols-3 gap-1.5">
@@ -849,12 +849,12 @@ export function PuzzleWorkspace({ prefs, onAnalyzeGame, onOpenSettings }: Puzzle
         <div className="space-y-3 rounded-[12px] border border-white/8 bg-[#1f1e1c] p-3">
           {/* Theme selector header */}
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[10.5px] font-bold uppercase tracking-[0.07em] text-ink-dim">
-              Tactical Theme
-            </span>
+              <span className="text-[11.5px] font-bold text-ink-dim">
+                Theme
+              </span>
             <span className="inline-flex items-center gap-1 rounded-full bg-white/[0.06] px-2 py-0.5 text-[10px] font-bold text-ink-muted">
               <Database size={10} className={dbSource === 'lichess-db' ? 'text-[#a9d874]' : 'text-ink-dim'} />
-              <span>{dbSource === 'lichess-db' ? 'Lichess DB' : 'Offline Pack'}</span>
+              <span>{dbSource === 'lichess-db' ? 'Online' : 'Offline'}</span>
             </span>
           </div>
 
@@ -868,7 +868,7 @@ export function PuzzleWorkspace({ prefs, onAnalyzeGame, onOpenSettings }: Puzzle
             aria-label="Select puzzle theme"
             className="pb-input w-full rounded-[9px] px-3 py-2 text-[13px] font-bold"
           >
-            <option value="all">All Themes ({PUZZLE_CATALOG.length} offline + Live DB)</option>
+            <option value="all">All Themes ({PUZZLE_CATALOG.length} offline + online)</option>
             {AVAILABLE_THEMES.map((t) => {
               const c = themeProgress[t] ?? {};
               const mastered = PUZZLE_LEVELS.filter((l) => (c[l.level] ?? 0) >= l.goalCount).length;
@@ -884,17 +884,18 @@ export function PuzzleWorkspace({ prefs, onAnalyzeGame, onOpenSettings }: Puzzle
           {/* Per-Theme 5-Level Progression Selector */}
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[10.5px] font-bold uppercase tracking-[0.07em] text-ink-dim">
-                Levels · {masteredLevelsForTheme}/5 Mastered
+              <span className="text-[11.5px] font-bold text-ink-dim">
+                Levels · {masteredLevelsForTheme}/5 mastered
               </span>
               <button
                 type="button"
+                title="Adjusts difficulty to your puzzle rating"
                 onClick={() => {
                   setSelectedLevel('auto');
                   handleNextRated(selectedTheme, 'auto');
                 }}
                 aria-pressed={selectedLevel === 'auto'}
-                className={`rounded-full px-2 py-0.5 text-[10.5px] font-extrabold transition-colors ${
+                className={`min-h-[32px] rounded-full px-3 py-1 text-[10.5px] font-extrabold transition-colors ${
                   selectedLevel === 'auto'
                     ? 'bg-[#364429] text-[#d9f0ba] ring-1 ring-[#7fbf45]/50'
                     : 'bg-white/[0.06] text-ink-muted hover:text-ink'

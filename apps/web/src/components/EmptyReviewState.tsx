@@ -65,19 +65,29 @@ export function EmptyReviewState({
             <BrilliantLogo size={compact ? 38 : 44} compact />
           </div>
 
-          <h1
-            className={`font-extrabold tracking-[-0.025em] text-ink ${
-              compact ? 'text-[20px]' : 'text-[25px]'
-            }`}
-          >
-            No game loaded yet
-          </h1>
+          {compact ? (
+            <h2 className="text-[20px] font-extrabold tracking-[-0.025em] text-ink">
+              No game loaded yet
+            </h2>
+          ) : (
+            <h1 className="text-[25px] font-extrabold tracking-[-0.025em] text-ink">
+              No game loaded yet
+            </h1>
+          )}
           <p
             className={`mt-1.5 max-w-[38ch] text-ink-muted ${
               compact ? 'text-[13px] leading-[1.45]' : 'text-[14px] leading-[1.55]'
             }`}
           >
-            Import a game from Chess.com, Lichess, or PGN — or play a match to unlock full local Stockfish Game Review.
+            Import a game from Chess.com, Lichess, or PGN — or play a match to unlock unlimited local Stockfish Game Review.
+          </p>
+          <div className="mt-3 flex flex-wrap items-center justify-center gap-1.5 text-[10.5px] font-bold text-ink-muted">
+            <span className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1">Local Stockfish 19</span>
+            <span className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1">No account</span>
+            <span className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1">Private by default</span>
+          </div>
+          <p className="mt-3 text-[11.5px] font-semibold text-ink-dim">
+            Import <span aria-hidden="true">→</span> Review key moments <span aria-hidden="true">→</span> Retry mistakes
           </p>
 
           {/* Primary CTA */}

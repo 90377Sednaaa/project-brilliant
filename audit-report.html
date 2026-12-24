@@ -1,0 +1,1016 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Project Brilliant — UI/UX, Features &amp; Motion Audit</title>
+<style>
+  :root {
+    --bg: #1b1a18;
+    --paper: #232120;
+    --raised: #2a2825;
+    --raised-2: #312e2a;
+    --line: rgba(255, 255, 255, 0.09);
+    --line-strong: rgba(255, 255, 255, 0.16);
+    --ink: #f3f0e9;
+    --muted: #c4bfb4;
+    --dim: #a8a297;
+    --green: #9bd45f;
+    --green-ink: #102008;
+    --green-fill: #7fbf45;
+    --cyan: #4fd6ca;
+    --amber: #f1b45e;
+    --red: #ff8378;
+    --red-fill: #ca3431;
+    --blue: #8ec5f0;
+    --sans: "Montserrat", "Avenir Next", "Segoe UI", system-ui, -apple-system, sans-serif;
+    --mono: "JetBrains Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+    --max: 1220px;
+    --radius: 10px;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: var(--sans);
+    font-size: 15px;
+    line-height: 1.62;
+    -webkit-font-smoothing: antialiased;
+  }
+  a { color: var(--green); text-decoration-thickness: 1px; text-underline-offset: 3px; }
+  a:hover { color: #b7e884; }
+  code, .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+  code {
+    font-size: 0.86em;
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    padding: 1px 5px;
+    color: #e7e2d8;
+    overflow-wrap: anywhere;
+  }
+  ::selection { background: rgba(79, 214, 202, 0.3); color: #fff; }
+  :focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+
+  .topbar {
+    border-bottom: 1px solid var(--line);
+    background: #191816;
+  }
+  .topbar-inner {
+    max-width: var(--max);
+    margin: 0 auto;
+    padding: 14px 28px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px 20px;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .brandline { display: flex; align-items: center; gap: 10px; font-weight: 800; letter-spacing: -0.01em; }
+  .brandmark {
+    width: 26px; height: 26px; border-radius: 7px;
+    background: #1baca6; color: #062322;
+    display: inline-flex; align-items: center; justify-content: center;
+    font-family: var(--mono); font-weight: 800; font-size: 12px;
+  }
+  .topbar-meta { font-family: var(--mono); font-size: 11.5px; color: var(--dim); display: flex; flex-wrap: wrap; gap: 8px 16px; }
+  .topbar-meta span { white-space: nowrap; }
+
+  .layout {
+    max-width: var(--max);
+    margin: 0 auto;
+    padding: 0 28px 80px;
+    display: grid;
+    grid-template-columns: 212px minmax(0, 1fr);
+    gap: 44px;
+  }
+  .toc {
+    position: sticky;
+    top: 24px;
+    align-self: start;
+    padding-top: 38px;
+    max-height: calc(100vh - 40px);
+    overflow: auto;
+    scrollbar-width: thin;
+  }
+  .toc-title {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--dim);
+    margin-bottom: 12px;
+  }
+  .toc a {
+    display: flex;
+    gap: 10px;
+    padding: 6px 8px;
+    margin-left: -8px;
+    border-radius: 6px;
+    color: var(--muted);
+    text-decoration: none;
+    font-size: 13px;
+    line-height: 1.3;
+    font-weight: 600;
+  }
+  .toc a span { font-family: var(--mono); font-size: 10.5px; color: var(--dim); padding-top: 2px; }
+  .toc a:hover { background: rgba(255, 255, 255, 0.05); color: var(--ink); }
+  .toc a.active { color: var(--ink); background: rgba(127, 191, 69, 0.1); }
+  .toc a.active span { color: var(--green); }
+  .toc-foot { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); font-size: 12px; color: var(--dim); }
+
+  main { min-width: 0; }
+  section { padding-top: 42px; scroll-margin-top: 16px; }
+  .section-label {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-family: var(--mono);
+    font-size: 11px;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--dim);
+    margin-bottom: 12px;
+  }
+  .section-label b { color: var(--green); font-weight: 700; }
+  h1 {
+    font-size: clamp(32px, 4.2vw, 50px);
+    line-height: 1.04;
+    letter-spacing: -0.035em;
+    margin: 0 0 16px;
+    font-weight: 900;
+    max-width: 18ch;
+  }
+  h2 {
+    font-size: clamp(23px, 2.6vw, 31px);
+    line-height: 1.12;
+    letter-spacing: -0.025em;
+    margin: 0 0 10px;
+    font-weight: 800;
+  }
+  h3 { font-size: 17px; letter-spacing: -0.01em; margin: 26px 0 8px; font-weight: 800; }
+  h4 { font-size: 14.5px; margin: 0 0 6px; font-weight: 800; letter-spacing: -0.005em; }
+  p { margin: 0 0 12px; color: var(--muted); max-width: 78ch; }
+  p strong, li strong { color: var(--ink); font-weight: 700; }
+  .lede { font-size: 17px; line-height: 1.55; color: var(--ink); max-width: 72ch; }
+
+  .hero { padding-top: 38px; }
+  .meta-chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 20px 0 0; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 6px;
+    font-family: var(--mono); font-size: 11px; line-height: 1;
+    padding: 7px 9px; border-radius: 6px;
+    border: 1px solid var(--line); background: var(--paper); color: var(--muted);
+    white-space: nowrap;
+  }
+  .chip.green { color: #c9ed9e; border-color: rgba(155, 212, 95, 0.35); background: rgba(127, 191, 69, 0.1); }
+  .chip.cyan { color: #b9f1ea; border-color: rgba(79, 214, 202, 0.3); background: rgba(79, 214, 202, 0.08); }
+
+  .verdict {
+    margin-top: 26px;
+    border: 1px solid var(--line-strong);
+    border-radius: 14px;
+    background: var(--paper);
+    padding: 24px 26px;
+    display: grid;
+    grid-template-columns: 190px minmax(0, 1fr);
+    gap: 26px;
+    align-items: center;
+  }
+  .score-big { border-right: 1px solid var(--line); padding-right: 22px; }
+  .score-big .num { font-family: var(--mono); font-size: 46px; font-weight: 700; letter-spacing: -0.05em; line-height: 1; color: var(--ink); }
+  .score-big .num small { font-size: 17px; color: var(--dim); font-weight: 500; letter-spacing: 0; }
+  .score-big .band { margin-top: 8px; font-size: 12px; font-weight: 700; color: var(--amber); letter-spacing: 0.02em; }
+  .score-big .sub { margin-top: 4px; font-size: 12px; color: var(--dim); }
+  .verdict p { margin: 0; color: var(--ink); font-size: 15.5px; line-height: 1.58; }
+  .verdict p + p { margin-top: 10px; color: var(--muted); font-size: 14px; }
+
+  .stat-strip { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-top: 14px; }
+  .stat {
+    background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius);
+    padding: 14px 16px;
+  }
+  .stat .k { font-family: var(--mono); font-size: 10.5px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--dim); }
+  .stat .v { font-family: var(--mono); font-size: 25px; font-weight: 700; letter-spacing: -0.03em; margin-top: 4px; }
+  .stat .d { font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .stat.p0 .v { color: var(--red); }
+  .stat.p1 .v { color: var(--amber); }
+  .stat.p2 .v { color: var(--blue); }
+  .stat.p3 .v { color: var(--dim); }
+
+  .card {
+    background: var(--paper);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 20px 22px;
+  }
+  .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+  .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+  .stack { display: grid; gap: 12px; }
+
+  .tag {
+    display: inline-flex; align-items: center;
+    font-family: var(--mono); font-size: 10.5px; font-weight: 700;
+    letter-spacing: 0.04em; padding: 3px 7px; border-radius: 5px;
+    border: 1px solid transparent; white-space: nowrap;
+  }
+  .tag.p0 { background: rgba(202, 52, 49, 0.2); border-color: rgba(255, 131, 120, 0.45); color: #ffc1ba; }
+  .tag.p1 { background: rgba(241, 180, 94, 0.14); border-color: rgba(241, 180, 94, 0.4); color: #f8d5a6; }
+  .tag.p2 { background: rgba(142, 197, 240, 0.12); border-color: rgba(142, 197, 240, 0.35); color: #c5e3fa; }
+  .tag.p3 { background: rgba(255, 255, 255, 0.06); border-color: var(--line); color: var(--muted); }
+  .tag.cat { background: transparent; border-color: var(--line); color: var(--dim); }
+
+  .finding {
+    background: var(--paper);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 20px 22px;
+  }
+  .finding.p0-card { border-color: rgba(255, 131, 120, 0.32); background: #251f1e; }
+  .finding-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
+  .finding-id { font-family: var(--mono); font-size: 11.5px; color: var(--dim); font-weight: 600; }
+  .finding h3 { margin: 0; font-size: 18px; line-height: 1.25; flex: 1 1 100%; }
+  .finding .kv { display: grid; gap: 6px; margin-top: 10px; }
+  .kv-row { display: grid; grid-template-columns: 94px minmax(0, 1fr); gap: 10px; font-size: 13.5px; line-height: 1.5; }
+  .kv-row .k { font-family: var(--mono); font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.07em; color: var(--dim); padding-top: 2px; }
+  .kv-row .v { color: var(--muted); }
+  .kv-row .v strong { color: var(--ink); }
+  .fix { margin-top: 12px; padding: 12px 14px; border-radius: 8px; background: rgba(127, 191, 69, 0.08); border: 1px solid rgba(127, 191, 69, 0.25); font-size: 13.5px; color: #dce9cc; }
+  .fix b { color: #d6f2b2; font-family: var(--mono); font-size: 10.5px; letter-spacing: 0.08em; text-transform: uppercase; display: block; margin-bottom: 4px; }
+  .fix ol, .fix ul { margin: 0; padding-left: 18px; }
+  .fix li { margin: 3px 0; }
+
+  table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+  .table-wrap { border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--paper); }
+  .table-scroll { overflow-x: auto; }
+  th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  thead th { background: #1e1d1b; font-family: var(--mono); font-size: 10.5px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--dim); font-weight: 600; white-space: nowrap; }
+  tbody tr:last-child td { border-bottom: 0; }
+  td { color: var(--muted); }
+  td strong { color: var(--ink); }
+  td.num, th.num { font-family: var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .score-pill { font-family: var(--mono); font-weight: 700; font-size: 12px; padding: 2px 7px; border-radius: 5px; display: inline-block; }
+  .s2 { background: rgba(241, 180, 94, 0.16); color: #f8d5a6; }
+  .s3 { background: rgba(155, 212, 95, 0.14); color: #d6f2b2; }
+  .s1 { background: rgba(255, 131, 120, 0.16); color: #ffc1ba; }
+  .ratio-bad { color: #ffb3ab; font-weight: 700; font-family: var(--mono); }
+
+  figure { margin: 0; }
+  .shot {
+    background: var(--paper);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    overflow: hidden;
+  }
+  .shot img { display: block; width: 100%; height: auto; border-bottom: 1px solid var(--line); background: #141311; }
+  .shot figcaption { padding: 11px 14px 13px; font-size: 12.5px; line-height: 1.45; color: var(--muted); }
+  .shot figcaption b { color: var(--ink); display: block; font-size: 13px; margin-bottom: 2px; }
+  .gallery { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+  .gallery .wide { grid-column: 1 / -1; }
+  .gallery .portrait-sm { width: 100%; max-width: 300px; justify-self: center; }
+  .gallery .portrait { width: 100%; max-width: 370px; justify-self: center; }
+
+  .bar-row { display: grid; grid-template-columns: 150px minmax(0, 1fr) 54px; align-items: center; gap: 10px; margin: 7px 0; font-size: 13px; }
+  .bar-track { height: 7px; background: #171614; border-radius: 99px; overflow: hidden; border: 1px solid var(--line); }
+  .bar-fill { height: 100%; border-radius: 99px; background: var(--green-fill); }
+  .bar-fill.amber { background: #d99a45; }
+  .bar-fill.red { background: #d95a52; }
+  .bar-val { font-family: var(--mono); font-size: 12px; color: var(--ink); text-align: right; }
+
+  .list-clean { margin: 0; padding-left: 18px; color: var(--muted); }
+  .list-clean li { margin: 6px 0; }
+  .list-clean li strong { color: var(--ink); }
+  .dont { color: #ffc1ba; }
+
+  .two-col { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+  .col-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; font-weight: 800; font-size: 14px; }
+
+  .roadmap { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+  .phase { background: var(--paper); border: 1px solid var(--line); border-radius: 12px; padding: 18px; }
+  .phase.now { border-top: 3px solid #ff8378; }
+  .phase.next { border-top: 3px solid #f1b45e; }
+  .phase.then { border-top: 3px solid #4fd6ca; }
+  .phase .ph { font-family: var(--mono); font-size: 10.5px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--dim); }
+  .phase h3 { margin: 4px 0 2px; font-size: 18px; }
+  .phase .when { font-size: 12px; color: var(--dim); margin-bottom: 10px; }
+  .phase ol { margin: 0; padding-left: 18px; font-size: 13.5px; color: var(--muted); }
+  .phase li { margin: 7px 0; }
+  .phase li strong { color: var(--ink); }
+
+  pre {
+    margin: 12px 0 0;
+    background: #151412;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 16px 18px;
+    overflow-x: auto;
+    font-family: var(--mono);
+    font-size: 12.5px;
+    line-height: 1.65;
+    color: #dcd7cc;
+  }
+  pre .c { color: #8f8a80; }
+  pre .g { color: #b7e884; }
+
+  details {
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--paper);
+    padding: 0;
+    margin-top: 10px;
+  }
+  details > summary {
+    cursor: pointer;
+    padding: 13px 16px;
+    font-weight: 700;
+    font-size: 14px;
+    color: var(--ink);
+    list-style: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  details > summary::-webkit-details-marker { display: none; }
+  details > summary::after {
+    content: "+";
+    font-family: var(--mono);
+    color: var(--green);
+    font-size: 17px;
+    line-height: 1;
+  }
+  details[open] > summary::after { content: "–"; }
+  details > .body { padding: 0 16px 16px; border-top: 1px solid var(--line); padding-top: 12px; }
+  details > .body p:last-child { margin-bottom: 0; }
+
+  .quote {
+    border-left: 3px solid var(--red);
+    background: rgba(202, 52, 49, 0.09);
+    padding: 12px 14px;
+    border-radius: 0 8px 8px 0;
+    font-family: var(--mono);
+    font-size: 12px;
+    line-height: 1.55;
+    color: #ffd3ce;
+    overflow-wrap: anywhere;
+  }
+  .note {
+    border-left: 3px solid var(--cyan);
+    background: rgba(79, 214, 202, 0.07);
+    padding: 12px 14px;
+    border-radius: 0 8px 8px 0;
+    font-size: 13.5px;
+    color: #cfe9e6;
+  }
+  footer {
+    margin-top: 54px;
+    padding-top: 20px;
+    border-top: 1px solid var(--line);
+    font-size: 12.5px;
+    color: var(--dim);
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px 24px;
+    justify-content: space-between;
+  }
+
+  @media (max-width: 1020px) {
+    .layout { grid-template-columns: minmax(0, 1fr); gap: 0; }
+    .toc { display: none; }
+    .verdict { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+    .score-big { border-right: 0; border-bottom: 1px solid var(--line); padding: 0 0 14px; }
+    .roadmap, .grid-3 { grid-template-columns: minmax(0, 1fr); }
+    .stat-strip { grid-template-columns: repeat(2, 1fr); }
+  }
+  @media (max-width: 720px) {
+    .layout { padding: 0 16px 56px; }
+    .topbar-inner { padding: 12px 16px; }
+    .grid-2, .two-col, .gallery { grid-template-columns: minmax(0, 1fr); }
+    .kv-row { grid-template-columns: 82px minmax(0, 1fr); }
+    .bar-row { grid-template-columns: 118px minmax(0, 1fr) 48px; font-size: 12px; }
+    body { font-size: 14.5px; }
+  }
+  @media print {
+    :root { --bg: #fff; --paper: #fff; --ink: #111; --muted: #333; --dim: #555; --line: #ddd; --line-strong: #bbb; }
+    body { background: #fff; color: #111; }
+    .toc, .topbar { display: none; }
+    .layout { display: block; padding: 0; max-width: none; }
+    .finding, .card, .phase, .shot, .table-wrap { break-inside: avoid; }
+    a { color: #111; }
+  }
+</style>
+</head>
+<body>
+
+<div class="topbar">
+  <div class="topbar-inner">
+    <div class="brandline"><span class="brandmark">!!</span> Project Brilliant · Interface Audit</div>
+    <div class="topbar-meta">
+      <span>24 Dec 2026</span>
+      <span>HEAD ed13141 + live</span>
+      <span>Read-only</span>
+      <span>Benchmark: Chess.com</span>
+    </div>
+  </div>
+</div>
+
+<div class="layout">
+  <nav class="toc" aria-label="Report contents">
+    <div class="toc-title">Contents</div>
+    <a href="#summary"><span>01</span> Summary &amp; scores</a>
+    <a href="#working"><span>02</span> What works</a>
+    <a href="#benchmark"><span>03</span> Chess.com benchmark</a>
+    <a href="#p0"><span>04</span> Blocking issues</a>
+    <a href="#p1"><span>05</span> Major issues</a>
+    <a href="#p2"><span>06</span> Minor &amp; polish</a>
+    <a href="#evidence"><span>07</span> Evidence gallery</a>
+    <a href="#scores"><span>08</span> Full scorecards</a>
+    <a href="#a11y"><span>09</span> Accessibility &amp; responsive</a>
+    <a href="#features"><span>10</span> Feature gap matrix</a>
+    <a href="#motion"><span>11</span> Motion system</a>
+    <a href="#roadmap"><span>12</span> Roadmap</a>
+    <a href="#personas"><span>13</span> Personas</a>
+    <div class="toc-foot">Full detail and code citations in <a href="AUDIT_REPORT.md">AUDIT_REPORT.md</a>.</div>
+  </nav>
+
+  <main>
+    <header class="hero" id="summary">
+      <div class="section-label"><b>01</b> UI/UX · Features · Motion · 24 Dec 2026</div>
+      <h1>Fast engine. Familiar board. Broken promises.</h1>
+      <p class="lede">A read-only audit of Project Brilliant against Chess.com. The foundation is strong and distinctly original — but the two flows the product leads with (import a Chess.com game, retry your mistakes) fail, and the interface still behaves more like a ply-stepper than a guided coach.</p>
+      <div class="meta-chips">
+        <span class="chip">Playwright · 1440 / 820 / 390 / 360</span>
+        <span class="chip">Live site smoke test</span>
+        <span class="chip">Review: 44 plies in 6.9 s</span>
+        <span class="chip green">29 issues · 2 P0</span>
+        <span class="chip cyan">No app code changed</span>
+      </div>
+
+      <div class="verdict">
+        <div class="score-big">
+          <div class="num">12<small>/20</small></div>
+          <div class="band">Acceptable — significant work needed</div>
+          <div class="sub">Nielsen heuristics 21/40</div>
+        </div>
+        <div>
+          <p><strong>Verdict:</strong> not AI slop — a deliberate Chess.com-familiar studio with real craft in the board, engine speed and bot/lesson surfaces. The blockers are execution and state integrity, not taste.</p>
+          <p>Fix production import, the Retry state machine, keyboard hijacking and contrast first. Then turn Game Review into a guided Key Moments + Summary loop, unify the tablet layout, and make the Coach a real two-way feature.</p>
+        </div>
+      </div>
+
+      <div class="stat-strip">
+        <div class="stat p0"><div class="k">P0 Blocking</div><div class="v">2</div><div class="d">Live import · Retry state</div></div>
+        <div class="stat p1"><div class="k">P1 Major</div><div class="v">10</div><div class="d">A11y, tablet, coach, review</div></div>
+        <div class="stat p2"><div class="k">P2 Minor</div><div class="v">11</div><div class="d">UX polish, drift, performance</div></div>
+        <div class="stat p3"><div class="k">P3 Polish</div><div class="v">6</div><div class="d">Truncation, micro-type, nits</div></div>
+      </div>
+
+      <h3>Top five findings</h3>
+      <div class="stack">
+        <div class="finding p0-card">
+          <div class="finding-head"><span class="tag p0">P0</span><span class="finding-id">P0-1 · Production import</span></div>
+          <h4>“Paste any Chess.com game URL” fails on the deployed web app</h4>
+          <p>Live test returned <code>Could not import game from Chess.com (Failed to fetch)</code>. The web client falls back to <code>http://localhost:4000</code>, which the browser blocks from the HTTPS deployment. Local dev only works because the proxy happens to be running on the same machine.</p>
+        </div>
+        <div class="finding p0-card">
+          <div class="finding-head"><span class="tag p0">P0</span><span class="finding-id">P0-2 · Retry Mistakes</span></div>
+          <h4>Retry congratulates you, then shows the original blunder</h4>
+          <p>On 9…Nc5 → Bb4+, the coach says “Nice find! Bb4+ keeps you right on track” while the board still highlights c5/d7 and keeps the knight on c5. After one wrong attempt, the board flips to the opponent’s turn and retry stops working.</p>
+        </div>
+        <div class="finding">
+          <div class="finding-head"><span class="tag p1">P1</span><span class="finding-id">P1-1 · Keyboard</span></div>
+          <h4>Space no longer activates focused buttons; Ctrl+F flips the board</h4>
+          <p>The global Review shortcut handler captures Space and <code>f</code> without checking modifiers or whether focus is on a button. Verified at runtime: focusing “Import another game” + Space started auto-play instead of opening Import.</p>
+        </div>
+        <div class="finding">
+          <div class="finding-head"><span class="tag p1">P1</span><span class="finding-id">P1-2 · Contrast</span></div>
+          <h4>Primary green CTAs and coach chips fail WCAG AA</h4>
+          <p>White on <code>#7fbf45</code> = <strong>2.22:1</strong>; on mobile <code>#81b64c</code> = <strong>2.41:1</strong>; coach labels drop to <strong>1.68:1</strong> (Inaccuracy) and <strong>2.25:1</strong> (Good); input placeholders are <strong>4.04:1</strong>. Dark ink on the same green is 7.66:1.</p>
+        </div>
+        <div class="finding">
+          <div class="finding-head"><span class="tag p1">P1</span><span class="finding-id">P1-3 · Tablet</span></div>
+          <h4>768–1023 px is an orphan layout with no Analysis switch</h4>
+          <p>At 820×1180 the icon rail is visible but the app header and tab bar are hidden, while the mobile review player renders. There is no Switch to Analysis, no flip/import/settings shortcut, no <code>h1</code>, and 47 touch targets under 44 px.</p>
+        </div>
+      </div>
+    </header>
+
+    <section id="working">
+      <div class="section-label"><b>02</b> What works</div>
+      <h2>Keep this foundation</h2>
+      <div class="grid-3">
+        <div class="card">
+          <h4>Engine speed &amp; feedback</h4>
+          <p>44 plies at Balanced depth 18 in <strong>6.9 s</strong> on desktop. Position count, %, cancel and board playthrough all work. This is a real differentiator against paywalled reviews.</p>
+        </div>
+        <div class="card">
+          <h4>Board craft</h4>
+          <p>Locked board geometry across Review, Play, Puzzles and Openings; 10 themes; 7 piece sets; arrows, right-click tiles, premoves; crisp HD pieces and tactile buttons.</p>
+        </div>
+        <div class="card">
+          <h4>Unusually broad surface</h4>
+          <p>50 bots with original avatars and banter, tabletop Pass &amp; Play, 300 offline puzzles + daily APIs, 20 curated + 94 live lessons, opening explorer with offline fallback, TTS/BYOK.</p>
+        </div>
+        <div class="card">
+          <h4>Mobile Play picker &amp; loaded Puzzles</h4>
+          <p>Polished, native-feeling, thumb-friendly. Use these as the visual bar for the remaining screens.</p>
+        </div>
+        <div class="card">
+          <h4>No horizontal overflow</h4>
+          <p>Verified at 360, 390, 820 and 1440 px. Baseline focus rings, aria-labels and live regions exist.</p>
+        </div>
+        <div class="card">
+          <h4>Resilient fallbacks</h4>
+          <p>Openings fall back to offline ECO; puzzles fall back to the 300-puzzle catalog; PGN import works on the live site.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="benchmark">
+      <div class="section-label"><b>03</b> Reference benchmark</div>
+      <h2>What Chess.com does that matters</h2>
+      <p>Observed logged-out on chess.com (desktop 1440×900 and mobile 390×844) on 24 Dec 2026. Chess.com is not the bar for accessibility or restraint — it is the bar for <strong>familiarity, guided pedagogy and breadth</strong>.</p>
+      <div class="grid-2">
+        <figure class="shot">
+          <img src=".workbuddy-ai/audit-2026-12-24/shots/chess-analysis.png" alt="Chess.com Analysis page with Game Review & Analysis onboarding modal" loading="lazy">
+          <figcaption><b>Chess.com /analysis</b>Behind the first-run sheet: Set Up Position, New Analysis, Game Collections, Game Search, Explore, Saved Analysis, Classroom. The sheet itself pitches three pillars: accuracy report, explore best lines, retry mistakes.</figcaption>
+        </figure>
+        <figure class="shot">
+          <img src=".workbuddy-ai/audit-2026-12-24/shots/chess-home.png" alt="Chess.com homepage with board hero, left rail and Get Started CTA" loading="lazy">
+          <figcaption><b>Chess.com home</b>Wide rail with 7 primary destinations + Search + auth, one clear CTA, social proof, then feature sections. Mobile web uses a top bar with Sign Up/Log In rather than bottom tabs.</figcaption>
+        </figure>
+      </div>
+      <div class="two-col" style="margin-top:14px">
+        <div class="card">
+          <div class="col-head" style="color:#d6f2b2">Copy these patterns</div>
+          <ul class="list-clean">
+            <li><strong>Guided Game Review:</strong> key moments first, retry before revealing, clear phase summary.</li>
+            <li><strong>Analysis hub:</strong> Set Up Position / New Board / Saved Analyses / Explore as entry cards.</li>
+            <li><strong>Short first-run value sheets:</strong> three bullets, skippable, on Puzzles / Bots / Lessons.</li>
+            <li><strong>Persistent sound toggle + shortcut help</strong> (<code>?</code>), discoverable tooltips.</li>
+            <li><strong>Daily habit loop:</strong> daily puzzle, streak calendar, completion card.</li>
+            <li><strong>Bot personalities + tier progression:</strong> PB already does this well; add clocks and move list.</li>
+          </ul>
+        </div>
+        <div class="card">
+          <div class="col-head" style="color:#ffc1ba">Do not copy</div>
+          <ul class="list-clean">
+            <li class="dont">Paywall / upsell interruptions and premium nagging.</li>
+            <li class="dont">Notification spam and guilt-driven streaks.</li>
+            <li class="dont">News, Watch and social bloat unrelated to training.</li>
+            <li class="dont">Unqualified “game rating” certainty or accuracy volatility gimmicks.</li>
+            <li class="dont">Account walls before value, proprietary assets, autoplay video.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section id="p0">
+      <div class="section-label"><b>04</b> Blocking</div>
+      <h2>Two defects break the product’s promises</h2>
+      <div class="stack">
+        <article class="finding p0-card">
+          <div class="finding-head"><span class="tag p0">P0-1</span><span class="tag cat">Features</span><span class="finding-id">api-client.ts:24-25, 170-222</span></div>
+          <h3>Production Chess.com URL import fails</h3>
+          <p>Local dev imported the sample URL in 547 ms. The deployed site failed the same input. The web client tries <code>https://www.chess.com/callback/...</code> first (CORS error), then <code>http://localhost:4000/api/import/chesscom-url</code>, which the browser blocks as a loopback request from an HTTPS origin.</p>
+          <div class="quote">Live error: Could not import game from Chess.com (Failed to fetch). Try the Username browser or PGN paste as a fallback.<br>Console: Permission was denied for this request to access the `loopback` address space.</div>
+          <div class="fix">
+            <b>Fix</b>
+            <ol>
+              <li>Deploy the existing Hono proxy (Worker / Fly.io / Render) and set <code>NEXT_PUBLIC_API_URL</code> at build time.</li>
+              <li>On web, call the proxy first and skip the CORS-blocked callback fetch. Keep direct fetch only for Capacitor native.</li>
+              <li>Add a CI smoke test against the deployed site and an inline error with “Import by username” / “Paste PGN” actions.</li>
+            </ol>
+          </div>
+        </article>
+
+        <article class="finding p0-card">
+          <div class="finding-head"><span class="tag p0">P0-2</span><span class="tag cat">Core UX</span><span class="finding-id">BrilliantApp.tsx:358-365, 824-851, 1230-1231</span></div>
+          <h3>Retry Mistakes is broken in two ways</h3>
+          <div class="kv">
+            <div class="kv-row"><div class="k">Success</div><div class="v">On 9…Nc5 (best Bb4+ = f8→b4), the coach shows <strong>“Nice find! Bb4+ keeps you right on track.”</strong> while <code>square.last-move</code> is still <code>["c5","d7"]</code>, the active row is still <strong>Move 9 black: Nc5</strong>, and the board shows the knight on c5. The user is congratulated for a position they cannot see.</div></div>
+            <div class="kv-row"><div class="k">Wrong try</div><div class="v">After f8→d6, <code>retryState</code> becomes <code>'wrong'</code>. <code>activeFen</code> only pins <code>fenBefore</code> while state is <code>'active'</code>, so the board returns to the post-mistake position with <strong>White to move</strong>. Further clicks become an opponent what-if variation; retry only works again if the user notices the re-appeared Retry button.</div></div>
+            <div class="kv-row"><div class="k">Alt moves</div><div class="v">Only <code>bestMoveUci.slice(0,4)</code> is accepted. Equally good moves are marked wrong, and the hint reveals just the first SAN character.</div></div>
+          </div>
+          <div class="fix">
+            <b>Fix</b>
+            <ol>
+              <li>Keep <code>retryFen</code> / <code>retryColor</code> pinned through <code>'active' | 'wrong' | 'success'</code>; never fall back to <code>currentMove.fenAfter</code> inside retry.</li>
+              <li>On success, render <code>applyMoveToFen(fenBefore, bestMove)</code>, update last-move, badge, arrow and active row; on failure keep the pre-move position and same side.</li>
+              <li>Accept alternatives within eval tolerance (e.g. ≤0.2 pawn loss or top-N engine moves). Add “Show solution” and “Next mistake”; cover direct, wrong-then-right and alternative paths with Playwright.</li>
+            </ol>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <section id="p1">
+      <div class="section-label"><b>05</b> Major</div>
+      <h2>Ten P1 issues to fix before release</h2>
+      <div class="table-wrap table-scroll">
+        <table>
+          <thead><tr><th style="width:52px">ID</th><th style="width:170px">Issue</th><th>Evidence &amp; impact</th><th style="width:260px">Fix</th></tr></thead>
+          <tbody>
+            <tr>
+              <td class="num"><span class="tag p1">P1-1</span></td>
+              <td><strong>Keyboard hijacking</strong><br><span class="mono" style="font-size:11px;color:var(--dim)">BrilliantApp.tsx:600-638</span></td>
+              <td>Focused “Import another game” + Space toggled auto-play instead of activating. Ctrl+F flipped the board. Handler ignores only inputs and has no modifier/interactive-target guard.</td>
+              <td>Ignore interactive targets and modifiers; scope shortcuts to the board/body; add <code>?</code> shortcut overlay and a keyboard-only test.</td>
+            </tr>
+            <tr>
+              <td class="num"><span class="tag p1">P1-2</span></td>
+              <td><strong>Contrast failures</strong><br><span class="mono" style="font-size:11px;color:var(--dim)">globals.css, CoachCard.tsx</span></td>
+              <td>White on green CTA 2.22–2.41:1; coach chips 1.68–3.13:1; placeholder 4.04:1; filmstrip meta 4.44:1; “Eval &amp; hints” 4.23:1.</td>
+              <td>Dark ink on green (7.66:1) or darken green to <code>#4f7f24</code> (4.78:1); dark text on light chips; raise placeholder/meta tones.</td>
+            </tr>
+            <tr>
+              <td class="num"><span class="tag p1">P1-3</span></td>
+              <td><strong>Tablet orphan layout</strong><br><span class="mono" style="font-size:11px;color:var(--dim)">isCompact ≤1023 · md:hidden · isMobile ≤767</span></td>
+              <td>At 820×1180: rail visible, no header/tab bar, mobile player shown; no Analysis, Flip, Import, Settings or h1; 47 targets &lt;44 px. Play uses desktop layout at 768 while Review uses mobile until 1023.</td>
+              <td>Unify breakpoints (phone &lt;768, tablet 768–1023, desktop ≥1024); give tablet the desktop Review shell or a full action bar; single h1.</td>
+            </tr>
+            <tr>
+              <td class="num"><span class="tag p1">P1-4</span></td>
+              <td><strong>Focus, ARIA &amp; touch targets</strong><br><span class="mono" style="font-size:11px;color:var(--dim)">dialogs, EvalGraph, MoveList, filmstrip, dots</span></td>
+              <td>Tab escapes Resign dialog into background; GameOver never takes focus. EvalGraph is pointer-only <code>role="img"</code>. MoveList aria-label hides “Mistake”. Lesson step dots 87×8 px; filmstrip 33×28; toggles 40×22; 47–49 targets &lt;44 px.</td>
+              <td>Shared focus-trapped Dialog primitive; EvalGraph keyboard slider; include classification in move labels; ≥44 px hit areas (pseudo-elements where visual size must stay).</td>
+            </tr>
+            <tr>
+              <td class="num"><span class="tag p1">P1-5</span></td>
+              <td><strong>Reduced motion ignored by JS</strong><br><span class="mono" style="font-size:11px;color:var(--dim)">review timers · RESULT_CARD_DELAY_MS</span></td>
+              <td>With <code>prefers-reduced-motion: reduce</code>, the board still produced 11 distinct piece states in 4 s. 1.6 s result delay and JS count-up still run.</td>
+              <td><code>useReducedMotion()</code>: skip playthrough, zero/shorten result delay, instant counts, no smooth auto-scroll; test in reduced-motion context.</td>
+            </tr>
+            <tr>
+              <td class="num"><span class="tag p1">P1-6</span></td>
+              <td><strong>Coach parity &amp; AI cost trap</strong><br><span class="mono" style="font-size:11px;color:var(--dim)">CoachCard.tsx, MobileReviewPlayer.tsx</span></td>
+              <td>Desktop has no Listen or Ask-AI buttons. Mobile Explain is audio-only and silently does nothing if TTS unavailable. BYOK can only auto-fire on every move — no manual ask, no follow-up question despite prompt support.</td>
+              <td>Unified action bar: Listen/Stop with visible state and fallback, Ask AI opt-in per move + follow-up chips/free text, Test connection, auto-read off by default.</td>
+            </tr>
+            <tr>
+              <td class="num"><span class="tag p1">P1-7</span></td>
+              <td><strong>Review is a ply-stepper, not a coach</strong><br><span class="mono" style="font-size:11px;color:var(--dim)">review.ts, BrilliantApp.tsx</span></td>
+              <td><code>keyMomentPlies</code> unused. End CTA becomes “Re-run Game Review”. Summary pills merge colors, omit Good (4) and Book (5), slice to 5. No phase accuracy; desktop hides estimated rating; one 0% move drops 20-move 95% game to 76.2% accuracy.</td>
+              <td>Guided Key Moments mode + Summary sheet; separate White/Black 10-row table; phase accuracy; “View Summary” + “Retry mistakes” end actions; recalibrate or document accuracy; label rating “estimate”.</td>
+            </tr>
+            <tr>
+              <td class="num"><span class="tag p1">P1-8</span></td>
+              <td><strong>Data safety, Reset, offline claim</strong><br><span class="mono" style="font-size:11px;color:var(--dim)">SettingsPanel.tsx:220-236, 339 · public/</span></td>
+              <td>No backup/export; Reset instantly clears BYOK keys and voice prefs with no confirm/undo. No manifest or service worker despite offline claim. Live Lessons/Puzzles depend on HuggingFace datasets directly from the browser.</td>
+              <td>Export/Import JSON backup, storage usage, confirmed Reset preserving keys; manifest + service worker precache; proxy and cache dataset calls; offline badges.</td>
+            </tr>
+            <tr>
+              <td class="num"><span class="tag p1">P1-9</span></td>
+              <td><strong>Back exits the app; no deep links</strong><br><span class="mono" style="font-size:11px;color:var(--dim)">BrilliantApp.tsx:146, 295-303</span></td>
+              <td>Browser/hardware Back from Settings went to <code>about:blank</code>. Views are React state only; refresh loses state; no URL can link to a review, lesson or puzzle.</td>
+              <td>URL/hash routes for views and pushed pages; push/pop history; Capacitor <code>backButton</code> pops in-app stack; deep-link game/lesson state.</td>
+            </tr>
+            <tr>
+              <td class="num"><span class="tag p1">P1-10</span></td>
+              <td><strong>Mobile Review dead space; match context</strong><br><span class="mono" style="font-size:11px;color:var(--dim)">MobileReviewPlayer.tsx · LocalPlayWorkspace.tsx</span></td>
+              <td>390×844: 53 px empty above coach row + 57 px below player bar; filmstrip shows ~3 moves; 360×640 board shrinks to 280 px. Mobile bot match has <strong>no clocks</strong>, no captured material; desktop active-match sidebar is empty with 32 px unlabeled icons.</td>
+              <td>Reclaim the 110 px for a taller coach row and 2-row/larger filmstrip; full-width board at 360; compact clock pills + captures in mobile match; live move list + labeled utilities on desktop.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="p2">
+      <div class="section-label"><b>06</b> Minor &amp; polish</div>
+      <h2>Eleven P2s and six P3s</h2>
+      <div class="table-wrap table-scroll">
+        <table>
+          <thead><tr><th style="width:52px">ID</th><th style="width:200px">Issue</th><th>Finding</th><th style="width:220px">Fix</th></tr></thead>
+          <tbody>
+            <tr><td class="num"><span class="tag p2">P2-1</span></td><td><strong>Landing &amp; onboarding</strong></td><td>Small “No game loaded yet” card in a large empty canvas; no value prop, no 3-step explanation, no sample board; no first-run sheets anywhere.</td><td>Value-led landing (board preview, 3 steps, local/private chips) + skippable 3-bullet sheets for Puzzles/Play/Lessons.</td></tr>
+            <tr><td class="num"><span class="tag p2">P2-2</span></td><td><strong>Puzzles overload &amp; jargon</strong></td><td>12+ controls on desktop; “DAILY &amp; ARCHIVE APIS”, “Live”, “Lichess DB”, “Auto (1000)”; 9 px level tiles; placeholder board flash + duplicate loading copy on mobile; Daily sidebar empty.</td><td>Segmented modes, filter sheet for themes/levels, plain labels, skeleton board, completion/streak card.</td></tr>
+            <tr><td class="num"><span class="tag p2">P2-3</span></td><td><strong>Design drift &amp; headings</strong></td><td>DESIGN.md / design.json / CSS disagree (Figtree vs Montserrat, chessnut vs brilliant-hd, chesscom vs classic, 50 vs 300 puzzles, MoreSheet vs MorePage). Rail jumps 78→228 px at 1280. Soft WebP icons vs flat vectors. Duplicate mobile h1s; Review has no h1; Play h1 says “Play Bots” in Pass &amp; Play. Kickers violate own craft floor.</td><td>One generated token source; doc reconciliation; flat monochrome icon family; collapsible rail; one h1 per page; remove kickers.</td></tr>
+            <tr><td class="num"><span class="tag p2">P2-4</span></td><td><strong>MoveList semantics</strong></td><td>Good/Excellent badges hidden while reserving 22 px; unexplained elapsed-time bars; aria-label masks badges; mixed outline/solid figurines; 36 px rows.</td><td>Show all classes or add filter; label move-time bars; classification in aria-label; consistent figurines; 40–44 px rows where possible.</td></tr>
+            <tr><td class="num"><span class="tag p2">P2-5</span></td><td><strong>Result modal</strong></td><td>115 ms interval (8.7 Hz) never cleared after lock-in → constant re-renders; up to ~3.4 s before real result; Share shows “copied” without checking clipboard; <code>aria-modal</code> on board-scoped overlay.</td><td>Clear interval at lock-in, cap reel at ≤3/s, shorten delay, verify clipboard with fallback, fix modal scope/focus.</td></tr>
+            <tr><td class="num"><span class="tag p2">P2-6</span></td><td><strong>Settings UX</strong></td><td>BYOK inputs placeholder-only; 1845 px page with no section nav; no Test connection; 40×22 toggles and 22 px sliders; “Parallel WASM · 4 Workers” jargon.</td><td>Explicit labels, sticky section nav, Test connection, 44 px toggle hit areas, plain-language engine status.</td></tr>
+            <tr><td class="num"><span class="tag p2">P2-7</span></td><td><strong>Play UX</strong></td><td>Active match sidebar empty; 32 px utility icons without labels; tier abbreviations Beg/Int/Adv/Mst/Eng; star rules undiscoverable; picker grid clipped mid-row.</td><td>Move list + captures + coach history in sidebar; spell tiers; fade above sticky panel; explain star assist on first win.</td></tr>
+            <tr><td class="num"><span class="tag p2">P2-8</span></td><td><strong>Import consistency</strong></td><td>Wasted CORS callback fetch before proxy; sample auto-reviews from Import but not from Empty Review; archive pick auto-runs deep review; tablist lacks tabpanel/aria-controls/arrow keys; 24 px dismiss.</td><td>Proxy-first web import; consistent sample behavior; “Auto-review after import” toggle; proper ARIA tabs; 44 px dismiss.</td></tr>
+            <tr><td class="num"><span class="tag p2">P2-9</span></td><td><strong>Motion anti-patterns</strong></td><td>Bounce/spring on toggles, badges, stars, chips; glow + shimmer + SVG gradients contradict flat-2D brief; progress animates width; toggle animates width; ~30 bespoke keyframes.</td><td>Motion tokens + 8 primitives; transform/opacity only; flat tint instead of glow; remove shimmer and gradients.</td></tr>
+            <tr><td class="num"><span class="tag p2">P2-10</span></td><td><strong>Copy &amp; state</strong></td><td>Desktop coach says “Ready to review… Run Game Review” while analyzing and after completion; label drift (Import/Import Game/Import &amp; Review; Re-run); estimated rating unlabeled; Openings CTA disabled at start with no hint.</td><td>State-aware coach copy; consistent verbs; “Estimated rating” tooltip; enable start-position analysis or helper text.</td></tr>
+            <tr><td class="num"><span class="tag p2">P2-11</span></td><td><strong>Performance hygiene</strong></td><td>1.1 MB main JS chunk + 225/185/110 KB; eager imports of all workspaces; eager bot/theme images; infinite result interval; CORS errors on import.</td><td>Dynamic-import non-Review workspaces/TTS; lazy images; clear intervals; proxy-first; bundle budget in CI.</td></tr>
+            <tr><td class="num"><span class="tag p3">P3-1</span></td><td>Theme names &amp; check color</td><td>“Tournament Wa…” truncated; selected check is cyan while Settings uses green.</td><td>Shorter names or 2 lines; one selected accent.</td></tr>
+            <tr><td class="num"><span class="tag p3">P3-2</span></td><td>EvalGraph context</td><td>No axes, phase bands or legend for colored key-moment dots.</td><td>Opening/middlegame/endgame bands + move/eval tooltip.</td></tr>
+            <tr><td class="num"><span class="tag p3">P3-3</span></td><td>Coach bubble weight</td><td>Pure white bubble dominates the dark sidebar; avatar size differs mobile vs desktop.</td><td>Warm off-white, consistent avatar scale.</td></tr>
+            <tr><td class="num"><span class="tag p3">P3-4</span></td><td>Truncation / Daily empty space</td><td>More descriptions ellipsized; Daily puzzle sidebar lacks a completion card.</td><td>Two-line descriptions; solved/streak card.</td></tr>
+            <tr><td class="num"><span class="tag p3">P3-5</span></td><td>Micro-type</td><td>9–10.5 px metadata in Puzzles/Openings; 36 px desktop move rows.</td><td>Raise metadata to ≥11–12 px where feasible.</td></tr>
+            <tr><td class="num"><span class="tag p3">P3-6</span></td><td>Affordance nits</td><td>“Games” chip looks clickable; picker partial row; 24 px dismiss; 80×20 “Auto (1000)”.</td><td>Final polish pass.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="evidence">
+      <div class="section-label"><b>07</b> Evidence gallery</div>
+      <h2>What the audit actually saw</h2>
+      <div class="gallery">
+        <figure class="shot">
+          <img src=".workbuddy-ai/audit-2026-12-24/shots/d05-review-mistake.png" alt="Desktop Game Review on a mistake with coach card, arrow and eval graph" loading="lazy">
+          <figcaption><b>Desktop Review — strong foundation</b>Clean board, clear arrow, readable coach bubble, move badges and eval graph. The move list gets ~7 rows; the summary pills wrap awkwardly and omit Good/Book.</figcaption>
+        </figure>
+        <figure class="shot">
+          <img src=".workbuddy-ai/audit-2026-12-24/shots/v04-direct-retry-after-best.png" alt="Retry success state showing coach says Nice find while board still shows original mistake" loading="lazy">
+          <figcaption><b>Retry after playing the best move</b>Coach says “Nice find! Bb4+ keeps you right on track.” Board still highlights c5/d7, knight on c5, active row 9…Nc5, eval +1.2. P0-2.</figcaption>
+        </figure>
+        <figure class="shot portrait-sm">
+          <img src=".workbuddy-ai/audit-2026-12-24/shots/m02e-mobile-reviewed.png" alt="Mobile Game Review after analysis showing blank vertical gap above filmstrip" loading="lazy">
+          <figcaption><b>Mobile Review (390×844)</b>53 px gap above coach row and 57 px above filmstrip; filmstrip shows ~3 moves; 12 px eval bar reads like a scrollbar sliver. P1-10.</figcaption>
+        </figure>
+        <figure class="shot portrait-sm">
+          <img src=".workbuddy-ai/audit-2026-12-24/shots/m04b-play-match.png" alt="Mobile active bot match with no clocks visible" loading="lazy">
+          <figcaption><b>Mobile active bot match</b>No clocks during a 10-minute game, no captured material, 4-icon dock with 10 px labels. P1-10.</figcaption>
+        </figure>
+        <figure class="shot portrait">
+          <img src=".workbuddy-ai/audit-2026-12-24/shots/t02-review-sample.png" alt="Tablet 820px review screen with icon rail and mobile player, no Analysis control" loading="lazy">
+          <figcaption><b>Tablet 820×1180</b>Rail visible, no header or tab bar, mobile player shown; no Analysis/Flip/Import/Settings, no h1, 47 targets &lt;44 px. P1-3.</figcaption>
+        </figure>
+        <figure class="shot portrait">
+          <img src=".workbuddy-ai/audit-2026-12-24/shots/m08-lesson-open.png" alt="Mobile lesson open showing duplicate back controls and 8px step dots" loading="lazy">
+          <figcaption><b>Mobile lesson</b>Two stacked back controls, duplicate progress strips, step dots 87×8 px, 5 targets under 24 px. P1-4.</figcaption>
+        </figure>
+        <figure class="shot wide">
+          <img src=".workbuddy-ai/audit-2026-12-24/shots/live03-import-result.png" alt="Live deployed Import Game screen showing Failed to fetch error for Chess.com URL" loading="lazy">
+          <figcaption><b>Live production import failure</b>Deployed site, sample Chess.com URL. Error suggests the username browser or PGN fallback while the network log shows blocked calls to the Chess.com callback and localhost:4000. P0-1.</figcaption>
+        </figure>
+        <figure class="shot">
+          <img src=".workbuddy-ai/audit-2026-12-24/shots/d07b-puzzles-daily.png" alt="Desktop Puzzles Daily view with API jargon and empty sidebar space" loading="lazy">
+          <figcaption><b>Puzzles Daily (desktop)</b>“DAILY &amp; ARCHIVE APIS”, “Live” chip, empty lower sidebar, 9 px metadata. P2-2.</figcaption>
+        </figure>
+        <figure class="shot">
+          <img src=".workbuddy-ai/audit-2026-12-24/shots/d08-lessons.png" alt="Desktop Lessons catalog with two rows of filters" loading="lazy">
+          <figcaption><b>Lessons catalog</b>Clear cards, but two rows of filters (Curated/Live + 5 tracks), kicker “START YOUR JOURNEY”, no thumbnails. P2-2 / P2-3.</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section id="scores">
+      <div class="section-label"><b>08</b> Scorecards</div>
+      <h2>Technical health and usability heuristics</h2>
+      <div class="grid-2">
+        <div class="card">
+          <h3 style="margin-top:0">Audit Health — 12 / 20</h3>
+          <div class="bar-row"><span>Accessibility</span><div class="bar-track"><div class="bar-fill amber" style="width:50%"></div></div><span class="bar-val">2 / 4</span></div>
+          <div class="bar-row"><span>Performance</span><div class="bar-track"><div class="bar-fill" style="width:75%"></div></div><span class="bar-val">3 / 4</span></div>
+          <div class="bar-row"><span>Responsive</span><div class="bar-track"><div class="bar-fill amber" style="width:50%"></div></div><span class="bar-val">2 / 4</span></div>
+          <div class="bar-row"><span>Theming</span><div class="bar-track"><div class="bar-fill amber" style="width:50%"></div></div><span class="bar-val">2 / 4</span></div>
+          <div class="bar-row"><span>Anti-patterns</span><div class="bar-track"><div class="bar-fill" style="width:75%"></div></div><span class="bar-val">3 / 4</span></div>
+          <p style="margin-top:14px;font-size:13px">Rating band: <strong>10–13 Acceptable</strong> — significant work needed. Not a redesign; focused hardening and one coherent system pass.</p>
+        </div>
+        <div class="card">
+          <h3 style="margin-top:0">Nielsen Heuristics — 21 / 40</h3>
+          <div class="bar-row"><span>Visibility of status</span><div class="bar-track"><div class="bar-fill" style="width:75%"></div></div><span class="bar-val">3 / 4</span></div>
+          <div class="bar-row"><span>Match real world</span><div class="bar-track"><div class="bar-fill amber" style="width:50%"></div></div><span class="bar-val">2 / 4</span></div>
+          <div class="bar-row"><span>User control</span><div class="bar-track"><div class="bar-fill amber" style="width:50%"></div></div><span class="bar-val">2 / 4</span></div>
+          <div class="bar-row"><span>Consistency</span><div class="bar-track"><div class="bar-fill amber" style="width:50%"></div></div><span class="bar-val">2 / 4</span></div>
+          <div class="bar-row"><span>Error prevention</span><div class="bar-track"><div class="bar-fill amber" style="width:50%"></div></div><span class="bar-val">2 / 4</span></div>
+          <div class="bar-row"><span>Recognition</span><div class="bar-track"><div class="bar-fill amber" style="width:50%"></div></div><span class="bar-val">2 / 4</span></div>
+          <div class="bar-row"><span>Flexibility</span><div class="bar-track"><div class="bar-fill amber" style="width:50%"></div></div><span class="bar-val">2 / 4</span></div>
+          <div class="bar-row"><span>Minimalist design</span><div class="bar-track"><div class="bar-fill amber" style="width:50%"></div></div><span class="bar-val">2 / 4</span></div>
+          <div class="bar-row"><span>Error recovery</span><div class="bar-track"><div class="bar-fill" style="width:75%"></div></div><span class="bar-val">3 / 4</span></div>
+          <div class="bar-row"><span>Help &amp; docs</span><div class="bar-track"><div class="bar-fill red" style="width:25%"></div></div><span class="bar-val">1 / 4</span></div>
+        </div>
+      </div>
+      <div class="note" style="margin-top:14px"><strong>Cognitive load:</strong> Review fails 2 of 8 checklist items (low–moderate). Desktop Puzzles, Play picker and Lessons fail 5–6 of 8 (high extraneous load) — too many modes, levels, stats and developer labels visible at once.</div>
+    </section>
+
+    <section id="a11y">
+      <div class="section-label"><b>09</b> Accessibility &amp; responsive</div>
+      <h2>Measured failures, not impressions</h2>
+      <h3>Contrast (WCAG AA, 4.5:1 for normal text)</h3>
+      <div class="table-wrap table-scroll">
+        <table>
+          <thead><tr><th>Pair</th><th class="num">Ratio</th><th>Where</th><th>Fix direction</th></tr></thead>
+          <tbody>
+            <tr><td>White <code>#fff</code> on CTA green <code>#7fbf45</code></td><td class="ratio-bad">2.22:1</td><td>Import a Game, Game Review, Play Clara, Next Puzzle, Start Lesson 1, Download</td><td>Dark ink <code>#102008</code> = 7.66:1, or darken green to <code>#4f7f24</code> = 4.78:1</td></tr>
+            <tr><td>White on mobile green <code>#81b64c</code></td><td class="ratio-bad">2.41:1</td><td>Mobile Game Review / Next / Play</td><td>Same token fix</td></tr>
+            <tr><td>White on <code>#f0c15c</code> (Inaccuracy chip)</td><td class="ratio-bad">1.68:1</td><td>CoachCard label (10 px uppercase)</td><td>Dark ink on light chip colors</td></tr>
+            <tr><td>White on <code>#95b776</code> (Good chip)</td><td class="ratio-bad">2.25:1</td><td>CoachCard label</td><td>Dark ink on light chip colors</td></tr>
+            <tr><td>White on <code>#e58f2a</code> (Mistake chip)</td><td class="ratio-bad">2.53:1</td><td>CoachCard label</td><td>Dark ink or darker fill</td></tr>
+            <tr><td>White on <code>#32a650</code> (Excellent chip)</td><td class="ratio-bad">3.13:1</td><td>CoachCard label</td><td>Darken fill or dark ink</td></tr>
+            <tr><td>White on <code>#5e9a34</code> (WIN)</td><td class="ratio-bad">3.42:1</td><td>PlayerBar (9–10 px)</td><td>Darker green or larger/lighter treatment</td></tr>
+            <tr><td>Placeholder <code>#807a70</code> on <code>#1c1b19</code></td><td class="ratio-bad">4.04:1</td><td>All inputs</td><td>Raise to <code>#9a948a</code> (~5.4:1)</td></tr>
+            <tr><td><code>#8b8987</code> on <code>#262421</code></td><td class="ratio-bad">4.44:1</td><td>Filmstrip Start, move numbers, meta</td><td>Lighten to <code>#a09a90</code></td></tr>
+            <tr><td><code>#a19b90</code> on <code>#3b3833</code> (10 px)</td><td class="ratio-bad">4.23:1</td><td>“Eval &amp; hints” mode sublabel</td><td>Lighter sublabel or larger text</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h3>Touch targets under 44 px</h3>
+      <div class="table-wrap table-scroll">
+        <table>
+          <thead><tr><th>Surface</th><th class="num">&lt;44 px</th><th class="num">&lt;24 px</th><th>Worst examples</th></tr></thead>
+          <tbody>
+            <tr><td>Tablet 820×1180 Review</td><td class="num">47</td><td class="num">0</td><td>Filmstrip moves 33×28, Starting 47×28, Prev/Next 40×40</td></tr>
+            <tr><td>Phone 360×640 Review</td><td class="num">49</td><td class="num">0</td><td>Same filmstrip family</td></tr>
+            <tr><td>Mobile lesson open</td><td class="num">6</td><td class="num">5</td><td>Step dots 87×8, “All Lessons” 69×18</td></tr>
+            <tr><td>Mobile Openings</td><td class="num">16</td><td class="num">1</td><td>Mode tabs 125×25, rows 374×36, “Games” 54×20</td></tr>
+            <tr><td>Mobile Settings / Themes</td><td class="num">25 / 26</td><td class="num">6 / 6</td><td>Toggles 40×22, sliders 22 px high, color inputs 22 px</td></tr>
+            <tr><td>Desktop Puzzles / Lessons / Openings / Play / Settings</td><td class="num">8 / 8 / 16 / 15 / 24</td><td class="num">1 / 0 / 0 / 0 / 6</td><td>Mode tabs 30–32, side selector 26, toggles 40×22</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h3>Layout measurements</h3>
+      <div class="grid-2">
+        <div class="card">
+          <h4>Mobile 390×844 Review</h4>
+          <ul class="list-clean">
+            <li>Header 0–53, coach bubble 110–178 → <strong>53 px dead gap</strong>.</li>
+            <li>Board 376×376 at x=13; EvalBar 12 px at far left (reads like a scrollbar).</li>
+            <li>Bottom bar ends 622; filmstrip starts 679 → <strong>57 px dead gap</strong>.</li>
+            <li>Filmstrip 44 px shows ~3 moves; dock 62; tab bar 59.</li>
+          </ul>
+        </div>
+        <div class="card">
+          <h4>Other viewports</h4>
+          <ul class="list-clean">
+            <li><strong>360×640:</strong> board shrinks to 280×280; coach title truncates.</li>
+            <li><strong>820×1180:</strong> 78 px rail + mobile player; no header/tab bar; no Analysis; no h1.</li>
+            <li><strong>1440×900:</strong> rail 228, board 674, sidebar 444; no overflow.</li>
+            <li><strong>Live:</strong> import fails; PGN works; mobile shell matches HEAD.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section id="features">
+      <div class="section-label"><b>10</b> Feature gap matrix</div>
+      <h2>Where Chess.com is still ahead</h2>
+      <div class="table-wrap table-scroll">
+        <table>
+          <thead><tr><th style="width:130px">Area</th><th>Project Brilliant today</th><th>Chess.com benchmark</th><th style="width:96px">Priority</th></tr></thead>
+          <tbody>
+            <tr><td><strong>Game Review</strong></td><td>Unlimited local SF19, 10 classes, accuracy, coach text, eval graph, what-if, retry (broken), TTS, BYOK auto</td><td>Guided key moments, phase accuracy, per-player summary, working retry, share cards, engine lines</td><td><span class="tag p0">P0/P1</span></td></tr>
+            <tr><td><strong>Analysis board</strong></td><td>Review + transient variations + live eval + arrow; mobile Analysis view; no desktop PV panel</td><td>Set Up Position, New Analysis, Saved Analysis, Collections/Search, engine lines, board editor, promote variation</td><td><span class="tag p1">P1/P2</span></td></tr>
+            <tr><td><strong>Play</strong></td><td>50 bots / 5 tiers, stars, Friendly/Challenge, hints/undos, premoves, tabletop Pass &amp; Play, desktop clocks</td><td>Bots + humans, clocks everywhere, move list, chat, takeback/draw offers, custom positions</td><td><span class="tag p1">P1</span></td></tr>
+            <tr><td><strong>Puzzles</strong></td><td>300 offline + live DB, Daily, Rush 3/5, Survival, rated Elo, themes/levels, hints/solution/review</td><td>500k+ puzzles, Rush/Battle, streaks/leaderboards, custom sets, rating history</td><td><span class="tag p2">P2</span></td></tr>
+            <tr><td><strong>Lessons</strong></td><td>20 curated interactive + 94 live topics, progress/stars/hints</td><td>Structured courses, video + challenges, mastery path, spaced repetition</td><td><span class="tag p2">P2</span></td></tr>
+            <tr><td><strong>Openings</strong></td><td>Masters/Lichess/ECO, W/D/B bars, top games, live eval, handoff</td><td>Explorer + opening trainer, repertoires, player stats</td><td><span class="tag p2">P2</span></td></tr>
+            <tr><td><strong>Accounts / sync</strong></td><td>None — local-first</td><td>Accounts, sync, friends, clubs, leaderboards, news/watch</td><td><span class="tag p3">Later</span></td></tr>
+            <tr><td><strong>Platform / a11y</strong></td><td>Responsive shell, keyboard in Review, ARIA labels; gaps above</td><td>Shortcuts + tooltips; known contrast quirks</td><td><span class="tag p1">P1</span></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="motion">
+      <div class="section-label"><b>11</b> Motion system</div>
+      <h2>Calm, purposeful, one signature moment per flow</h2>
+      <p>Chess is a high-focus task. Motion should explain state (piece moved, eval changed, review advanced) and celebrate milestones — never delay the answer. The existing tactile buttons and eval-bar easing are good; the bounce/glow/shimmer layer should go.</p>
+      <div class="two-col">
+        <div>
+          <h3 style="margin-top:0">Remove / replace</h3>
+          <ul class="list-clean">
+            <li><strong>Bounce &amp; spring</strong> on toggles, badges, stars, chips, theme cards, eval lock → use <code>cubic-bezier(0.22, 1, 0.36, 1)</code>; keep overshoot only for win/lesson celebrations.</li>
+            <li><strong>Glow &amp; shimmer</strong> (<code>pb-eval-card-glow</code>, <code>pb-solved-glow</code>, <code>pb-eval-shimmer</code>) → flat border/tint flash; remove gradient sweep.</li>
+            <li><strong>Layout animation</strong> (progress <code>width</code>, toggle <code>width</code>) → <code>transform: scaleX/scaleY</code>.</li>
+            <li><strong>SVG gradients</strong> in EvalGraph → flat fills.</li>
+            <li><strong>Result delay</strong> 1.6 s + 115 ms infinite reel → 400–600 ms pause, ≤3 reel frames, clear interval at lock-in.</li>
+            <li><strong>JS playthrough under reduced motion</strong> → static board + progress bar.</li>
+          </ul>
+        </div>
+        <div>
+          <h3 style="margin-top:0">Motion tokens</h3>
+<pre><span class="c">/* durations */</span>
+--dur-press: 90ms;      <span class="c">/* button press, icon swap */</span>
+--dur-fast: 140ms;      <span class="c">/* hover, toggle, tab */</span>
+--dur-base: 200ms;      <span class="c">/* state change, bubble */</span>
+--dur-slow: 280ms;      <span class="c">/* sheet, dialog */</span>
+--dur-enter: 360ms;     <span class="c">/* page reveal */</span>
+--dur-celebrate: 900ms; <span class="c">/* win / lesson complete */</span>
+
+<span class="c">/* easings */</span>
+--ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+--ease-in: cubic-bezier(0.5, 0, 0.75, 0);      <span class="c">/* exits ≈75% */</span>
+--ease-inout: cubic-bezier(0.65, 0, 0.35, 1);
+--ease-standard: cubic-bezier(0.2, 0, 0, 1);   <span class="c">/* M3 */</span></pre>
+        </div>
+      </div>
+
+      <h3>Signature moments</h3>
+      <div class="table-wrap table-scroll">
+        <table>
+          <thead><tr><th style="width:120px">Flow</th><th>Choreography</th><th style="width:230px">Reduced motion</th></tr></thead>
+          <tbody>
+            <tr><td><strong>Key-moment review</strong></td><td>Piece glides 180 ms → arrow draws 220 ms → eval bar 220 ms → badge pops (0.85→1, opacity, 180 ms) → bubble rises 160 ms</td><td>Instant swaps; arrow fades 100 ms; no auto-playthrough</td></tr>
+            <tr><td><strong>Retry correction</strong></td><td>Wrong: piece snaps back 120 ms + red tint fades 240 ms. Correct: piece lands on best square 180 ms, badge flips “?”→“Best” 200 ms, flat green tint pulse 300 ms</td><td>Crossfade only</td></tr>
+            <tr><td><strong>Result reveal</strong></td><td>Final position 500 ms → dialog 260 ms → stat counts 280 ms staggered 60 ms → one-shot confetti 900 ms (wins, once/session)</td><td>Immediate dialog, instant counts, no confetti</td></tr>
+            <tr><td><strong>Review loading</strong></td><td>Board plays 140 ms/ply; progress <code>scaleX</code> 200 ms; status text crossfade 120 ms with ≥350 ms per phase</td><td>Static board + progress bar</td></tr>
+            <tr><td><strong>Navigation</strong></td><td>Board stays mounted; chrome crossfades 140 ms; pushed page slides 24 px + fade 200 ms; tab pill 180 ms</td><td>120 ms opacity</td></tr>
+            <tr><td><strong>Celebrations</strong></td><td>Daily puzzle / lesson / tier mastery: streak chip 240 ms, flat confetti 800 ms, single CTA pulse 1.02; never loops</td><td>Static success card</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="note" style="margin-top:12px">Rules: animate only <strong>transform</strong> and <strong>opacity</strong>; feedback ≤200 ms, state ≤300 ms, entrances ≤360 ms, exits ~75% of enter; no infinite decorative animation; every JS-driven animation checks <code>prefers-reduced-motion</code>; clean up timers when a phase completes.</div>
+    </section>
+
+    <section id="roadmap">
+      <div class="section-label"><b>12</b> Roadmap</div>
+      <h2>What to do, in order</h2>
+      <div class="roadmap">
+        <div class="phase now">
+          <div class="ph">Now</div>
+          <h3>Unblock trust</h3>
+          <div class="when">Week 1 · P0 + quick P1</div>
+          <ol>
+            <li><strong>Deploy proxy + env</strong>, proxy-first web import, CI smoke test.</li>
+            <li><strong>Rewrite Retry state machine</strong> (pin retry FEN/side, show corrected position, accept alternatives) + tests.</li>
+            <li><strong>Keyboard guards</strong> for interactive targets and modifiers.</li>
+            <li><strong>Contrast token pass</strong> (green CTA, chips, placeholder, filmstrip meta).</li>
+            <li><strong>Result modal:</strong> clear interval, shorten delay, verify clipboard, focus/scope.</li>
+            <li><strong>Reduced-motion hook</strong> for JS playthrough and result delay.</li>
+            <li><strong>Confirm Reset</strong>; stop wiping API keys silently.</li>
+          </ol>
+        </div>
+        <div class="phase next">
+          <div class="ph">Next</div>
+          <h3>Parity &amp; accessibility</h3>
+          <div class="when">Weeks 2–3 · P1</div>
+          <ol>
+            <li><strong>Unify breakpoints;</strong> tablet Review gets Analysis/Flip/Import/Settings + h1; collapsible rail.</li>
+            <li><strong>Dialog primitive + EvalGraph slider + 44 px targets</strong> for filmstrip, lesson dots, toggles, tabs.</li>
+            <li><strong>Coach action bar:</strong> Listen/Stop + fallback, Ask AI opt-in + follow-ups, BYOK test.</li>
+            <li><strong>Key Moments + Summary:</strong> phase accuracy, full 10 classes by color, estimated-rating caveat, Retry queue, Share; recalibrate accuracy.</li>
+            <li><strong>Mobile Review layout</strong> + match clocks/captures; desktop active-match move list.</li>
+            <li><strong>Back stack + deep links</strong> (web + Capacitor backButton).</li>
+            <li><strong>Backup export/import, manifest + service worker,</strong> proxy HF datasets, offline badges.</li>
+            <li><strong>Copy consistency</strong> + ImportHub tabs/auto-review toggle.</li>
+          </ol>
+        </div>
+        <div class="phase then">
+          <div class="ph">Then</div>
+          <h3>Experience &amp; moat</h3>
+          <div class="when">Weeks 4–6 · P2 + features</div>
+          <ol>
+            <li><strong>Analysis hub:</strong> Set Up Position / New Board / Saved Analyses / Explore; board editor; desktop PV lines; promote/save variations.</li>
+            <li><strong>Puzzles restructure:</strong> simplify desktop, plain labels, skeleton loading, streak calendar, keyboard, history.</li>
+            <li><strong>Lessons:</strong> one filter row, mastery path, clarify Curated vs Live + offline state.</li>
+            <li><strong>Motion refactor:</strong> tokens + 8 primitives, transform-only, reduced-motion audit.</li>
+            <li><strong>Design system normalization:</strong> single token source, flat icon family, doc reconciliation, remove kickers.</li>
+            <li><strong>Onboarding &amp; help:</strong> value-led landing, first-run sheets, <code>?</code> overlay, glossary.</li>
+            <li><strong>Later:</strong> optional sync/backup, shareable review links/cards, opening trainer, puzzle Battle/leaderboards, live human play.</li>
+          </ol>
+        </div>
+      </div>
+    </section>
+
+    <section id="personas">
+      <div class="section-label"><b>13</b> Personas</div>
+      <h2>Who gets hurt by these gaps</h2>
+      <div class="grid-2">
+        <div class="card">
+          <h4>Alex — Power user / Chess.com migrant</h4>
+          <p>Ctrl+F flips the board; Space fails on buttons; no desktop PV panel; variations can’t be saved/promoted; Retry rejects alternatives and breaks; AI auto-spends tokens; end of review is “Re-run”. <strong>High abandonment risk.</strong></p>
+        </div>
+        <div class="card">
+          <h4>Jordan — First-timer</h4>
+          <p>“No game loaded yet” card explains nothing; Puzzles says “APIS” and shows 12 controls; tiers read “Mst / Eng”; mobile Explain can do nothing visible. <strong>Abandons at Puzzles or Play.</strong></p>
+        </div>
+        <div class="card">
+          <h4>Sam — Accessibility-dependent</h4>
+          <p>Contrast failures, focus escaping dialogs, pointer-only EvalGraph, aria-label masking badges, missing h1, 8 px step dots, reduced-motion ignored by JS. <strong>Multiple WCAG AA failures.</strong></p>
+        </div>
+        <div class="card">
+          <h4>Casey — Distracted mobile user</h4>
+          <p>Back exits to about:blank; mobile bot match has no clocks; Review wastes 110 px; Reset wipes keys with one tap. <strong>Data loss and trust risk.</strong></p>
+        </div>
+        <div class="card" style="grid-column:1/-1">
+          <h4>Maya — Returning club player (1300–1800), the product’s core audience</h4>
+          <p>Wants unlimited free review plus serious analysis: engine lines, saved analyses, board editor, phase accuracy, opening drills. Will compare accuracy to Chess.com — a single blunder turning 95% moves into 68–76% looks punitive and undocumented. Will stay for the local/private/$0 promise if reliability and depth match it.</p>
+        </div>
+      </div>
+    </section>
+
+    <footer>
+      <div>Project Brilliant interface audit · 24 Dec 2026 · read-only, no app code modified.</div>
+      <div>Raw data: <code>.workbuddy-ai/audit-2026-12-24/</code> · Full report: <a href="AUDIT_REPORT.md">AUDIT_REPORT.md</a></div>
+    </footer>
+  </main>
+</div>
+
+<script>
+  // TOC scrollspy — progressive enhancement only.
+  (function () {
+    var links = Array.prototype.slice.call(document.querySelectorAll('.toc a[href^="#"]'));
+    var map = {};
+    links.forEach(function (a) { var id = a.getAttribute('href').slice(1); if (document.getElementById(id)) map[id] = a; });
+    if (!('IntersectionObserver' in window) || !Object.keys(map).length) return;
+    var visible = {};
+    var obs = new IntersectionObserver(function (entries) {
+      entries.forEach(function (e) { visible[e.target.id] = e.isIntersecting; });
+      var current = null;
+      Object.keys(map).forEach(function (id) { if (!current && visible[id]) current = id; });
+      if (current) links.forEach(function (a) { a.classList.toggle('active', a === map[current]); });
+    }, { rootMargin: '-10% 0px -70% 0px', threshold: 0 });
+    Object.keys(map).forEach(function (id) { obs.observe(document.getElementById(id)); });
+  })();
+</script>
+</body>
+</html>

@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="512" height="512" fill="none">
+  <circle cx="50" cy="50" r="50" fill="#96BC4B" />
+  <!-- Glyph from the palette (24x24) scaled to 66% of the medallion -->
+  <g transform="translate(17 17) scale(2.75)">
+          <rect x="4.2" y="10.8" width="3.6" height="8.4" rx="1.1" fill="#FFFFFF" />
+          <path d="M9.1 10.7L12.5 5.1C13.0 4.3 14.3 4.5 14.4 5.5L14.2 9.4H18.2C19.4 9.4 20.2 10.5 19.9 11.7L18.7 17.3C18.4 18.4 17.5 19.2 16.3 19.2H9.1V10.7Z" fill="#FFFFFF" />
+  </g>
+</svg>

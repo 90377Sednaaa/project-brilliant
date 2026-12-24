@@ -30,6 +30,11 @@ export interface MobileReviewPlayerProps {
   isSpeaking: boolean;
   bestHintOn: boolean;
   retryState: 'idle' | 'active' | 'success' | 'wrong';
+  retryChecking?: boolean;
+  retrySolvedSan?: string;
+  retrySolvedIsBest?: boolean;
+  coachExpanded?: boolean;
+  ttsNotice?: string | null;
   coachGender: CoachGender;
   board: React.ReactNode;
   /** Flush-left 12px slim vertical Stockfish eval bar docked to the board. */
@@ -139,6 +144,11 @@ export function MobileReviewPlayer({
   isSpeaking,
   bestHintOn,
   retryState,
+  retryChecking = false,
+  retrySolvedSan,
+  retrySolvedIsBest = true,
+  coachExpanded = false,
+  ttsNotice = null,
   coachGender,
   board,
   evalBar,
@@ -161,6 +171,7 @@ export function MobileReviewPlayer({
 }: MobileReviewPlayerProps) {
   const [skillsOpen, setSkillsOpen] = useState(false);
   const [boardPx, setBoardPx] = useState<number | null>(null);
+  const [coachH, setCoachH] = useState(76);
   const [cgHeight, setCgHeight] = useState<number | null>(null);
   const stageContainerRef = useRef<HTMLDivElement | null>(null);
   const boardStageRef = useRef<HTMLDivElement | null>(null);
@@ -185,6 +196,12 @@ export function MobileReviewPlayer({
       const dpr = window.devicePixelRatio || 1;
       const snapped = (Math.floor((raw * dpr) / 8) * 8) / dpr;
       setBoardPx(Math.round((snapped + 0.01) * 1000) / 1000);
+      // When the board is width-limited (e.g. 390px phone), absorb most of the
+      // leftover stage height into the coach row instead of leaving dead bands
+      // above the coach and above the filmstrip. On short phones leftover is 0.
+      const leftover = el.clientHeight - (chromeHeight + snapped);
+      const extra = Math.max(0, Math.min(84, leftover - 24));
+      setCoachH(76 + extra);
     };
     compute();
     const ro = new ResizeObserver(compute);
@@ -313,6 +330,11 @@ export function MobileReviewPlayer({
     if ((!review || reviewing) && skillsOpen) setSkillsOpen(false);
   }, [review, reviewing, skillsOpen]);
 
+  // Close the summary sheet when a retry is launched from a key moment.
+  useEffect(() => {
+    if ((retryState === 'active' || retryState === 'wrong') && skillsOpen) setSkillsOpen(false);
+  }, [retryState, skillsOpen]);
+
   const canRetryMove = Boolean(
     currentAnalyzed &&
       !reviewing &&
@@ -329,19 +351,19 @@ export function MobileReviewPlayer({
   ) : null;
 
   const inlineRetryAction =
-    canRetryMove && retryState === 'active' && onCancelRetry ? (
+    canRetryMove && (retryState === 'active' || retryState === 'wrong') && onCancelRetry ? (
       <button
         type="button"
         onClick={onCancelRetry}
-        className="pb-m3-state shrink-0 rounded-full bg-[#e6e3dc] px-2 py-[3px] text-[10.5px] font-extrabold leading-none text-[#262522] hover:bg-[#d8d4cc]"
+        className="pb-m3-state shrink-0 rounded-full bg-[#e6e3dc] px-2.5 py-1.5 text-[11px] font-extrabold leading-none text-[#262522] hover:bg-[#d8d4cc]"
       >
         Cancel
       </button>
-    ) : canRetryMove && retryState !== 'success' && onStartRetry ? (
+    ) : canRetryMove && retryState === 'idle' && onStartRetry ? (
       <button
         type="button"
         onClick={onStartRetry}
-        className="pb-m3-state shrink-0 rounded-full bg-[#e6f3d8] px-2 py-[3px] text-[10.5px] font-extrabold leading-none text-[#365314] hover:bg-[#d7eac2]"
+        className="pb-m3-state shrink-0 rounded-full bg-[#e6f3d8] px-2.5 py-1.5 text-[11px] font-extrabold leading-none text-[#365314] hover:bg-[#d7eac2]"
       >
         Retry
       </button>
@@ -353,13 +375,19 @@ export function MobileReviewPlayer({
         Play a stronger move directly on the board.
       </div>
     ) : retryState === 'wrong' ? (
-      <div className="mt-0.5 truncate rounded-[5px] bg-[#fae3e2] px-1.5 py-0.5 text-[10.5px] font-semibold leading-tight text-[#991b1b]">
+      <div className="mt-0.5 truncate rounded-[5px] bg-[#fae3e2] px-1.5 py-0.5 text-[10.5px] font-semibold leading-tight text-[#8f1d1d]">
         Not the top move — try again
         {currentAnalyzed?.bestMoveSan ? ` (hint: ${currentAnalyzed.bestMoveSan[0]}…)` : ''}.
       </div>
+    ) : retryChecking ? (
+      <div className="mt-0.5 truncate rounded-[5px] bg-[#efede8] px-1.5 py-0.5 text-[10.5px] font-semibold leading-tight text-[#3a3833]">
+        Checking your move…
+      </div>
     ) : retryState === 'success' ? (
       <div className="mt-0.5 truncate rounded-[5px] bg-[#e6f3d8] px-1.5 py-0.5 text-[10.5px] font-semibold leading-tight text-[#365314]">
-        Nice find! {currentAnalyzed?.bestMoveSan} is the best move.
+        {retrySolvedIsBest === false
+          ? `Good move! ${retrySolvedSan ?? currentAnalyzed?.bestMoveSan} is just as strong.`
+          : `Nice find! ${retrySolvedSan ?? currentAnalyzed?.bestMoveSan} keeps you on track.`}
       </div>
     ) : null;
 
@@ -377,8 +405,8 @@ export function MobileReviewPlayer({
         </div>
         <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-[#e6e3dc]">
           <div
-            className="h-full rounded-full bg-[#81b64c] transition-[width] duration-150"
-            style={{ width: `${clampedPct}%` }}
+            className="h-full w-full origin-left rounded-full bg-[#4f7f24] transition-transform duration-150"
+            style={{ transform: `scaleX(${Math.max(0, Math.min(1, clampedPct / 100))})` }}
           />
         </div>
         <p className="mt-0.5 truncate text-[10.5px] font-semibold text-[#5a5751]">
@@ -415,10 +443,24 @@ export function MobileReviewPlayer({
             {evalChip}
           </div>
         </div>
-        <p className="mt-0.5 line-clamp-2 text-[11.5px] leading-snug text-[#3a3833]">
+        <p
+          className={`mt-0.5 text-[11.5px] leading-snug text-[#3a3833] ${
+            coachExpanded ? '' : 'line-clamp-2'
+          }`}
+        >
           {currentAnalyzed.coach.explanation}
         </p>
+        {coachExpanded && currentAnalyzed.bestLineSan.length > 0 && (
+          <p className="mt-1 truncate font-mono text-[10.5px] font-semibold text-[#4c4842]">
+            Best line · {currentAnalyzed.bestLineSan.join(' ')}
+          </p>
+        )}
         {retryRow}
+        {ttsNotice && (
+          <p role="status" className="mt-0.5 truncate text-[10.5px] font-semibold text-[#6b4e16]">
+            {ttsNotice}
+          </p>
+        )}
       </div>
     );
   } else {
@@ -463,7 +505,7 @@ export function MobileReviewPlayer({
 
   const primaryCtaClasses =
     primaryVariant === 'primary'
-      ? 'pb-cta-green bg-[#81b64c] text-white border border-white/15 shadow-[0_4px_0_#537133] hover:bg-[#90c45c] active:translate-y-[3px] active:shadow-[0_1px_0_#537133] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/85 focus-visible:ring-offset-1 focus-visible:ring-offset-[#1f1e1c]'
+      ? 'pb-cta-green bg-[#4f7f24] text-white border border-white/15 shadow-[0_4px_0_#2f4d14] hover:bg-[#588b2a] active:translate-y-[3px] active:shadow-[0_1px_0_#2f4d14] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/85 focus-visible:ring-offset-1 focus-visible:ring-offset-[#1f1e1c]'
       : 'pb-btn-secondary';
 
   const evalW = evalBar ? 12 : 0;
@@ -485,12 +527,18 @@ export function MobileReviewPlayer({
           }
         >
           {/* Coach Speech Bubble Row aligned cleanly with board edges */}
-          <div className="flex h-[76px] shrink-0 items-end px-2 pb-0.5 pt-1">
+          <div
+            className="flex shrink-0 items-end px-2 pb-0.5 pt-1 transition-[height] duration-200"
+            style={{ height: `${coachH}px` }}
+          >
             <div className="flex h-full w-full items-end gap-2.5">
               <div className="flex h-[66px] w-[58px] shrink-0 items-end justify-center overflow-visible">
                 <CoachAvatar gender={coachGender} size={60} />
               </div>
-              <CoachSpeechBubble aria-live="polite" className="mb-1 min-w-0 flex-1">
+              <CoachSpeechBubble
+                aria-live="polite"
+                className="mb-1 flex min-w-0 flex-1 flex-col justify-center self-stretch"
+              >
                 <div key={reviewing ? 'rev' : `${currentPly}-${retryState}`} className="pb-bubble-swap">
                   {bubbleBody}
                 </div>
@@ -545,10 +593,10 @@ export function MobileReviewPlayer({
         </div>
       </div>
 
-      {/* 3. Chess.com-native Horizontal Move Filmstrip (44px — replaces plain strip + 6-button bar) */}
+      {/* 3. Chess.com-native Horizontal Move Filmstrip (48px — 44px tap targets) */}
       <nav
         aria-label="Move history"
-        className="flex h-[44px] w-full shrink-0 items-center border-t border-white/[0.06] bg-[#262421] px-1"
+        className="flex h-12 w-full shrink-0 items-center border-t border-white/[0.06] bg-[#262421] px-1"
       >
         <button
           type="button"
@@ -556,7 +604,7 @@ export function MobileReviewPlayer({
           aria-label="Previous move"
           title="Previous move (hold for start)"
           {...makeStepHandlers(canPrev, onPrev, canGoFirst, onFirst)}
-          className="pb-press flex h-10 w-10 shrink-0 items-center justify-center rounded-[8px] text-[#a5a3a1] transition-colors hover:bg-white/[0.06] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#81b64c] disabled:cursor-not-allowed disabled:opacity-30"
+          className="pb-press flex h-11 w-11 shrink-0 items-center justify-center rounded-[8px] text-[#a5a3a1] transition-colors hover:bg-white/[0.06] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#a3dd63] disabled:cursor-not-allowed disabled:opacity-30"
         >
           <PrevIcon size={20} />
         </button>
@@ -577,10 +625,10 @@ export function MobileReviewPlayer({
               disabled={reviewing}
               aria-label="Starting position"
               aria-current={currentPly === 0 ? 'step' : undefined}
-              className={`pb-press relative inline-flex h-7 shrink-0 snap-center items-center rounded-[6px] px-2 text-[11.5px] font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#81b64c] disabled:opacity-40 ${
+              className={`pb-press relative inline-flex h-11 shrink-0 snap-center items-center rounded-[7px] px-2.5 text-[11.5px] font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#a3dd63] disabled:opacity-40 ${
                 currentPly === 0
-                  ? 'border border-white/15 bg-[#3c3a37] text-white after:absolute after:inset-x-1.5 after:bottom-0 after:h-[2px] after:rounded-full after:bg-white/75'
-                  : 'border border-transparent text-[#8b8987] hover:bg-white/[0.06] hover:text-white'
+                  ? 'border border-white/15 bg-[#3c3a37] text-white after:absolute after:inset-x-1.5 after:bottom-0.5 after:h-[2px] after:rounded-full after:bg-white/75'
+                  : 'border border-transparent text-[#a09a90] hover:bg-white/[0.06] hover:text-white'
               }`}
             >
               Start
@@ -605,7 +653,7 @@ export function MobileReviewPlayer({
                 {mv.color === 'white' && (
                   <span
                     aria-hidden="true"
-                    className="ml-1.5 mr-0.5 shrink-0 select-none font-mono text-[11px] font-semibold text-[#8b8987] tabular-nums"
+                    className="ml-1.5 mr-0.5 shrink-0 select-none font-mono text-[11px] font-semibold text-[#a09a90] tabular-nums"
                   >
                     {mv.moveNumber}.
                   </span>
@@ -619,10 +667,10 @@ export function MobileReviewPlayer({
                   disabled={reviewing}
                   aria-label={`Move ${turnPrefix}${mv.san}${classificationLabel}`}
                   aria-current={active ? 'step' : undefined}
-                  className={`pb-press relative inline-flex h-7 shrink-0 snap-center items-center gap-1 rounded-[6px] px-2 font-mono text-[12.5px] font-bold leading-none transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#81b64c] disabled:opacity-40 ${
+                  className={`pb-press relative inline-flex h-11 shrink-0 snap-center items-center gap-1 rounded-[7px] px-2.5 font-mono text-[12.5px] font-bold leading-none transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#a3dd63] disabled:opacity-40 ${
                     active
-                      ? 'border border-white/15 bg-[#3c3a37] text-white after:absolute after:inset-x-1.5 after:bottom-0 after:h-[2px] after:rounded-full after:bg-white/75'
-                      : 'border border-transparent text-[#c8c6c4] hover:bg-white/[0.06] hover:text-white'
+                      ? 'border border-white/15 bg-[#3c3a37] text-white after:absolute after:inset-x-1.5 after:bottom-0.5 after:h-[2px] after:rounded-full after:bg-white/75'
+                      : 'border border-transparent text-[#d2cec6] hover:bg-white/[0.06] hover:text-white'
                   }`}
                 >
                   {analyzed && (
@@ -645,7 +693,7 @@ export function MobileReviewPlayer({
           aria-label="Next move"
           title="Next move (hold for last)"
           {...makeStepHandlers(canNext, onNext, canGoLast, onLast)}
-          className="pb-press flex h-10 w-10 shrink-0 items-center justify-center rounded-[8px] text-[#a5a3a1] transition-colors hover:bg-white/[0.06] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#81b64c] disabled:cursor-not-allowed disabled:opacity-30"
+          className="pb-press flex h-11 w-11 shrink-0 items-center justify-center rounded-[8px] text-[#a5a3a1] transition-colors hover:bg-white/[0.06] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#a3dd63] disabled:cursor-not-allowed disabled:opacity-30"
         >
           <NextIcon size={20} />
         </button>
@@ -658,7 +706,8 @@ export function MobileReviewPlayer({
           onClick={onExplain}
           disabled={!currentAnalyzed || reviewing}
           aria-label="Explain this move"
-          className={`${SMALL_ACTION_BASE} ${isSpeaking ? SMALL_ACTION_ACTIVE : SMALL_ACTION_IDLE}`}
+          aria-pressed={isSpeaking || coachExpanded}
+          className={`${SMALL_ACTION_BASE} ${isSpeaking || coachExpanded ? SMALL_ACTION_ACTIVE : SMALL_ACTION_IDLE}`}
         >
           <ExplainLightbulbIcon size={21} />
           <span>Explain</span>
@@ -669,6 +718,7 @@ export function MobileReviewPlayer({
           onClick={onBest}
           disabled={!currentAnalyzed || reviewing}
           aria-label="Show the best move"
+          aria-pressed={bestHintOn}
           className={`${SMALL_ACTION_BASE} ${bestHintOn ? SMALL_ACTION_ACTIVE : SMALL_ACTION_IDLE}`}
         >
           <BestSearchStarIcon size={21} />

@@ -43,7 +43,7 @@
   --m3-ease-emphasized-decel: cubic-bezier(0.05, 0.7, 0.1, 1);
   --m3-ease-emphasized-accel: cubic-bezier(0.3, 0, 0.8, 0.15);
   --m3-ease-standard: cubic-bezier(0.2, 0, 0, 1);
-  --m3-ease-spring: cubic-bezier(0.34, 1.32, 0.64, 1);
+  --m3-ease-spring: cubic-bezier(0.2, 0.8, 0.2, 1);
 
   --piece-wp: url('/pieces/brilliant-hd/wP.webp');
   --piece-wn: url('/pieces/brilliant-hd/wN.webp');
@@ -279,6 +279,13 @@ body {
   transition: background 140ms ease, border-color 140ms ease;
 }
 
+/* Expand the hit area to 44px without changing the visual track. */
+.pb-toggle::before {
+  content: "";
+  position: absolute;
+  inset: -11px -2px;
+}
+
 .pb-toggle::after {
   content: "";
   position: absolute;
@@ -288,7 +295,7 @@ body {
   height: 16px;
   border-radius: 999px;
   background: #c9c3b7;
-  transition: transform 180ms cubic-bezier(0.34, 1.56, 0.64, 1), background-color 140ms ease;
+  transition: transform 160ms cubic-bezier(0.2, 0.8, 0.2, 1), background-color 140ms ease;
 }
 
 .pb-toggle[data-checked="true"] {
@@ -305,7 +312,7 @@ body {
 .pb-range {
   -webkit-appearance: none;
   appearance: none;
-  height: 22px;
+  height: 44px;
   background: transparent;
   cursor: pointer;
 }
@@ -504,7 +511,7 @@ body {
 }
 
 .pb-badge-pop {
-  animation: pb-badge-pop 220ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+  animation: pb-badge-pop 220ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
 
 .pb-board-wrap cg-board square.check {
@@ -860,34 +867,32 @@ body {
 }
 
 .pb-eval-lock {
-  animation: pb-eval-lock 340ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+  animation: pb-eval-lock 340ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
 
+/* Flat border/tint settle — no box-shadow glow (flat-2D motion system). */
 @keyframes pb-eval-card-glow {
   0% {
-    box-shadow: 0 0 0 0 var(--pb-glow, rgba(127, 191, 69, 0.45));
     border-color: var(--pb-glow, rgba(127, 191, 69, 0.65));
-  }
-  45% {
-    box-shadow: 0 0 18px 0 var(--pb-glow, rgba(127, 191, 69, 0.35));
-    border-color: var(--pb-glow, rgba(127, 191, 69, 0.65));
+    background-color: rgba(127, 191, 69, 0.12);
   }
   100% {
-    box-shadow: 0 0 0 0 transparent;
     border-color: rgba(255, 255, 255, 0.08);
+    background-color: transparent;
   }
 }
 
 .pb-eval-card-glow {
-  animation: pb-eval-card-glow 650ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: pb-eval-card-glow 450ms ease-out both;
 }
 
+/* Subtle opacity pulse while evaluating — no gradient shimmer. */
 @keyframes pb-eval-shimmer {
-  0% {
-    transform: translateX(-100%);
+  0%, 100% {
+    opacity: 0.25;
   }
-  100% {
-    transform: translateX(100%);
+  50% {
+    opacity: 0.7;
   }
 }
 
@@ -896,13 +901,9 @@ body {
   position: absolute;
   inset: 0;
   pointer-events: none;
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    rgba(255, 255, 255, 0.06) 50%,
-    transparent 100%
-  );
-  animation: pb-eval-shimmer 900ms ease-in-out infinite;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  background: rgba(255, 255, 255, 0.03);
+  animation: pb-eval-shimmer 1200ms ease-in-out infinite;
 }
 
 /* Tasteful GPU-accelerated micro-animations for cards, status banners, progress bars & stars */
@@ -937,20 +938,18 @@ body {
   animation: pb-status-pop 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
+/* Flat tint settle — no box-shadow glow. */
 @keyframes pb-solved-glow {
   0% {
-    box-shadow: 0 0 0 0 rgba(127, 191, 69, 0.45);
-  }
-  55% {
-    box-shadow: 0 0 18px 0 rgba(127, 191, 69, 0.28);
+    background-color: rgba(127, 191, 69, 0.22);
   }
   100% {
-    box-shadow: 0 0 0 0 transparent;
+    background-color: transparent;
   }
 }
 
 .pb-solved-glow {
-  animation: pb-solved-glow 620ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: pb-solved-glow 450ms ease-out both;
 }
 
 .pb-progress-fill {
@@ -975,7 +974,7 @@ body {
 }
 
 .pb-star-pop {
-  animation: pb-star-pop 340ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+  animation: pb-star-pop 340ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
 
 @keyframes pb-dot-pop {
@@ -991,7 +990,7 @@ body {
 }
 
 .pb-dot-pop {
-  animation: pb-dot-pop 240ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+  animation: pb-dot-pop 240ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
 
 @keyframes pb-result-reveal {
@@ -1265,7 +1264,7 @@ body {
 }
 
 .pb-chip-pop {
-  animation: pb-chip-pop 200ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+  animation: pb-chip-pop 200ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
 
 @keyframes pb-shake-x {
@@ -1311,7 +1310,7 @@ body {
 }
 
 .pb-emblem-pop {
-  animation: pb-emblem-pop 440ms cubic-bezier(0.34, 1.56, 0.64, 1) 70ms both;
+  animation: pb-emblem-pop 440ms cubic-bezier(0.2, 0.8, 0.2, 1) 70ms both;
 }
 
 @keyframes pb-flag-wave {

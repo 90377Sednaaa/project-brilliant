@@ -547,7 +547,7 @@ export function LessonsWorkspace({
             }`}
           >
             <Database size={14} />
-            <span>Live Library ({liveTopics.length})</span>
+            <span>Topic Library ({liveTopics.length})</span>
           </button>
         </div>
 
@@ -709,7 +709,7 @@ export function LessonsWorkspace({
               <div className="min-w-0">
                 <div className="flex items-center gap-2 text-[13px] font-extrabold text-ink">
                   <Database size={14} className={liveTopicsSource === 'lichess-api' ? 'text-[#a9d874]' : 'text-ink-dim'} />
-                  <span>{liveTopics.length} Live Lessons · 3 Open Databases</span>
+                  <span>{liveTopics.length} lessons · online library</span>
                 </div>
                 <p className="mt-0.5 text-[11.5px] text-ink-muted">
                   Lichess CC0 Motifs &amp; Openings · Elite 158k+ GM Masterclasses · GitHub ECO Repertoires — zero login, unlimited sets.
@@ -1036,7 +1036,7 @@ export function LessonsWorkspace({
               ? feedback === 'solved'
                 ? 'Solved!'
                 : 'Challenge'
-              : 'Concept'}
+              : 'Explanation'}
           </span>
           <span className="font-mono text-[10.5px] font-bold text-black/55">
             Step {stepIdx + 1} of {activeLesson.steps.length}

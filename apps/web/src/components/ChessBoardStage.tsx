@@ -86,14 +86,17 @@ function squareToPercentPosition(
   const col = orientation === 'white' ? file : 7 - file;
   const row = orientation === 'white' ? 7 - rank : rank;
 
-  // Anchor the medallion's centre on the square's top-right corner so it straddles
-  // the tip like Chess.com. On the board's outer edges (col 7 / row 0), tuck the
-  // badge inside the square with a crisp 3px inset so it never touches or clips the frame.
+  // Seat the medallion near the square's top-right corner, slightly inset from the
+  // vertex so it reads as attached to the destination square without straddling four
+  // squares or overlapping the piece (Chess.com style). On the board's outer edges
+  // (col 7 / row 0), nudge it further in so it never clips the board frame.
+  const xInSquare = col === 7 ? 0.80 : 0.91;
+  const yInSquare = row === 0 ? 0.20 : 0.09;
   return {
-    left: `${(col + 1) * 12.5}%`,
-    top: `${row * 12.5}%`,
-    translateX: col === 7 ? 'calc(-100% - 3px)' : '-50%',
-    translateY: row === 0 ? '3px' : '-50%',
+    left: `${(col + xInSquare) * 12.5}%`,
+    top: `${(row + yInSquare) * 12.5}%`,
+    translateX: '-50%',
+    translateY: '-50%',
   };
 }
 
@@ -629,11 +632,11 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
   const renderedHighlights = useMemo<string[]>(() => annotations.highlights, [annotations.highlights]);
 
   const badgePos = badge ? squareToPercentPosition(badge.square, orientation) : null;
-  // Board medallion scales proportionally with the square (~39% of square width,
-  // matching the Chess.com reference: ~20px on a 372px phone board, ~34px on an
-  // 87px square, ~40px on a 102px square, capped at 44px).
+  // Board medallion scales proportionally with the square (~40% of square width,
+  // matching the Chess.com reference: ~19px on a 372px phone board, ~34px on an
+  // 84px square, ~41px on a 102px square, capped at 44px).
   const squarePx = boardBox ? boardBox.width / 8 : 0;
-  const badgeSizePx = squarePx > 0 ? Math.max(20, Math.min(44, Math.round(squarePx * 0.39))) : 36;
+  const badgeSizePx = squarePx > 0 ? Math.max(20, Math.min(44, Math.round(squarePx * 0.40))) : 34;
 
   return (
     <div

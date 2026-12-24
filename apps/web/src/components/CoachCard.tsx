@@ -8,7 +8,7 @@ import {
   type ImportedGame,
   type ParsedMove,
 } from '@project-brilliant/chess-core';
-import { Sparkles } from 'lucide-react';
+import { Loader2, Send, Sparkles, Square, Volume2 } from 'lucide-react';
 import { ClassificationBadge } from './ClassificationBadge';
 import { CoachAvatar, type CoachGender } from './CoachAvatar';
 import { RedoIcon } from './NavIcons';
@@ -22,8 +22,30 @@ interface CoachCardProps {
   byokCoach?: ByokCoachConfig;
   aiCoachAutoExplain?: boolean;
   retryState: 'idle' | 'active' | 'success' | 'wrong';
+  reviewing?: boolean;
+  hasReview?: boolean;
+  isSpeaking?: boolean;
+  ttsNotice?: string | null;
+  retryChecking?: boolean;
+  retrySolvedSan?: string;
+  retrySolvedIsBest?: boolean;
+  onExplain?: () => void;
   onStartRetry: () => void;
   onCancelRetry: () => void;
+}
+
+/** Pick dark or white text for a classification chip so the label keeps AA contrast. */
+function chipInk(hex: string): string {
+  const m = hex.replace('#', '');
+  if (m.length !== 6) return '#ffffff';
+  const r = parseInt(m.slice(0, 2), 16) / 255;
+  const g = parseInt(m.slice(2, 4), 16) / 255;
+  const b = parseInt(m.slice(4, 6), 16) / 255;
+  const lin = (v: number) => (v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4));
+  const lum = 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+  const contrastWhite = 1.05 / (lum + 0.05);
+  const contrastDark = (lum + 0.05) / (0.011 + 0.05);
+  return contrastDark >= contrastWhite ? '#141311' : '#ffffff';
 }
 
 export function CoachCard({
@@ -34,19 +56,39 @@ export function CoachCard({
   byokCoach,
   aiCoachAutoExplain = false,
   retryState,
+  reviewing = false,
+  hasReview = false,
+  isSpeaking = false,
+  ttsNotice = null,
+  retryChecking = false,
+  retrySolvedSan,
+  retrySolvedIsBest = true,
+  onExplain,
   onStartRetry,
   onCancelRetry,
 }: CoachCardProps) {
   const [aiReply, setAiReply] = useState<string | null>(null);
   const [aiLoading, setAiLoading] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
+  const [aiOpen, setAiOpen] = useState(false);
+  const [question, setQuestion] = useState('');
+  const [manualReply, setManualReply] = useState<string | null>(null);
+  const [manualLoading, setManualLoading] = useState(false);
+  const [manualError, setManualError] = useState<string | null>(null);
   const aiSeqRef = useRef(0);
+
+  const hasByokKey = Boolean(byokCoach?.apiKey?.trim());
 
   useEffect(() => {
     const seq = ++aiSeqRef.current;
     setAiReply(null);
     setAiError(null);
     setAiLoading(false);
+    setAiOpen(false);
+    setQuestion('');
+    setManualReply(null);
+    setManualError(null);
+    setManualLoading(false);
 
     if (!aiCoachAutoExplain || !byokCoach?.apiKey?.trim() || !move || !analyzed) {
       return;
@@ -69,7 +111,39 @@ export function CoachCard({
       });
   }, [game, move, analyzed, aiCoachAutoExplain, byokCoach]);
 
+  const askAi = (rawQuestion?: string) => {
+    if (!byokCoach?.apiKey?.trim() || !move || !analyzed || manualLoading) return;
+    const q = (rawQuestion ?? question).trim();
+    const seq = ++aiSeqRef.current;
+    setManualLoading(true);
+    setManualError(null);
+    const provider = createByokCoachProvider(byokCoach);
+    void provider
+      .explain({ game, move, analyzed, ...(q ? { question: q } : {}) })
+      .then((reply) => {
+        if (aiSeqRef.current === seq) setManualReply(reply);
+      })
+      .catch((err) => {
+        if (aiSeqRef.current === seq) {
+          setManualError(err instanceof Error ? err.message : 'AI explanation failed.');
+        }
+      })
+      .finally(() => {
+        if (aiSeqRef.current === seq) setManualLoading(false);
+      });
+  };
+
   if (!move || !analyzed) {
+    const headline = reviewing
+      ? 'Analyzing your game…'
+      : hasReview
+        ? 'Game reviewed'
+        : 'Ready to review your game.';
+    const body = reviewing
+      ? 'Stockfish is evaluating every position. Progress is shown below — you can cancel at any time.'
+      : hasReview
+        ? 'Step through the moves, follow the key moments, or retry your mistakes.'
+        : 'Run Game Review or step through moves to inspect engine evaluations and coaching notes.';
     return (
       <div className="flex items-center gap-3">
         <CoachAvatar gender={coachGender} size={76} className="shrink-0" />
@@ -79,11 +153,9 @@ export function CoachCard({
             className="absolute -left-[6px] top-1/2 h-3.5 w-3.5 -translate-y-1/2 rotate-45 rounded-[2px] bg-white"
           />
           <p className="relative text-[14.5px] font-extrabold leading-snug tracking-[-0.015em] text-[#1f1e1c]">
-            Ready to review your game.
+            {headline}
           </p>
-          <p className="relative mt-1 text-[13px] leading-[1.42] text-[#3a3833]">
-            Run Game Review or step through moves to inspect engine evaluations and coaching notes.
-          </p>
+          <p className="relative mt-1 text-[13px] leading-[1.42] text-[#3a3833]">{body}</p>
         </div>
       </div>
     );
@@ -95,6 +167,11 @@ export function CoachCard({
     analyzed.classification === 'mistake' ||
     analyzed.classification === 'miss' ||
     analyzed.classification === 'blunder';
+  const solvedSan = retrySolvedSan ?? analyzed.bestMoveSan ?? '';
+  const solvedLabel =
+    retrySolvedIsBest === false
+      ? `Good move! ${solvedSan} is just as strong as ${analyzed.bestMoveSan ?? 'the top choice'}.`
+      : `Nice find! ${solvedSan} keeps you right on track.`;
 
   return (
     <div key={move.ply} className="pb-fade-slide-in flex items-start gap-3">
@@ -109,8 +186,8 @@ export function CoachCard({
         <div className="relative mb-1 flex min-w-0 flex-wrap items-center gap-1.5">
           <ClassificationBadge classification={analyzed.classification} size="sm" animate />
           <span
-            className="shrink-0 rounded-[4px] px-1.5 py-[1px] font-mono text-[10px] font-extrabold uppercase tracking-[0.06em] text-white"
-            style={{ backgroundColor: meta.color }}
+            className="shrink-0 rounded-[4px] px-1.5 py-[1px] font-mono text-[10px] font-extrabold uppercase tracking-[0.06em]"
+            style={{ backgroundColor: meta.color, color: chipInk(meta.color) }}
           >
             {meta.label}
           </span>
@@ -141,32 +218,45 @@ export function CoachCard({
           </div>
         )}
 
-        {retryState === 'active' && (
-          <div className="relative mt-2 flex items-center justify-between gap-2 rounded-[7px] bg-[#e6f3d8] px-2.5 py-1.5 text-[12px] font-semibold text-[#365314]">
-            <span>Play a stronger move for {move.color} on the board.</span>
+        {(retryState === 'active' || retryState === 'wrong') && (
+          <div
+            className={`relative mt-2 flex items-center justify-between gap-2 rounded-[7px] px-2.5 py-1.5 text-[12px] font-semibold ${
+              retryState === 'wrong'
+                ? 'pb-shake-x bg-[#fae3e2] text-[#8f1d1d]'
+                : 'bg-[#e6f3d8] text-[#365314]'
+            }`}
+          >
+            <span>
+              {retryState === 'wrong'
+                ? `Not the engine's top move — try another candidate${
+                    analyzed.bestMoveSan ? ` (hint: look for ${analyzed.bestMoveSan[0]}…)` : ''
+                  }.`
+                : `Play a stronger move for ${move.color} on the board.`}
+            </span>
             <button
               type="button"
               onClick={onCancelRetry}
-              className="shrink-0 text-[11.5px] font-extrabold text-[#2f4b10] hover:underline"
+              className="shrink-0 text-[11.5px] font-extrabold underline-offset-2 hover:underline"
             >
               Cancel
             </button>
           </div>
         )}
-        {retryState === 'wrong' && (
-          <div className="pb-shake-x relative mt-2 rounded-[7px] bg-[#fae3e2] px-2.5 py-1.5 text-[12px] font-semibold text-[#991b1b]">
-            Not the engine&apos;s top move — try another candidate
-            {analyzed.bestMoveSan ? ` (hint: look for ${analyzed.bestMoveSan[0]}…)` : ''}.
+        {retryChecking && (
+          <div className="relative mt-2 inline-flex items-center gap-1.5 rounded-[7px] bg-[#efede8] px-2.5 py-1.5 text-[12px] font-semibold text-[#3a3833]">
+            <Loader2 size={13} className="animate-spin" />
+            <span>Checking your move…</span>
           </div>
         )}
         {retryState === 'success' && (
           <div className="pb-chip-pop relative mt-2 rounded-[7px] bg-[#e6f3d8] px-2.5 py-1.5 text-[12px] font-semibold text-[#365314]">
-            Nice find! {analyzed.bestMoveSan} keeps you right on track.
+            {solvedLabel}
           </div>
         )}
 
-        {canRetry && retryState !== 'active' && (
-          <div className="relative mt-2.5 flex items-center">
+        {/* Coach actions: Retry / Listen / Ask AI */}
+        <div className="relative mt-2.5 flex flex-wrap items-center gap-1.5">
+          {canRetry && retryState === 'idle' && (
             <button
               type="button"
               onClick={onStartRetry}
@@ -175,11 +265,45 @@ export function CoachCard({
               <RedoIcon size={14} />
               <span>Retry</span>
             </button>
-          </div>
+          )}
+          {onExplain && (
+            <button
+              type="button"
+              onClick={onExplain}
+              aria-pressed={isSpeaking}
+              className={`pb-press inline-flex h-8 items-center gap-1.5 rounded-[7px] px-2.5 text-[12px] font-extrabold transition-colors ${
+                isSpeaking
+                  ? 'bg-[#dff3f1] text-[#0f5f5a] hover:bg-[#cdece9]'
+                  : 'bg-[#efede8] text-[#3a3833] hover:bg-[#e4e0d7]'
+              }`}
+            >
+              {isSpeaking ? <Square size={12} /> : <Volume2 size={14} />}
+              <span>{isSpeaking ? 'Stop' : 'Listen'}</span>
+            </button>
+          )}
+          {hasByokKey && (
+            <button
+              type="button"
+              onClick={() => setAiOpen((v) => !v)}
+              aria-expanded={aiOpen}
+              className={`pb-press inline-flex h-8 items-center gap-1.5 rounded-[7px] px-2.5 text-[12px] font-extrabold transition-colors ${
+                aiOpen ? 'bg-[#e2effa] text-[#1d4f78]' : 'bg-[#efede8] text-[#3a3833] hover:bg-[#e4e0d7]'
+              }`}
+            >
+              <Sparkles size={13} />
+              <span>Ask AI</span>
+            </button>
+          )}
+        </div>
+
+        {ttsNotice && (
+          <p role="status" className="relative mt-1.5 text-[11.5px] font-semibold text-[#6b4e16]">
+            {ttsNotice}
+          </p>
         )}
 
         {aiLoading && (
-          <p className="relative mt-2 inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-[#168580]">
+          <p className="relative mt-2 inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-[#0f5f5a]">
             <Sparkles size={12} className="animate-pulse" />
             <span>AI Coach is analyzing…</span>
           </p>
@@ -189,6 +313,63 @@ export function CoachCard({
           <p className="relative mt-2 rounded-[7px] bg-[#f1efe9] p-2.5 text-[12px] leading-relaxed text-[#262421]">
             {aiReply}
           </p>
+        )}
+
+        {hasByokKey && aiOpen && (
+          <div className="relative mt-2.5 rounded-[9px] border border-black/10 bg-[#f6f4ef] p-2.5">
+            <div className="flex flex-wrap gap-1.5">
+              {["What's the key idea here?", 'Why was my move worse?'].map((q) => (
+                <button
+                  key={q}
+                  type="button"
+                  onClick={() => {
+                    setQuestion(q);
+                    askAi(q);
+                  }}
+                  disabled={manualLoading}
+                  className="rounded-full border border-black/10 bg-white px-2.5 py-1 text-[11px] font-bold text-[#3a3833] hover:bg-[#efede8] disabled:opacity-50"
+                >
+                  {q}
+                </button>
+              ))}
+            </div>
+            <form
+              className="mt-2 flex items-center gap-1.5"
+              onSubmit={(e) => {
+                e.preventDefault();
+                askAi();
+              }}
+            >
+              <label htmlFor="pb-coach-followup" className="sr-only">
+                Ask the AI coach a follow-up question
+              </label>
+              <input
+                id="pb-coach-followup"
+                type="text"
+                value={question}
+                onChange={(e) => setQuestion(e.target.value)}
+                placeholder="Ask a follow-up question…"
+                className="h-8 min-w-0 flex-1 rounded-[7px] border border-black/10 bg-white px-2.5 text-[12px] text-[#1f1e1c] placeholder:text-[#777167] focus:border-[#4f7f24] focus:outline-none"
+              />
+              <button
+                type="submit"
+                disabled={manualLoading}
+                aria-label="Ask AI coach"
+                className="inline-flex h-8 shrink-0 items-center gap-1 rounded-[7px] bg-[#4f7f24] px-2.5 text-[11.5px] font-extrabold text-white hover:bg-[#588b2a] disabled:opacity-50"
+              >
+                {manualLoading ? <Loader2 size={13} className="animate-spin" /> : <Send size={12} />}
+                <span>Ask</span>
+              </button>
+            </form>
+            {manualError && (
+              <p className="mt-1.5 text-[11.5px] font-semibold text-[#b91c1c]">{manualError}</p>
+            )}
+            {manualReply && (
+              <p className="mt-2 rounded-[7px] bg-white p-2.5 text-[12px] leading-relaxed text-[#262421]">
+                {manualReply}
+              </p>
+            )}
+          </div>
         )}
       </div>
     </div>

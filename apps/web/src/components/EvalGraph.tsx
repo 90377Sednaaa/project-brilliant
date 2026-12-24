@@ -125,6 +125,19 @@ export function EvalGraph({ review, currentPly, onSelectPly }: EvalGraphProps) {
     }
   };
 
+  const handleKeyDown = (e: React.KeyboardEvent<SVGSVGElement>) => {
+    const step = e.shiftKey ? 4 : 1;
+    let next: number | null = null;
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') next = Math.max(0, activePly - step);
+    else if (e.key === 'ArrowRight' || e.key === 'ArrowUp') next = Math.min(maxPly, activePly + step);
+    else if (e.key === 'Home') next = 0;
+    else if (e.key === 'End') next = maxPly;
+    if (next === null) return;
+    e.preventDefault();
+    setHoverPly(next);
+    onSelectPly(next);
+  };
+
   const keyMoments = review.moves.filter(
     (m) =>
       m.classification === 'brilliant' ||
@@ -173,10 +186,26 @@ export function EvalGraph({ review, currentPly, onSelectPly }: EvalGraphProps) {
         onPointerLeave={() => {
           if (!scrubbingRef.current) setHoverPly(null);
         }}
-        role="img"
-        aria-label="Game evaluation advantage graph. Click or drag to scrub through moves."
-        className="block h-auto w-full cursor-pointer touch-none overflow-hidden rounded-[7px] bg-[#191816] ring-1 ring-white/[0.06]"
+        onKeyDown={handleKeyDown}
+        onBlur={() => setHoverPly(null)}
+        tabIndex={0}
+        role="slider"
+        aria-label="Game evaluation advantage graph"
+        aria-orientation="horizontal"
+        aria-valuemin={0}
+        aria-valuemax={maxPly}
+        aria-valuenow={activePly}
+        aria-valuetext={
+          activeMove
+            ? `Move ${Math.ceil(activeMove.ply / 2)}${activeMove.color === 'black' ? '...' : '.'} ${activeMove.san}, evaluation ${activePt ? formatScore(activePt.score) : 'unknown'}`
+            : `Move ${activePly}`
+        }
+        aria-describedby={`${uid}-help`}
+        className="block h-auto w-full cursor-pointer touch-none overflow-hidden rounded-[7px] bg-[#191816] ring-1 ring-white/[0.06] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#27c6bb]"
       >
+        <desc id={`${uid}-help`}>
+          Use Left and Right arrow keys to step through moves, Shift for four moves, Home and End to jump.
+        </desc>
         <defs>
           <clipPath id={`${uid}-top`}>
             <rect x="0" y="0" width={W} height={midY} />
@@ -184,14 +213,6 @@ export function EvalGraph({ review, currentPly, onSelectPly }: EvalGraphProps) {
           <clipPath id={`${uid}-bottom`}>
             <rect x="0" y={midY} width={W} height={H - midY} />
           </clipPath>
-          <linearGradient id={`${uid}-white-fill`} x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#f2efe8" stopOpacity="0.95" />
-            <stop offset="100%" stopColor="#dcd8ce" stopOpacity="0.82" />
-          </linearGradient>
-          <linearGradient id={`${uid}-black-fill`} x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#141311" stopOpacity="0.82" />
-            <stop offset="100%" stopColor="#0c0b0a" stopOpacity="0.96" />
-          </linearGradient>
         </defs>
 
         {/* Background + subtle quadrant guides */}
@@ -218,9 +239,9 @@ export function EvalGraph({ review, currentPly, onSelectPly }: EvalGraphProps) {
         />
         <line x1="0" y1={midY} x2={W} y2={midY} stroke="#3c3934" strokeWidth="1" />
 
-        {/* Filled advantage regions */}
-        <path d={area} fill={`url(#${uid}-white-fill)`} clipPath={`url(#${uid}-top)`} />
-        <path d={area} fill={`url(#${uid}-black-fill)`} clipPath={`url(#${uid}-bottom)`} />
+        {/* Filled advantage regions (flat 2D fills — no gradients) */}
+        <path d={area} fill="#f2efe8" fillOpacity="0.9" clipPath={`url(#${uid}-top)`} />
+        <path d={area} fill="#141311" fillOpacity="0.9" clipPath={`url(#${uid}-bottom)`} />
 
         {/* Advantage curve */}
         <path

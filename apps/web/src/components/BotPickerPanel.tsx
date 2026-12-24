@@ -45,11 +45,20 @@ const STYLE_LABELS: Record<BotProfile['style'], string> = {
 };
 
 const TIER_SHORT_LABELS: Record<BotTierId, string> = {
-  beginner: 'Beg',
-  intermediate: 'Int',
-  advanced: 'Adv',
-  master: 'Mst',
-  engine: 'Eng',
+  beginner: 'Beginner',
+  intermediate: 'Intermediate',
+  advanced: 'Advanced',
+  master: 'Master',
+  engine: 'Engine',
+};
+
+// Spelled-out tier names where there is room; compact on narrow phone tab bars.
+const TIER_COMPACT_LABELS: Record<BotTierId, string> = {
+  beginner: 'Beg.',
+  intermediate: 'Inter.',
+  advanced: 'Adv.',
+  master: 'Master',
+  engine: 'Engine',
 };
 
 export function BotPickerPanel({
@@ -211,8 +220,9 @@ export function BotPickerPanel({
                     : 'text-ink-muted hover:bg-white/[0.04] hover:text-ink'
                 }`}
               >
-                <span className="text-[11px] font-extrabold leading-tight">
-                  {TIER_SHORT_LABELS[tier.id]}
+                <span className="w-full truncate text-center text-[10.5px] font-extrabold leading-tight sm:text-[11px]">
+                  <span className="sm:hidden">{TIER_COMPACT_LABELS[tier.id]}</span>
+                  <span className="hidden sm:inline">{TIER_SHORT_LABELS[tier.id]}</span>
                 </span>
                 <span className="mt-0.5 font-mono text-[9.5px] font-bold tabular-nums text-[#f2c230]">
                   {summary.earned}/{summary.max}

@@ -21,8 +21,24 @@ import {
 
 const USER_AGENT = 'ProjectBrilliant/0.1 (AGPL-3.0; open-source chess review)';
 const REQUEST_TIMEOUT_MS = 20_000;
-const IMPORT_PROXY_BASE =
-  (typeof process !== 'undefined' && process.env.NEXT_PUBLIC_API_URL) || 'http://localhost:4000';
+const CONFIGURED_API_URL =
+  (typeof process !== 'undefined' && (process.env.NEXT_PUBLIC_API_URL || '').trim()) || '';
+
+/**
+ * Resolve the import proxy base URL.
+ * - Use NEXT_PUBLIC_API_URL when configured (required for deployed web builds).
+ * - Fall back to http://localhost:4000 only while developing on localhost.
+ * - Never point a production HTTPS page at localhost (browsers block loopback /
+ *   mixed-content requests and it would silently break Chess.com URL import).
+ */
+function resolveImportProxyBase(): string | null {
+  if (CONFIGURED_API_URL) return CONFIGURED_API_URL.replace(/\/+$/, '');
+  if (typeof window !== 'undefined') {
+    const host = window.location.hostname;
+    if (host === 'localhost' || host === '127.0.0.1') return 'http://localhost:4000';
+  }
+  return null;
+}
 
 interface HttpTextResponse {
   status: number;
@@ -147,24 +163,30 @@ function splitMultiPgn(text: string): string[] {
     .filter((block) => block.includes('[Event '));
 }
 
-async function importChessComUrlViaProxy(url: string): Promise<ImportedGame | null> {
+type ProxyResult = { game: ImportedGame } | { unreachable: true };
+
+async function importChessComUrlViaProxy(url: string): Promise<ProxyResult> {
+  const proxyBase = resolveImportProxyBase();
+  if (!proxyBase) return { unreachable: true };
+
   let res: Response;
   try {
-    res = await fetch(`${IMPORT_PROXY_BASE}/api/import/chesscom-url`, {
+    res = await fetch(`${proxyBase}/api/import/chesscom-url`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ url }),
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS + 8_000),
     });
   } catch {
-    return null; // No import proxy is running/reachable.
+    return { unreachable: true }; // No import proxy is running/reachable.
   }
 
   const data = (await res.json().catch(() => ({}))) as { game?: ImportedGame; error?: string };
   if (!res.ok) {
-    throw new Error(data.error || `Request failed with HTTP status ${res.status}.`);
+    throw new Error(data.error || `Import proxy failed with HTTP status ${res.status}.`);
   }
-  return data.game ?? null;
+  if (!data.game) throw new Error('The import proxy returned no game data.');
+  return { game: data.game };
 }
 
 export async function importChessComUrl(url: string): Promise<ImportedGame> {
@@ -175,6 +197,18 @@ export async function importChessComUrl(url: string): Promise<ImportedGame> {
     );
   }
 
+  // Web browsers cannot call Chess.com's callback endpoint directly (no CORS
+  // headers). Call the import proxy first so we never emit a guaranteed CORS
+  // failure or waste a round trip before the fallback.
+  if (!Capacitor.isNativePlatform()) {
+    const proxied = await importChessComUrlViaProxy(url);
+    if ('game' in proxied) return proxied.game;
+    throw new Error(
+      'Chess.com URL import needs the import proxy. Set NEXT_PUBLIC_API_URL to a deployed proxy (see README → Import proxy) or run `npm run dev:api` locally. Meanwhile you can import by Chess.com username or paste the PGN.'
+    );
+  }
+
+  // Native builds use CapacitorHttp (no browser CORS restrictions).
   const callbackUrl = `https://www.chess.com/callback/${parsed.kind}/game/${parsed.id}`;
   let res: HttpTextResponse | null = null;
   let networkError: unknown = null;
@@ -186,12 +220,6 @@ export async function importChessComUrl(url: string): Promise<ImportedGame> {
   }
 
   if (!res) {
-    // Browsers block the Chess.com callback endpoint with CORS. If the optional
-    // import proxy is available (web dev or a web deployment), use it instead.
-    if (!Capacitor.isNativePlatform()) {
-      const proxied = await importChessComUrlViaProxy(url);
-      if (proxied) return proxied;
-    }
     throw new Error(
       `Could not import game from Chess.com (${errorMessage(networkError, 'Failed to fetch Chess.com game.')}). Try the Username browser or PGN paste as a fallback.`
     );

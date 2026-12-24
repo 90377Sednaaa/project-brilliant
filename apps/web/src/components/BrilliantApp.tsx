@@ -5,10 +5,12 @@ import {
   CLASSIFICATION_META,
   SAMPLE_GAME_PGN,
   applyMoveToFen,
+  evalToWinProbability,
   formatScore,
   getLegalDests,
   parsePgnGame,
   uciLineToSan,
+  winProbForColor,
   type AnalyzedMove,
   type Color,
   type EngineLine,
@@ -18,7 +20,7 @@ import {
   type MoveClassification,
   type PromotionPiece,
 } from '@project-brilliant/chess-core';
-import { Cpu, GitBranch, Loader2, RotateCcw, Search } from 'lucide-react';
+import { BarChart3, Crosshair, Cpu, GitBranch, Loader2, RotateCcw, Search } from 'lucide-react';
 import { audioEngine } from '@/lib/audio-engine';
 import {
   StockfishWasmEngine,
@@ -38,6 +40,9 @@ import {
   type UserPreferences,
 } from '@/lib/storage';
 import { createTtsController, getKokoroState, resolveCoachGender } from '@/lib/tts-engine';
+import { usePrefersReducedMotion } from '@/lib/use-reduced-motion';
+import { getKeyMoments, isRetryableClassification } from '@/lib/review-insights';
+import { useDialogFocusTrap } from './GameOverOverlay';
 import { BrilliantLogo } from './BrilliantLogo';
 import { ChessBoardStage, type BoardArrow } from './ChessBoardStage';
 import { ClassificationBadge } from './ClassificationBadge';
@@ -89,6 +94,33 @@ type ViewId = 'review' | 'play' | 'puzzles' | 'lessons' | 'openings' | 'more' | 
 /** Secondary destinations that live behind the bottom-bar "More" tab. */
 const MORE_VIEWS: ReadonlySet<ViewId> = new Set<ViewId>(['lessons', 'import', 'history', 'themes', 'settings']);
 
+const VIEW_IDS: ReadonlySet<ViewId> = new Set<ViewId>([
+  'review',
+  'play',
+  'puzzles',
+  'lessons',
+  'openings',
+  'more',
+  'import',
+  'history',
+  'themes',
+  'settings',
+]);
+
+function viewFromLocation(): ViewId {
+  if (typeof window === 'undefined') return 'review';
+  const raw = window.location.hash.replace(/^#\/?/, '').trim();
+  return VIEW_IDS.has(raw as ViewId) ? (raw as ViewId) : 'review';
+}
+
+function pushViewHash(next: ViewId): void {
+  if (typeof window === 'undefined') return;
+  const hash = `#${next}`;
+  if (window.location.hash !== hash) {
+    window.history.pushState({ view: next }, '', hash);
+  }
+}
+
 const STARTING_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 
 interface PendingPromotion {
@@ -118,6 +150,21 @@ interface VariationState {
   moves: VariationMove[];
   /** Number of moves currently applied in the variation (1..moves.length). */
   index: number;
+}
+
+interface RetrySolvedMove {
+  fenAfter: string;
+  from: string;
+  to: string;
+  san: string;
+  uci: string;
+  color: Color;
+  isCapture: boolean;
+  isCheck: boolean;
+  isCheckmate: boolean;
+  isCastle: boolean;
+  isPromotion: boolean;
+  isBest: boolean;
 }
 
 /** Interval (ms) between animated moves while Game Review is analyzing. */
@@ -166,8 +213,11 @@ export function BrilliantApp() {
   const [liveEvalLoading, setLiveEvalLoading] = useState(false);
   const [bestHintOn, setBestHintOn] = useState(false);
   const [isCompact, setIsCompact] = useState(false);
+  const reducedMotion = usePrefersReducedMotion();
 
   const [retryState, setRetryState] = useState<'idle' | 'active' | 'success' | 'wrong'>('idle');
+  const [retrySolved, setRetrySolved] = useState<RetrySolvedMove | null>(null);
+  const [retryChecking, setRetryChecking] = useState(false);
   const [variation, setVariation] = useState<VariationState | null>(null);
   const [variationEval, setVariationEval] = useState<EngineScore | null>(null);
   const [variationLine, setVariationLine] = useState<EngineLine | null>(null);
@@ -182,6 +232,13 @@ export function BrilliantApp() {
   const [playImmersive, setPlayImmersive] = useState(false);
   const [summaryExpanded, setSummaryExpanded] = useState(false);
   const [shareCopied, setShareCopied] = useState(false);
+  /** Mobile Explain expands the coach bubble text (always visible feedback, even without TTS). */
+  const [coachExpanded, setCoachExpanded] = useState(false);
+  const [ttsNotice, setTtsNotice] = useState<string | null>(null);
+  const [desktopSummaryOpen, setDesktopSummaryOpen] = useState(false);
+  const [guidedKeyMoments, setGuidedKeyMoments] = useState(true);
+  const desktopSummaryRef = useRef<HTMLDivElement | null>(null);
+  useDialogFocusTrap(desktopSummaryRef, desktopSummaryOpen);
 
   const currentPlyRef = useRef(currentPly);
   currentPlyRef.current = currentPly;
@@ -297,10 +354,45 @@ export function BrilliantApp() {
       setIsPlayingAuto(false);
       stopSpeak();
       setPendingPromotion(null);
+      setDesktopSummaryOpen(false);
+      pushViewHash(next);
       setView(next);
     },
     [stopSpeak]
   );
+
+  // Hash-based history: gives web/Android back a real in-app stack and makes
+  // primary views deep-linkable (e.g. #settings, #puzzles) without a router.
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (!window.location.hash) {
+      window.history.replaceState({ view: 'review' }, '', '#review');
+    } else {
+      const initial = viewFromLocation();
+      if (initial !== 'review') setView(initial);
+    }
+    const syncFromHistory = () => {
+      setIsPlayingAuto(false);
+      setPendingPromotion(null);
+      setView(viewFromLocation());
+    };
+    window.addEventListener('popstate', syncFromHistory);
+    window.addEventListener('hashchange', syncFromHistory);
+    return () => {
+      window.removeEventListener('popstate', syncFromHistory);
+      window.removeEventListener('hashchange', syncFromHistory);
+    };
+  }, []);
+
+  // Register the offline service worker on web (skip inside Capacitor native shell).
+  useEffect(() => {
+    if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
+    if (window.location.protocol !== 'https:' && window.location.hostname !== 'localhost') return;
+    const timer = window.setTimeout(() => {
+      navigator.serviceWorker.register('/sw.js').catch(() => undefined);
+    }, 1500);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   // Push a More destination while remembering which tab (including 'more') to return to.
   const openMorePage = useCallback(
@@ -348,6 +440,9 @@ export function BrilliantApp() {
 
   const inVariation = variation !== null && variation.index > 0;
   const currentVarMove = inVariation ? variation.moves[variation.index - 1] : undefined;
+  /** Retry keeps the pre-mistake position and mover pinned through active + wrong + checking. */
+  const isRetryActive = retryState === 'active' || retryState === 'wrong';
+  const retrySolvedMove = retryState === 'success' ? retrySolved : null;
 
   const exitVariation = useCallback(() => {
     setVariation(null);
@@ -356,15 +451,24 @@ export function BrilliantApp() {
   }, []);
 
   const activeFen = useMemo(() => {
-    if (retryState === 'active' && currentMove) return currentMove.fenBefore;
+    if (isRetryActive && currentMove) return currentMove.fenBefore;
+    if (retrySolvedMove) return retrySolvedMove.fenAfter;
     if (currentVarMove) return currentVarMove.fenAfter;
     return currentMove ? currentMove.fenAfter : gameInitialFen;
-  }, [retryState, currentMove, currentVarMove, gameInitialFen]);
+  }, [isRetryActive, retrySolvedMove, currentMove, currentVarMove, gameInitialFen]);
 
   const activeDests = useMemo(() => getLegalDests(activeFen), [activeFen]);
   const activeTurnColor: Color = activeFen.split(' ')[1] === 'b' ? 'black' : 'white';
 
   const currentScore = useMemo<EngineScore>(() => {
+    // After a successful retry, show the evaluation of the pre-mistake position
+    // (the best move keeps it), or mate when the retry delivers checkmate.
+    if (retrySolvedMove) {
+      if (retrySolvedMove.isCheckmate) {
+        return { type: 'mate', value: retrySolvedMove.color === 'white' ? 1 : -1 };
+      }
+      if (currentAnalyzed) return currentAnalyzed.evalBefore;
+    }
     // While exploring a "what-if" variation, follow live Stockfish evaluation for that line.
     if (inVariation) {
       if (currentVarMove?.isCheckmate) {
@@ -384,6 +488,8 @@ export function BrilliantApp() {
     if (live) return live;
     return { type: 'cp', value: 0 };
   }, [
+    retrySolvedMove,
+    currentAnalyzed,
     inVariation,
     currentVarMove,
     variationEval,
@@ -397,9 +503,10 @@ export function BrilliantApp() {
   ]);
 
   const hasEval = useMemo(() => {
+    if (retrySolvedMove) return Boolean(currentAnalyzed || retrySolvedMove.isCheckmate);
     if (inVariation) return Boolean(variationEval || currentVarMove?.isCheckmate);
     return Boolean(review || reviewing || liveEvalByPly.has(currentPly) || currentMove?.isCheckmate);
-  }, [inVariation, variationEval, currentVarMove, review, reviewing, liveEvalByPly, currentPly, currentMove]);
+  }, [retrySolvedMove, currentAnalyzed, inVariation, variationEval, currentVarMove, review, reviewing, liveEvalByPly, currentPly, currentMove]);
 
   // Real-time evaluation: whenever the viewed position changes (either in an unreviewed game
   // OR while exploring a "what-if" variation), stream Stockfish lines into the Eval Bar live.
@@ -515,6 +622,8 @@ export function BrilliantApp() {
       const clamped = Math.max(0, Math.min(moves.length, ply));
       if (clamped === currentPly && !variation) return;
       setRetryState('idle');
+      setRetrySolved(null);
+      setRetryChecking(false);
       exitVariation();
       setCurrentPly(clamped);
 
@@ -597,21 +706,36 @@ export function BrilliantApp() {
     return () => clearTimeout(timer);
   }, [isPlayingAuto, currentPly, game, goToPly]);
 
-  // Keyboard navigation
+  // Keyboard navigation — board-scoped shortcuts that never hijack focused
+  // buttons/inputs or browser shortcuts such as Ctrl/Cmd+F.
   useEffect(() => {
     if (view !== 'review' || !game) return;
+    const INTERACTIVE_SELECTOR =
+      'input, textarea, select, button, a[href], [contenteditable="true"], [role="button"], [role="tab"], [role="switch"], [role="slider"], [role="link"]';
     const onKey = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-      if (reviewing) return;
-      if (pendingPromotion) {
-        if (e.key === 'Escape') {
+      if (e.defaultPrevented) return;
+      const target = e.target as HTMLElement | null;
+
+      // Escape is always safe to handle for transient overlays.
+      if (e.key === 'Escape') {
+        if (pendingPromotion) {
           e.preventDefault();
           cancelPromotion();
+        } else if (!reviewing && inVariation) {
+          e.preventDefault();
+          exitVariation();
         }
         return;
       }
+
+      // Never override browser/app shortcuts with modifiers.
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      // Never override native keyboard activation of focused controls.
+      if (target?.closest?.(INTERACTIVE_SELECTOR)) return;
+      if (reviewing || pendingPromotion) return;
+
       if (e.key === ' ') {
+        if (e.repeat) return;
         e.preventDefault();
         if (currentPly < game.moves.length) setIsPlayingAuto((p) => !p);
       } else if (e.key === 'ArrowLeft') {
@@ -620,9 +744,6 @@ export function BrilliantApp() {
       } else if (e.key === 'ArrowRight') {
         e.preventDefault();
         stepNext();
-      } else if (e.key === 'Escape' && inVariation) {
-        e.preventDefault();
-        exitVariation();
       } else if (e.key === 'Home') {
         e.preventDefault();
         goToPly(0, false);
@@ -637,9 +758,10 @@ export function BrilliantApp() {
     return () => window.removeEventListener('keydown', onKey);
   }, [view, game, currentPly, goToPly, stepPrev, stepNext, inVariation, exitVariation, pendingPromotion, cancelPromotion, reviewing]);
 
-  // Compact (mobile/tablet) viewport detection — used to switch to the simplified app-style review player.
+  // Phone-only compact shell (<768px). Tablets (768-1023) use the desktop review
+  // shell so Analysis/variations, flip/import actions and headings stay reachable.
   useEffect(() => {
-    const mq = window.matchMedia('(max-width: 1023px)');
+    const mq = window.matchMedia('(max-width: 767px)');
     const onChange = () => setIsCompact(mq.matches);
     onChange();
     mq.addEventListener('change', onChange);
@@ -656,6 +778,21 @@ export function BrilliantApp() {
   // reviewing begins from the first position.
   useEffect(() => {
     if (!reviewing || !game) return;
+    if (reducedMotion) {
+      // Respect prefers-reduced-motion: keep the board static while Stockfish runs,
+      // then jump straight back to the starting position without a move playthrough.
+      if (analysisDone) {
+        setCurrentPly(0);
+        setAnimPly(0);
+        setReviewing(false);
+        setAnalysisDone(false);
+        setProgress(null);
+        setLiveEvalLoading(false);
+        setLiveEvalByPly(new Map());
+        setLiveLineByPly(new Map());
+      }
+      return;
+    }
     const total = game.moves.length;
     if (animPly < total) {
       const stride = analysisDone ? Math.max(1, Math.ceil((total - animPly) / 8)) : 1;
@@ -678,7 +815,7 @@ export function BrilliantApp() {
       }, REVIEW_ANIM_RESET_PAUSE_MS);
       return () => window.clearTimeout(timer);
     }
-  }, [reviewing, animPly, analysisDone, game]);
+  }, [reviewing, animPly, analysisDone, game, reducedMotion]);
 
   const cancelReview = useCallback(() => {
     if (analysisDone) {
@@ -776,6 +913,8 @@ export function BrilliantApp() {
       stopSpeak();
       setIsPlayingAuto(false);
       setRetryState('idle');
+      setRetrySolved(null);
+      setRetryChecking(false);
       exitVariation();
       setGame(imported);
       setReview(null);
@@ -783,6 +922,7 @@ export function BrilliantApp() {
       setLiveLineByPly(new Map());
       setCurrentPly(imported.moves.length > 0 ? 1 : 0);
       setOrientation(resolveReviewPerspective(imported));
+      pushViewHash('review');
       setView('review');
 
       void saveGameRecord({
@@ -808,7 +948,10 @@ export function BrilliantApp() {
       setCurrentPly(rec.game.moves.length > 0 ? 1 : 0);
       setOrientation(resolveReviewPerspective(rec.game));
       setRetryState('idle');
+      setRetrySolved(null);
+      setRetryChecking(false);
       exitVariation();
+      pushViewHash('review');
       setView('review');
     },
     []
@@ -822,7 +965,8 @@ export function BrilliantApp() {
   // Board move handler: supports Retry Mistake, stepping the main game line,
   // and freely playing "what-if" variations (including testing the engine's best move).
   const handleBoardMove = (orig: string, dest: string, promotion?: PromotionPiece) => {
-    if (retryState === 'active' && currentMove && currentAnalyzed) {
+    if (isRetryActive && currentMove && currentAnalyzed) {
+      if (retryChecking) return;
       const fen = currentMove.fenBefore;
       const res = applyMoveToFen(fen, orig, dest, promotion);
       if (!res && !promotion) {
@@ -833,20 +977,85 @@ export function BrilliantApp() {
         }
       }
       if (!res) return;
-      const bestPrefix = currentAnalyzed.bestMoveUci?.slice(0, 4);
-      if (bestPrefix && `${orig}${dest}` === bestPrefix) {
+
+      const solvedMove: RetrySolvedMove = {
+        fenAfter: res.fen,
+        from: orig,
+        to: dest,
+        san: res.san,
+        uci: res.uci,
+        color: currentMove.color,
+        isCapture: res.isCapture,
+        isCheck: res.isCheck,
+        isCheckmate: res.isCheckmate,
+        isCastle: res.san.startsWith('O-O'),
+        isPromotion: Boolean(promotion) || res.san.includes('='),
+        isBest: false,
+      };
+
+      const playSolved = (isBest: boolean) => {
+        const finalMove: RetrySolvedMove = { ...solvedMove, isBest };
+        setRetrySolved(finalMove);
         setRetryState('success');
+        setRetryChecking(false);
+        setPendingPromotion(null);
         audioEngine.playMove({
-          isCapture: res.isCapture,
-          isCheck: res.isCheck,
-          isCheckmate: res.isCheckmate,
-          isCastle: res.san.startsWith('O-O'),
-          isPromotion: Boolean(promotion) || res.san.includes('='),
+          isCapture: finalMove.isCapture,
+          isCheck: finalMove.isCheck,
+          isCheckmate: finalMove.isCheckmate,
+          isCastle: finalMove.isCastle,
+          isPromotion: finalMove.isPromotion,
         });
-      } else {
+      };
+
+      const markWrong = () => {
+        setRetryChecking(false);
+        setRetrySolved(null);
         setRetryState('wrong');
         void audioEngine.play('LowTime');
+      };
+
+      const playedPrefix = `${orig}${dest}`;
+      const bestUci = currentAnalyzed.bestMoveUci;
+      const isExactBest = Boolean(bestUci && bestUci.slice(0, 4) === playedPrefix);
+      if (isExactBest || res.isCheckmate) {
+        playSolved(true);
+        return;
       }
+
+      // Alternative move: quickly evaluate the resulting position at low depth and
+      // accept it when it gives up at most 2 expected-point percentage points.
+      setRetryChecking(true);
+      const evalCtrl = new AbortController();
+      const evalTimer = window.setTimeout(() => evalCtrl.abort(), 5000);
+      void (async () => {
+        try {
+          if (!liveEngineRef.current) liveEngineRef.current = acquireStockfishWorker();
+          const out = await liveEngineRef.current.analyze({
+            fen: res.fen,
+            depth: 12,
+            multiPv: 1,
+            signal: evalCtrl.signal,
+          });
+          window.clearTimeout(evalTimer);
+          const scoreAfter = out.lines[0]?.score;
+          if (!scoreAfter) {
+            markWrong();
+            return;
+          }
+          const moverBefore = winProbForColor(evalToWinProbability(currentAnalyzed.evalBefore), currentMove.color);
+          const moverAfter = winProbForColor(evalToWinProbability(scoreAfter), currentMove.color);
+          const winProbLoss = moverBefore - moverAfter;
+          if (winProbLoss <= 2.0) {
+            playSolved(false);
+          } else {
+            markWrong();
+          }
+        } catch {
+          window.clearTimeout(evalTimer);
+          markWrong();
+        }
+      })();
       return;
     }
 
@@ -922,7 +1131,7 @@ export function BrilliantApp() {
 
   // Custom high-craft SVG arrows for game review best move (and live engine reply in variations)
   const arrows = useMemo<BoardArrow[]>(() => {
-    if (retryState === 'active') return [];
+    if (isRetryActive || retrySolvedMove || retryChecking) return [];
 
     if (inVariation) {
       if (!prefs.showBestMoveArrow) return [];
@@ -972,39 +1181,49 @@ export function BrilliantApp() {
         brush: 'best',
       },
     ];
-  }, [retryState, inVariation, variationLine, prefs.showBestMoveArrow, currentAnalyzed, bestHintOn]);
+  }, [isRetryActive, retrySolvedMove, retryChecking, inVariation, variationLine, prefs.showBestMoveArrow, currentAnalyzed, bestHintOn]);
 
   const lastMovePair: [string, string] | undefined =
-    retryState === 'active'
+    isRetryActive
       ? undefined
-      : currentVarMove
-        ? [currentVarMove.from, currentVarMove.to]
-        : currentMove
-          ? [currentMove.from, currentMove.to]
-          : undefined;
+      : retrySolvedMove
+        ? [retrySolvedMove.from, retrySolvedMove.to]
+        : currentVarMove
+          ? [currentVarMove.from, currentVarMove.to]
+          : currentMove
+            ? [currentMove.from, currentMove.to]
+            : undefined;
 
   const badge =
-    retryState === 'active'
+    isRetryActive
       ? undefined
-      : inVariation
-        ? currentVarMove?.isEngineBest
-          ? { square: currentVarMove.to, classification: 'best' as const }
-          : undefined
-        : currentAnalyzed
-          ? { square: currentAnalyzed.to, classification: currentAnalyzed.classification }
-          : undefined;
+      : retrySolvedMove
+        ? { square: retrySolvedMove.to, classification: retrySolvedMove.isBest ? ('best' as const) : ('excellent' as const) }
+        : inVariation
+          ? currentVarMove?.isEngineBest
+            ? { square: currentVarMove.to, classification: 'best' as const }
+            : undefined
+          : currentAnalyzed
+            ? { square: currentAnalyzed.to, classification: currentAnalyzed.classification }
+            : undefined;
 
-  const activeCheckColor: Color | false = currentVarMove
-    ? currentVarMove.isCheck || currentVarMove.isCheckmate
-      ? currentVarMove.color === 'white'
+  const activeCheckColor: Color | false = retrySolvedMove
+    ? retrySolvedMove.isCheck || retrySolvedMove.isCheckmate
+      ? retrySolvedMove.color === 'white'
         ? 'black'
         : 'white'
       : false
-    : currentMove?.isCheck || currentMove?.isCheckmate
-      ? currentMove.color === 'white'
-        ? 'black'
-        : 'white'
-      : false;
+    : currentVarMove
+      ? currentVarMove.isCheck || currentVarMove.isCheckmate
+        ? currentVarMove.color === 'white'
+          ? 'black'
+          : 'white'
+        : false
+      : currentMove?.isCheck || currentMove?.isCheckmate
+        ? currentMove.color === 'white'
+          ? 'black'
+          : 'white'
+        : false;
 
   // While Game Review runs, the board plays through the game from the start.
   const displayPly = reviewing ? animPly : currentPly;
@@ -1078,26 +1297,51 @@ export function BrilliantApp() {
     );
   };
 
-  const summaryPills = useMemo(() => {
+  const PILL_ORDER: MoveClassification[] = [
+    'brilliant',
+    'great',
+    'best',
+    'excellent',
+    'good',
+    'inaccuracy',
+    'mistake',
+    'miss',
+    'blunder',
+    'book',
+  ];
+  // Compact classification table in the bottom dock: one aligned column per
+  // decisive class, with both players' counts lined up beneath the badge headers.
+  const summaryColumns = useMemo(() => {
     if (!review) return [];
-    const keys: MoveClassification[] = [
-      'brilliant',
-      'great',
-      'best',
-      'excellent',
-      'inaccuracy',
-      'mistake',
-      'miss',
-      'blunder',
-    ];
-    return keys
-      .map((k) => ({
-        key: k,
-        count: review.whiteCounts[k] + review.blackCounts[k],
-      }))
-      .filter((x) => x.count > 0)
-      .slice(0, 5);
+    return PILL_ORDER.filter(
+      (k) =>
+        k !== 'book' &&
+        k !== 'good' &&
+        ((review.whiteCounts[k] ?? 0) > 0 || (review.blackCounts[k] ?? 0) > 0)
+    ).slice(0, 7);
   }, [review]);
+
+  const keyMoments = useMemo(() => (review ? getKeyMoments(review) : []), [review]);
+  const nextKeyPly = guidedKeyMoments
+    ? keyMoments.find((m) => m.ply > currentPly)?.ply ?? null
+    : null;
+  const prevKeyPly = guidedKeyMoments
+    ? [...keyMoments].reverse().find((m) => m.ply < currentPly)?.ply ?? null
+    : null;
+  const currentKeyIndex = keyMoments.findIndex((m) => m.ply === currentPly);
+  const activeKeyMoment = currentKeyIndex >= 0 ? keyMoments[currentKeyIndex] : undefined;
+
+  useEffect(() => {
+    if (!desktopSummaryOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setDesktopSummaryOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [desktopSummaryOpen]);
 
   const navItems: Array<{ id: ViewId; label: string; icon: React.ReactNode }> = [
     { id: 'review', label: 'Review', icon: <ReviewIcon size={30} /> },
@@ -1131,24 +1375,66 @@ export function BrilliantApp() {
     void saveGameRecord(rec).then(() => listGameRecords().then(setSavedRecords));
   }, []);
 
+  // Reset per-move explain UI whenever the reviewed position changes.
+  useEffect(() => {
+    setCoachExpanded(false);
+    setTtsNotice(null);
+  }, [currentPly, retryState, view]);
+
   const handleExplain = useCallback(() => {
+    if (!currentAnalyzed) return;
+    // Always toggle the expanded explanation so Explain has visible feedback on
+    // phones, including when TTS is muted or unavailable.
+    setCoachExpanded((v) => !v);
     if (isSpeaking) {
       stopSpeak();
       return;
     }
-    if (!currentAnalyzed) return;
+    if (!prefsRef.current.ttsEnabled) {
+      setTtsNotice('Voiceover is off — showing the full explanation instead.');
+      return;
+    }
+    if (
+      prefsRef.current.ttsTier === 'os' &&
+      (typeof window === 'undefined' || !('speechSynthesis' in window))
+    ) {
+      setTtsNotice('Voice is not available in this browser — showing the full explanation instead.');
+      return;
+    }
+    setTtsNotice(null);
     speakText(`${currentAnalyzed.coach.headline}. ${currentAnalyzed.coach.explanation}`);
   }, [isSpeaking, stopSpeak, currentAnalyzed, speakText]);
 
-  const handleSharePgn = async () => {
-    if (!game) return;
-    try {
-      await navigator.clipboard.writeText(game.pgn);
-      setShareCopied(true);
-      setTimeout(() => setShareCopied(false), 2000);
-    } catch {
-      // Clipboard unavailable — ignore quietly.
-    }
+  const handleSharePgn = async (): Promise<boolean> => {
+    if (!game) return false;
+    const copyWithFallback = async (text: string): Promise<boolean> => {
+      try {
+        if (navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(text);
+          return true;
+        }
+      } catch {
+        // fall through to legacy copy
+      }
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        const ok = document.execCommand('copy');
+        document.body.removeChild(ta);
+        return ok;
+      } catch {
+        return false;
+      }
+    };
+    const ok = await copyWithFallback(game.pgn);
+    setShareCopied(ok);
+    if (ok) window.setTimeout(() => setShareCopied(false), 2000);
+    return ok;
   };
 
   const mobileTitle =
@@ -1227,8 +1513,8 @@ export function BrilliantApp() {
         arrowHue={prefs.arrowHue}
         arrowOpacity={prefs.arrowOpacity}
         highlightOpacity={prefs.highlightOpacity}
-        interactive={Boolean(game) && !reviewing}
-        movableColor={retryState === 'active' ? currentMove?.color : boardTurnColor}
+        interactive={Boolean(game) && !reviewing && !retryChecking}
+        movableColor={isRetryActive ? currentMove?.color : boardTurnColor}
         dests={activeDests}
         onMove={(orig, dest) => handleBoardMove(orig, dest)}
         syncKey={boardSyncNonce}
@@ -1349,6 +1635,11 @@ export function BrilliantApp() {
       {/* Mobile App Bar — brand + left-aligned title on tabs, back chevron on pushed pages */}
       {(view !== 'play' || !playImmersive) && (
         <MobileAppHeader
+          titleAs={
+            view === 'import' || view === 'history' || view === 'themes' || view === 'lessons'
+              ? 'div'
+              : 'h1'
+          }
           title={
             view === 'review'
               ? reviewing
@@ -1456,6 +1747,11 @@ export function BrilliantApp() {
             isSpeaking={isSpeaking}
             bestHintOn={bestHintOn}
             retryState={retryState}
+            retryChecking={retryChecking}
+            retrySolvedSan={retrySolved?.san}
+            retrySolvedIsBest={retrySolved?.isBest}
+            coachExpanded={coachExpanded}
+            ttsNotice={ttsNotice}
             coachGender={coachGender}
             board={boardStageNode}
             evalBar={
@@ -1481,6 +1777,12 @@ export function BrilliantApp() {
                   onNewGame={() => openMorePage('import')}
                   expanded={summaryExpanded}
                   onToggleExpanded={() => setSummaryExpanded((v) => !v)}
+                  onStartRetryAtPly={(ply) => {
+                    goToPly(ply, true);
+                    setRetrySolved(null);
+                    setRetryChecking(false);
+                    setRetryState('active');
+                  }}
                   hideTitle
                 />
               ) : (
@@ -1498,10 +1800,15 @@ export function BrilliantApp() {
             onBest={() => setBestHintOn((v) => !v)}
             onStartRetry={() => {
               setPendingPromotion(null);
+              setRetrySolved(null);
+              setRetryChecking(false);
+              exitVariation();
               setRetryState('active');
             }}
             onCancelRetry={() => {
               setPendingPromotion(null);
+              setRetrySolved(null);
+              setRetryChecking(false);
               setRetryState('idle');
             }}
             onStartReview={() => void startGameReview()}
@@ -1537,6 +1844,12 @@ export function BrilliantApp() {
                   onNewGame={() => openMorePage('import')}
                   expanded={summaryExpanded}
                   onToggleExpanded={() => setSummaryExpanded((v) => !v)}
+                  onStartRetryAtPly={(ply) => {
+                    goToPly(ply, true);
+                    setRetrySolved(null);
+                    setRetryChecking(false);
+                    setRetryState('active');
+                  }}
                   hideTitle
                 />
               ) : (
@@ -1586,6 +1899,10 @@ export function BrilliantApp() {
             board={boardStageNode}
             sidebar={
               <>
+              <h1 className="sr-only">
+                Game Review — {game.white.name} vs {game.black.name}
+                {game.opening?.name ? `, ${game.opening.name}` : ''}
+              </h1>
               {/* Panel Header */}
               <div className="flex h-[54px] shrink-0 items-center justify-between gap-2 border-b border-white/8 bg-[#24221f] px-4">
                 <div className="flex min-w-0 flex-1 items-center gap-2.5">
@@ -1610,6 +1927,34 @@ export function BrilliantApp() {
                   </div>
                 </div>
                 <div className="flex shrink-0 items-center gap-1.5">
+                  {review && !reviewing && keyMoments.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setGuidedKeyMoments((v) => !v)}
+                      aria-pressed={guidedKeyMoments}
+                      title="Toggle guided Key Moments navigation"
+                      className={`pb-btn-secondary inline-flex h-9 items-center gap-1.5 rounded-[8px] px-2.5 text-[12px] font-bold ${
+                        guidedKeyMoments
+                          ? '!border-[#7fbf45]/60 !bg-[#2e3a24] !text-[#d9f0ba]'
+                          : ''
+                      }`}
+                    >
+                      <Crosshair size={15} />
+                      <span>Guided</span>
+                    </button>
+                  )}
+                  {review && !reviewing && (
+                    <button
+                      type="button"
+                      onClick={() => setDesktopSummaryOpen(true)}
+                      title="View Game Review Summary"
+                      aria-label="View Game Review Summary"
+                      className="pb-btn-secondary inline-flex h-9 items-center gap-1.5 rounded-[8px] px-2.5 text-[12px] font-bold"
+                    >
+                      <BarChart3 size={16} />
+                      <span>Summary</span>
+                    </button>
+                  )}
                   {review && !reviewing && (
                     <button
                       type="button"
@@ -1698,16 +2043,72 @@ export function BrilliantApp() {
                   byokCoach={prefs.byokCoach}
                   aiCoachAutoExplain={prefs.aiCoachAutoExplain}
                   retryState={retryState}
+                  reviewing={reviewing}
+                  hasReview={Boolean(review)}
+                  isSpeaking={isSpeaking}
+                  ttsNotice={ttsNotice}
+                  retryChecking={retryChecking}
+                  retrySolvedSan={retrySolved?.san}
+                  retrySolvedIsBest={retrySolved?.isBest}
+                  onExplain={handleExplain}
                   onStartRetry={() => {
                     setPendingPromotion(null);
+                    setRetrySolved(null);
+                    setRetryChecking(false);
                     exitVariation();
                     setRetryState('active');
                   }}
                   onCancelRetry={() => {
                     setPendingPromotion(null);
+                    setRetrySolved(null);
+                    setRetryChecking(false);
                     setRetryState('idle');
                   }}
                 />
+
+                {review && !reviewing && guidedKeyMoments && keyMoments.length > 0 && (
+                  <div
+                    role="group"
+                    aria-label="Guided Key Moments"
+                    className="flex items-center justify-between gap-2 rounded-[9px] border border-[#7fbf45]/30 bg-[#252e1e] px-3 py-2"
+                  >
+                    <div className="flex min-w-0 items-center gap-2">
+                      <Crosshair size={15} className="shrink-0 text-[#a9d874]" />
+                      <div className="min-w-0">
+                        <div className="text-[11.5px] font-extrabold text-[#d9f0ba]">
+                          {activeKeyMoment
+                            ? `Key moment ${currentKeyIndex + 1} of ${keyMoments.length}`
+                            : `${keyMoments.length} key moments`}
+                        </div>
+                        <p className="truncate text-[10.5px] text-ink-dim">
+                          {activeKeyMoment
+                            ? `${activeKeyMoment.san} · ${CLASSIFICATION_META[activeKeyMoment.classification].label}`
+                            : 'Step through the moves that decided this game'}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => { if (prevKeyPly !== null) goToPly(prevKeyPly, true); }}
+                        disabled={prevKeyPly === null}
+                        aria-label="Previous key moment"
+                        className="pb-btn-secondary flex h-8 w-8 items-center justify-center rounded-[7px] disabled:opacity-40"
+                      >
+                        <PrevIcon size={16} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => { if (nextKeyPly !== null) goToPly(nextKeyPly, true); }}
+                        disabled={nextKeyPly === null}
+                        aria-label="Next key moment"
+                        className="pb-btn-secondary flex h-8 w-8 items-center justify-center rounded-[7px] disabled:opacity-40"
+                      >
+                        <NextIcon size={16} />
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 {reviewing && progress ? (
                   <div className="space-y-2 rounded-[10px] border border-white/8 bg-[#1f1e1c] px-3 py-2.5">
@@ -1730,8 +2131,8 @@ export function BrilliantApp() {
                     </div>
                     <div className="relative h-2 w-full overflow-hidden rounded-full bg-[#141311]">
                       <div
-                        className="h-full rounded-full bg-[#7fbf45] transition-all duration-200"
-                        style={{ width: `${progressPct}%` }}
+                        className="h-full w-full origin-left rounded-full bg-[#7fbf45] transition-transform duration-200"
+                        style={{ transform: `scaleX(${Math.max(0, Math.min(1, progressPct / 100))})` }}
                       />
                     </div>
                   </div>
@@ -1758,15 +2159,34 @@ export function BrilliantApp() {
                     <span>Next</span>
                   </button>
                 ) : (
-                  <button
-                    type="button"
-                    onClick={() => void startGameReview()}
-                    disabled={game.moves.length === 0}
-                    className="pb-btn-primary inline-flex h-[48px] w-full items-center justify-center gap-2.5 rounded-[10px] px-4 text-[16px] font-extrabold tracking-[-0.015em] disabled:opacity-45"
-                  >
-                    <GameReviewCtaIcon size={25} />
-                    <span>Re-run Game Review</span>
-                  </button>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setDesktopSummaryOpen(true)}
+                      className="pb-btn-primary inline-flex h-[48px] flex-1 items-center justify-center gap-2 rounded-[10px] px-3 text-[15.5px] font-extrabold tracking-[-0.015em]"
+                    >
+                      <BarChart3 size={22} />
+                      <span>View Summary</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const first = keyMoments.find((m) => isRetryableClassification(m.classification));
+                        if (first) {
+                          goToPly(first.ply, true);
+                          setRetrySolved(null);
+                          setRetryChecking(false);
+                          setRetryState('active');
+                        }
+                      }}
+                      disabled={!keyMoments.some((m) => isRetryableClassification(m.classification))}
+                      title="Retry a key mistake"
+                      className="pb-btn-secondary inline-flex h-[48px] items-center justify-center gap-1.5 rounded-[10px] px-3 text-[12.5px] font-extrabold disabled:opacity-40"
+                    >
+                      <RotateCcw size={17} />
+                      <span>Retry mistakes</span>
+                    </button>
+                  </div>
                 )}
               </div>
 
@@ -1791,19 +2211,48 @@ export function BrilliantApp() {
                   />
                 )}
 
-                {review && summaryPills.length > 0 && (
-                  <div className="hidden flex-wrap items-center justify-center gap-x-2.5 gap-y-1 text-[11px] font-bold lg:flex">
-                    {summaryPills.map((p) => (
-                      <span
-                        key={p.key}
-                        className="inline-flex items-center gap-1.5 text-[#dad6cd] tabular-nums"
-                      >
-                        <ClassificationBadge classification={p.key} size="sm" />
-                        <span className="font-mono">{p.count}</span>
-                        <span className="font-semibold text-ink-muted">{CLASSIFICATION_META[p.key].label}</span>
-                      </span>
-                    ))}
-                  </div>
+                {review && summaryColumns.length > 0 && (
+                  <table className="hidden w-full table-fixed text-[11px] font-bold lg:table">
+                    <caption className="sr-only">Move classification counts by player</caption>
+                    <thead>
+                      <tr>
+                        <th className="w-[78px] text-left" />
+                        {summaryColumns.map((k) => (
+                          <th key={k} className="pb-1 text-center" title={CLASSIFICATION_META[k].label}>
+                            <span className="inline-flex justify-center">
+                              <ClassificationBadge classification={k} size="sm" />
+                            </span>
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(
+                        [
+                          { name: game.white.name, counts: review.whiteCounts },
+                          { name: game.black.name, counts: review.blackCounts },
+                        ] as const
+                      ).map((row) => (
+                        <tr key={row.name}>
+                          <td
+                            className="truncate pr-1 text-[10px] font-extrabold uppercase tracking-[0.06em] text-ink-dim"
+                            title={row.name}
+                          >
+                            {row.name}
+                          </td>
+                          {summaryColumns.map((k) => (
+                            <td
+                              key={k}
+                              className="text-center font-mono tabular-nums text-[#dad6cd]"
+                              aria-label={`${CLASSIFICATION_META[k].label}: ${row.counts[k] ?? 0}`}
+                            >
+                              {row.counts[k] ?? 0}
+                            </td>
+                          ))}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
                 )}
 
                 {/* Chunky 5-button Quick Navigation transport bar */}
@@ -1951,6 +2400,65 @@ export function BrilliantApp() {
           </div>
         )}
       </main>
+
+      {/* Desktop Game Review Summary modal */}
+      {desktopSummaryOpen && review && game && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Game Review Summary"
+          onPointerDown={() => setDesktopSummaryOpen(false)}
+          className="pb-backdrop-enter fixed inset-0 z-[60] flex items-center justify-center bg-black/76 p-4 backdrop-blur-[2px]"
+        >
+          <div
+            ref={desktopSummaryRef}
+            onPointerDown={(e) => e.stopPropagation()}
+            className="pb-dialog-enter flex max-h-[88vh] w-full max-w-[560px] flex-col overflow-hidden rounded-[18px] border border-white/10 bg-[#262421] shadow-[0_24px_60px_rgba(0,0,0,0.65)]"
+          >
+            <div className="flex h-12 shrink-0 items-center justify-between border-b border-white/8 px-4">
+              <h2 className="text-[14px] font-extrabold tracking-[-0.015em] text-ink">
+                Game Review Summary
+              </h2>
+              <button
+                type="button"
+                onClick={() => setDesktopSummaryOpen(false)}
+                aria-label="Close Game Review Summary"
+                data-autofocus
+                className="pb-btn-ghost flex h-9 w-9 items-center justify-center rounded-[8px]"
+              >
+                <CloseIcon size={18} />
+              </button>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto">
+              <MobileReviewSummary
+                review={review}
+                game={game}
+                currentPly={currentPly}
+                onSelectPly={(ply) => {
+                  goToPly(ply, true);
+                  setDesktopSummaryOpen(false);
+                }}
+                onShare={() => void handleSharePgn()}
+                shareCopied={shareCopied}
+                onNewGame={() => {
+                  setDesktopSummaryOpen(false);
+                  openMorePage('import');
+                }}
+                expanded={summaryExpanded}
+                onToggleExpanded={() => setSummaryExpanded((v) => !v)}
+                onStartRetryAtPly={(ply) => {
+                  goToPly(ply, true);
+                  setRetrySolved(null);
+                  setRetryChecking(false);
+                  setRetryState('active');
+                  setDesktopSummaryOpen(false);
+                }}
+                hideTitle
+              />
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Mobile Bottom Tab Bar — in-flow at the bottom of the phone shell */}
       {showMobileTabBar && (

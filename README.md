@@ -46,9 +46,11 @@ Import a Chess.com or Lichess game (or paste PGN/FEN offline), review turning po
 - **Expected-points accuracy & move classifications:** `Brilliant (!!)`, `Great (!)`, `Best (★)`, `Excellent (✓)`, `Good (•)`, `Book (B)`, `Inaccuracy (?!)`, `Mistake (?)`, `Miss (×)`, and `Blunder (??)`.
 - **Coach explanations & voiceovers:** Rule-based Virtual Coach commentary, best-move arrows, optional local/BYOK voice readout (Web Speech / Kokoro-82M / Piper / BYOK Cloud TTS), spoken move announcements, and interactive **Retry Mistakes**.
 - **Evaluation Bar & Advantage Graph:** Clean animated vertical/horizontal eval bar synchronized with an interactive ply-by-ply evaluation chart.
+- **Guided Game Review & Summary:** Step through key moments, view phase accuracy (Opening/Middlegame/Endgame), a per-color classification breakdown, and one-tap Retry on turning points.
+- **Installable offline PWA:** Web manifest + service worker precache the app shell, pieces, badges, sounds and Stockfish WASM so core Review works offline once loaded; online-only features (Daily puzzles, live libraries) are labeled.
 
 ### Puzzles, Puzzle Rush & Opening Explorer
-- **Puzzles & Puzzle Rush:** 50 verified tactical puzzles (ratings `450–2450`) with **Rated** mode + theme filters, **Rush 3m / 5m**, **Survival (3 strikes)**, hint arrows, solution replay, alternate immediate mate acceptance, and one-tap Game Review handoff.
+- **Puzzles & Puzzle Rush:** 300 offline verified tactical puzzles (ratings `450–2450`) plus online Daily/Rated puzzles, with **Rated** mode + theme filters, **Rush 3m / 5m**, **Survival (3 strikes)**, hint arrows, solution replay, alternate immediate mate acceptance, and one-tap Game Review handoff.
 - **Opening Explorer:** Explore **Masters**, **Lichess**, and built-in **Offline ECO** (`CC0 1.0`) databases with W/D/B win-rate bars, top reference games, live debounced Stockfish evaluation, automatic offline fallback, and **Open in Game Review**.
 
 ### Play vs Bots & Face-to-Face Pass & Play
@@ -69,7 +71,7 @@ Import a Chess.com or Lichess game (or paste PGN/FEN offline), review turning po
 - **10 board themes** (`Classic Green`, `Walnut`, `Slate Blue`, `Icy Sea`, `Newspaper`, `Tournament Dark`, `Marble`, `Dusk Purple`, `Coral Sand`, `Obsidian`) + custom square color pickers.
 - **7 piece sets:** `Project Brilliant` (`brilliant-hd`, default HD WebP), `Brilliant Classic` (`CC BY-SA`), `Chessnut` (`Apache-2.0`), `Merida` (`GPL-2.0+`), `Spatial` (`MIT`), `Fantasy` (`MIT`), and `Pirouetti` (`AGPL-3.0+`).
 - **Open-licensed audio + Custom Sound Pack Import:** Bundled **Classic Board** (default, `AGPL-3.0+`) and **Concert Piano** (`AGPL-3.0+`) recorded sound packs, plus **Muted** and an offline IndexedDB importer (**Themes & Audio → Import Custom Sound Pack**) to load your own `.mp3`/`.ogg`/`.wav` cue files or folders locally.
-- **Mobile-first Material 3 native UX:** Locked desktop board geometry across Review, Play, Puzzles, and Openings; native phone shell with a `52px` app bar (`MobileAppHeader`), an in-flow 5-tab bottom bar (`Review`, `Puzzles`, `Play`, `Openings`, `More` — `MobileTabBar`), and a `More` hub sheet (`MobileMoreSheet`) hosting Import, History, Themes and Settings; immersive full-screen Play matches and Game Review; draggable M3 bottom sheets; zero-scroll board screens; safe-area insets; and static export (`output: 'export'`) packaged for Android with Capacitor 9 (`apps/web/android`).
+- **Mobile-first Material 3 native UX:** Locked desktop board geometry across Review, Play, Puzzles, and Openings; native phone shell with a `52px` app bar (`MobileAppHeader`), an in-flow 5-tab bottom bar (`Review`, `Puzzles`, `Play`, `Openings`, `More` — `MobileTabBar`), and a `More` hub page (`MobileMorePage`) hosting Import, History, Themes and Settings; immersive full-screen Play matches and Game Review; draggable M3 bottom sheets; zero-scroll board screens; safe-area insets; and static export (`output: 'export'`) packaged for Android with Capacitor 9 (`apps/web/android`).
 
 ---
 

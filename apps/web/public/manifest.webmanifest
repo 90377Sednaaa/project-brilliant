@@ -1,0 +1,16 @@
+{
+  "name": "Project Brilliant — Chess Analysis & Game Review",
+  "short_name": "Brilliant",
+  "description": "Free, private, local Stockfish 19 Game Review, puzzles, lessons and bots. No account required.",
+  "start_url": "/#review",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#1b1a18",
+  "theme_color": "#22211f",
+  "categories": ["games", "education"],
+  "icons": [
+    { "src": "/icons/pwa-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "/icons/pwa-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

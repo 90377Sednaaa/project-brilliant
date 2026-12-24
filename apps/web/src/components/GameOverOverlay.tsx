@@ -46,8 +46,8 @@ interface GameOverOverlayProps {
   onChangeBot?: () => void;
   onPlayBots?: () => void;
   onDismiss: () => void;
-  /** Copies the game PGN (or opens the native share sheet). */
-  onShare?: () => void;
+  /** Copies the game PGN (or opens the native share sheet). Return false if copying failed. */
+  onShare?: () => void | boolean | Promise<void | boolean>;
   /** Avatar shown beside the coach/bot speech bubble. */
   avatar?: React.ReactNode;
   coachGender?: CoachGender;
@@ -59,8 +59,53 @@ interface GameOverOverlayProps {
 
 /** Staggered lock-in timestamps (ms) for each of the 3 stat cards. */
 const LOCK_IN_DELAYS_MS = [560, 840, 1120] as const;
-/** Cadence of the badge reel during the evaluating phase. */
-const EVAL_SHUFFLE_MS = 115;
+/** Cadence of the badge reel during the evaluating phase (~5.5 frames/sec, calmer than 115ms). */
+const EVAL_SHUFFLE_MS = 180;
+
+/** Trap Tab focus inside an open dialog and restore focus to the opener on close. */
+export function useDialogFocusTrap(ref: React.RefObject<HTMLElement | null>, active = true) {
+  useEffect(() => {
+    if (!active) return;
+    const node = ref.current;
+    if (!node) return;
+    const previous = document.activeElement as HTMLElement | null;
+    const getFocusable = () =>
+      Array.from(
+        node.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+        )
+      ).filter((el) => el.getClientRects().length > 0);
+    const initial =
+      node.querySelector<HTMLElement>('[data-autofocus]:not([disabled])') ?? getFocusable()[0];
+    initial?.focus({ preventScroll: true });
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Tab') return;
+      const items = getFocusable();
+      if (items.length === 0) {
+        e.preventDefault();
+        return;
+      }
+      const first = items[0]!;
+      const last = items[items.length - 1]!;
+      const active = document.activeElement;
+      if (e.shiftKey) {
+        if (active === first || !node.contains(active)) {
+          e.preventDefault();
+          last.focus();
+        }
+      } else if (active === last || !node.contains(active)) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+    node.addEventListener('keydown', onKeyDown);
+    return () => {
+      node.removeEventListener('keydown', onKeyDown);
+      previous?.focus?.({ preventScroll: true });
+    };
+  }, [ref, active]);
+}
 
 /**
  * Triples of classifications the loading state flips through (Great / Best /
@@ -161,7 +206,10 @@ function ModalSpeechBubble({ children }: { children: React.ReactNode }) {
 function AnimatedCount({ value, instant = false }: { value: number; instant?: boolean }) {
   const [shown, setShown] = useState(instant ? value : 0);
   useEffect(() => {
-    if (instant || value <= 0) {
+    const reduceMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (instant || reduceMotion || value <= 0) {
       setShown(value);
       return;
     }
@@ -206,7 +254,10 @@ export function GameOverOverlay({
   onEvalAnimationDone,
 }: GameOverOverlayProps) {
   const [shared, setShared] = useState(false);
+  const [shareFailed, setShareFailed] = useState(false);
   const [closing, setClosing] = useState(false);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  useDialogFocusTrap(dialogRef);
   const pills = stats
     ? PILL_ORDER.filter(
         (classification) =>
@@ -264,16 +315,25 @@ export function GameOverOverlay({
       );
     }
 
-    const shuffleTimer = window.setInterval(
+    return () => {
+      for (const t of timers) window.clearTimeout(t);
+    };
+  }, [hasStats, pills.length, skipEvalAnimation]);
+
+  // Run the badge reel only while the evaluation is unresolved. Clearing it when
+  // `evaluating` flips false prevents an endless re-render loop while the modal stays open.
+  useEffect(() => {
+    if (!evaluating) return;
+    const reduceMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reduceMotion) return;
+    const id = window.setInterval(
       () => setShuffleFrame((frame) => (frame + 1) % EVAL_SHUFFLE_FRAMES.length),
       EVAL_SHUFFLE_MS
     );
-
-    return () => {
-      for (const t of timers) window.clearTimeout(t);
-      window.clearInterval(shuffleTimer);
-    };
-  }, [hasStats, pills.length, skipEvalAnimation]);
+    return () => window.clearInterval(id);
+  }, [evaluating]);
 
   const shuffleSlot = EVAL_SHUFFLE_FRAMES[shuffleFrame % EVAL_SHUFFLE_FRAMES.length]!;
 
@@ -313,9 +373,21 @@ export function GameOverOverlay({
       <DefeatCrownIcon size={36} className="pb-emblem-pop shrink-0" />
     );
 
-  const handleShare = () => {
+  const handleShare = async () => {
     if (!onShare) return;
-    onShare();
+    setShareFailed(false);
+    let result: void | boolean;
+    try {
+      result = await onShare();
+    } catch {
+      result = false;
+    }
+    if (result === false) {
+      setShareFailed(true);
+      if (shareTimerRef.current !== null) window.clearTimeout(shareTimerRef.current);
+      shareTimerRef.current = window.setTimeout(() => setShareFailed(false), 2200);
+      return;
+    }
     setShared(true);
     if (shareTimerRef.current !== null) window.clearTimeout(shareTimerRef.current);
     shareTimerRef.current = window.setTimeout(() => setShared(false), 1600);
@@ -330,6 +402,7 @@ export function GameOverOverlay({
       className={`${closing ? 'pb-backdrop-exit' : 'pb-backdrop-enter'} fixed inset-0 z-[60] flex items-center justify-center bg-black/76 p-4 md:backdrop-blur-[2px] md:absolute md:z-40`}
     >
       <div
+        ref={dialogRef}
         onPointerDown={(e) => e.stopPropagation()}
         className={`${closing ? 'pb-dialog-exit' : 'pb-dialog-enter'} relative max-h-full w-full max-w-[392px] overflow-y-auto rounded-[24px] border border-white/10 bg-[#262421] shadow-[0_24px_60px_rgba(0,0,0,0.65)]`}
       >
@@ -340,10 +413,10 @@ export function GameOverOverlay({
           <div className="flex items-center gap-0.5">
             <button
               type="button"
-              onClick={handleShare}
+              onClick={() => void handleShare()}
               disabled={!onShare}
-              aria-label={shared ? 'PGN copied' : 'Share game PGN'}
-              title={shared ? 'Copied!' : 'Share game'}
+              aria-label={shared ? 'PGN copied' : shareFailed ? 'Copy failed' : 'Share game PGN'}
+              title={shared ? 'Copied!' : shareFailed ? 'Copy failed — copy PGN from History' : 'Share game'}
               className="pb-press flex h-9 w-9 items-center justify-center rounded-[8px] text-ink-dim transition-colors hover:bg-white/[0.08] hover:text-ink disabled:opacity-30"
             >
               {shared ? <Check size={19} className="pb-chip-pop text-[#a9d874]" /> : <Share2 size={19} />}
@@ -485,6 +558,7 @@ export function GameOverOverlay({
             <button
               type="button"
               disabled={!canReview}
+              data-autofocus={canReview ? 'true' : undefined}
               onClick={onReview}
               className="pb-btn-primary inline-flex min-h-[54px] w-full items-center justify-center gap-2.5 rounded-[10px] px-5 py-3.5 text-center text-[18px] font-black leading-none tracking-[-0.015em] disabled:opacity-45"
             >
@@ -564,6 +638,8 @@ export function ResignConfirmDialog({
   const [closing, setClosing] = useState(false);
   const closeTimerRef = useRef<number | null>(null);
   const closingRef = useRef(false);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  useDialogFocusTrap(dialogRef);
 
   const requestCancel = React.useCallback(() => {
     if (closingRef.current) return;
@@ -597,6 +673,7 @@ export function ResignConfirmDialog({
       className={`${closing ? 'pb-backdrop-exit' : 'pb-backdrop-enter'} fixed inset-0 z-[60] flex items-center justify-center bg-black/76 p-4 md:backdrop-blur-[2px]`}
     >
       <div
+        ref={dialogRef}
         onPointerDown={(e) => e.stopPropagation()}
         className={`${closing ? 'pb-dialog-exit' : 'pb-dialog-enter'} w-full max-w-[368px] overflow-hidden rounded-[24px] border border-white/10 bg-[#262421] shadow-[0_24px_60px_rgba(0,0,0,0.65)]`}
       >
@@ -643,6 +720,7 @@ export function ResignConfirmDialog({
             <button
               type="button"
               autoFocus
+              data-autofocus="true"
               onClick={requestCancel}
               className="pb-btn-secondary inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-[10px] px-4 py-2.5 text-[14.5px] font-extrabold"
             >

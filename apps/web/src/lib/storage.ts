@@ -531,3 +531,139 @@ export async function deleteCustomSoundPack(): Promise<void> {
     // ignore
   }
 }
+
+/**
+ * Local-first backup format. Everything a user would miss if browser storage
+ * were cleared lives here: preferences, saved reviews, stars, puzzle/lesson progress.
+ */
+export interface BackupPayload {
+  format: 'project-brilliant-backup';
+  version: 1;
+  exportedAt: number;
+  preferences: UserPreferences;
+  playSetup: PlaySetupPrefs;
+  botStats: BotStatsMap;
+  puzzleStats: PuzzleStats;
+  lessonProgress: LessonProgressMap;
+  savedGames: StoredGameRecord[];
+}
+
+export async function buildBackup(): Promise<BackupPayload> {
+  return {
+    format: 'project-brilliant-backup',
+    version: 1,
+    exportedAt: Date.now(),
+    preferences: loadPreferences(),
+    playSetup: loadPlaySetup(),
+    botStats: loadBotStats(),
+    puzzleStats: loadPuzzleStats(),
+    lessonProgress: loadLessonProgress(),
+    savedGames: await listGameRecords(),
+  };
+}
+
+export async function replaceGameRecords(records: StoredGameRecord[]): Promise<void> {
+  if (typeof window === 'undefined') return;
+  try {
+    const db = await openDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      const store = tx.objectStore(STORE_NAME);
+      store.clear();
+      for (const record of records) store.put(record);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+  } catch {
+    try {
+      localStorage.setItem(FALLBACK_GAMES_KEY, JSON.stringify(records));
+    } catch {
+      // ignore storage quota errors
+    }
+  }
+}
+
+export async function applyBackup(raw: unknown): Promise<void> {
+  if (!raw || typeof raw !== 'object') throw new Error('Backup file is not valid JSON.');
+  const data = raw as Partial<BackupPayload>;
+  if (data.format !== 'project-brilliant-backup' || data.version !== 1) {
+    throw new Error('This is not a Project Brilliant backup file.');
+  }
+  if (data.preferences && typeof data.preferences === 'object') {
+    savePreferences({ ...DEFAULT_PREFERENCES, ...data.preferences });
+  }
+  if (data.playSetup && typeof data.playSetup === 'object') {
+    savePlaySetup({ ...DEFAULT_PLAY_SETUP, ...data.playSetup });
+  }
+  if (data.botStats && typeof data.botStats === 'object') {
+    try {
+      localStorage.setItem(BOT_STATS_KEY, JSON.stringify(data.botStats));
+    } catch {
+      // ignore storage quota errors
+    }
+  }
+  if (data.puzzleStats && typeof data.puzzleStats === 'object') {
+    savePuzzleStats({ ...DEFAULT_PUZZLE_STATS, ...data.puzzleStats });
+  }
+  if (data.lessonProgress && typeof data.lessonProgress === 'object') {
+    try {
+      localStorage.setItem(LESSON_PROGRESS_KEY, JSON.stringify(data.lessonProgress));
+    } catch {
+      // ignore storage quota errors
+    }
+  }
+  if (Array.isArray(data.savedGames)) {
+    await replaceGameRecords(data.savedGames);
+  }
+}
+
+export async function getStorageSummary(): Promise<{ games: number; bytes: number }> {
+  const games = await listGameRecords();
+  let bytes = 0;
+  if (typeof window !== 'undefined') {
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (key) bytes += (key.length + (localStorage.getItem(key)?.length ?? 0)) * 2;
+    }
+    try {
+      bytes += new Blob([JSON.stringify(games)]).size;
+    } catch {
+      bytes += JSON.stringify(games).length * 2;
+    }
+  }
+  return { games: games.length, bytes };
+}
+
+export async function clearAllLocalData(): Promise<void> {
+  if (typeof window === 'undefined') return;
+  for (const key of [
+    PREFS_KEY,
+    PIECE_DEFAULT_MIGRATION_KEY,
+    SOUND_MIGRATION_KEY,
+    FALLBACK_GAMES_KEY,
+    PLAY_SETUP_KEY,
+    BOT_STATS_KEY,
+    PUZZLE_STATS_KEY,
+    LESSON_PROGRESS_KEY,
+  ]) {
+    try {
+      localStorage.removeItem(key);
+    } catch {
+      // ignore
+    }
+  }
+  try {
+    const db = await openDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction([STORE_NAME, CUSTOM_SOUNDS_STORE], 'readwrite');
+      tx.objectStore(STORE_NAME).clear();
+      tx.objectStore(CUSTOM_SOUNDS_STORE).clear();
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+  } catch {
+    // ignore
+  }
+}
