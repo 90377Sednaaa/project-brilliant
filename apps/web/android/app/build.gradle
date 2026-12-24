@@ -19,8 +19,8 @@ android {
     defaultConfig {
         applicationId "org.projectbrilliant.app"
         minSdkVersion rootProject.ext.minSdkVersion
-        versionCode 2
-        versionName "0.2.0"
+        versionCode 3
+        versionName "0.2.1"
         ndk {
             // The app is a Capacitor WebView shell with no native ABIs of its own.
             // Pin the release native ABI filter to 64-bit ARM.
