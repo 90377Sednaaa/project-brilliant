@@ -2146,6 +2146,20 @@ export function BrilliantApp() {
                     <GameReviewCtaIcon size={25} />
                     <span>Game Review</span>
                   </button>
+                ) : isRetryActive ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPendingPromotion(null);
+                      setRetrySolved(null);
+                      setRetryChecking(false);
+                      setRetryState('idle');
+                    }}
+                    className="pb-btn-primary inline-flex h-[48px] w-full items-center justify-center gap-2 rounded-[10px] px-4 text-[16px] font-extrabold tracking-[-0.015em]"
+                  >
+                    <span>Resume</span>
+                    <NextIcon size={22} />
+                  </button>
                 ) : currentPly < game.moves.length ? (
                   <button
                     type="button"
@@ -2155,8 +2169,8 @@ export function BrilliantApp() {
                     }}
                     className="pb-btn-primary inline-flex h-[48px] w-full items-center justify-center gap-2 rounded-[10px] px-4 text-[16px] font-extrabold tracking-[-0.015em]"
                   >
-                    <NextIcon size={22} />
                     <span>Next</span>
+                    <NextIcon size={22} />
                   </button>
                 ) : (
                   <div className="flex gap-2">

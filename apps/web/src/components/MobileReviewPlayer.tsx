@@ -495,6 +495,9 @@ export function MobileReviewPlayer({
   } else if (!review) {
     primaryLabel = 'Game Review';
     primaryOnClick = onStartReview;
+  } else if (retryState === 'active' || retryState === 'wrong') {
+    primaryLabel = 'Resume';
+    primaryOnClick = onCancelRetry ?? (() => undefined);
   } else if (atEnd) {
     primaryLabel = 'Summary';
     primaryOnClick = () => setSkillsOpen(true);
@@ -742,7 +745,7 @@ export function MobileReviewPlayer({
           type="button"
           onClick={primaryOnClick}
           className={`${primaryCtaClasses} relative -mt-[2px] flex h-[46px] min-w-0 select-none items-center justify-center gap-1.5 rounded-[10px] px-2 whitespace-nowrap transition-[transform,background-color,box-shadow] duration-[85ms] [-webkit-tap-highlight-color:transparent] ${
-            primaryLabel === 'Next' ? 'text-[14px]' : 'text-[12.5px]'
+            primaryLabel === 'Next' || primaryLabel === 'Resume' ? 'text-[14px]' : 'text-[12.5px]'
           } font-extrabold leading-none`}
         >
           {reviewing ? (
@@ -751,7 +754,12 @@ export function MobileReviewPlayer({
               <span>{primaryLabel}</span>
             </>
           ) : (
-            <span>{primaryLabel}</span>
+            <>
+              <span>{primaryLabel}</span>
+              {(primaryLabel === 'Next' || primaryLabel === 'Resume') && (
+                <NextIcon size={17} />
+              )}
+            </>
           )}
         </button>
       </div>
