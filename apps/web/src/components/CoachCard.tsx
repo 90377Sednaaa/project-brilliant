@@ -5,10 +5,11 @@ import {
   CLASSIFICATION_META,
   createByokCoachProvider,
   type AnalyzedMove,
+  type EngineLine,
   type ImportedGame,
   type ParsedMove,
 } from '@project-brilliant/chess-core';
-import { Loader2, Send, Sparkles, Square, Volume2 } from 'lucide-react';
+import { GitBranch, Loader2, RotateCcw, Send, Sparkles, Square, Volume2 } from 'lucide-react';
 import { ClassificationBadge } from './ClassificationBadge';
 import { CoachAvatar, type CoachGender } from './CoachAvatar';
 import { RedoIcon } from './NavIcons';
@@ -29,6 +30,11 @@ interface CoachCardProps {
   retryChecking?: boolean;
   retrySolvedSan?: string;
   retrySolvedIsBest?: boolean;
+  inVariation?: boolean;
+  variationMovesSan?: string[];
+  variationLine?: EngineLine;
+  variationScoreLabel?: string;
+  onExitVariation?: () => void;
   onExplain?: () => void;
   onStartRetry: () => void;
   onCancelRetry: () => void;
@@ -48,7 +54,7 @@ function chipInk(hex: string): string {
   return contrastDark >= contrastWhite ? '#141311' : '#ffffff';
 }
 
-export function CoachCard({
+export const CoachCard = React.memo(function CoachCard({
   game,
   move,
   analyzed,
@@ -63,6 +69,11 @@ export function CoachCard({
   retryChecking = false,
   retrySolvedSan,
   retrySolvedIsBest = true,
+  inVariation = false,
+  variationMovesSan,
+  variationLine,
+  variationScoreLabel,
+  onExitVariation,
   onExplain,
   onStartRetry,
   onCancelRetry,
@@ -132,6 +143,64 @@ export function CoachCard({
         if (aiSeqRef.current === seq) setManualLoading(false);
       });
   };
+
+  if (inVariation) {
+    const branchMoves = variationMovesSan ?? [];
+    const replyLine = variationLine?.pvSan ?? [];
+    return (
+      <div className="pb-fade-slide-in flex items-start gap-3">
+        <CoachAvatar gender={coachGender} size={76} className="shrink-0 pt-0.5" />
+        <div className="relative min-w-0 flex-1 rounded-[12px] bg-white px-3.5 py-3 text-[#1f1e1c] shadow-sm">
+          <span
+            aria-hidden="true"
+            className="absolute -left-[6px] top-7 h-3.5 w-3.5 rotate-45 rounded-[2px] bg-white"
+          />
+          <div className="relative mb-1 flex min-w-0 flex-wrap items-center gap-1.5">
+            <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#dff3f1] text-[#0f5f5a]">
+              <GitBranch size={12} />
+            </span>
+            <span className="shrink-0 rounded-[4px] bg-[#1baca6] px-1.5 py-[1px] font-mono text-[10px] font-extrabold uppercase tracking-[0.06em] text-white">
+              What-If
+            </span>
+            {variationScoreLabel && (
+              <span className="shrink-0 rounded-[4px] bg-[#efede8] px-1.5 py-[1px] font-mono text-[11px] font-extrabold tabular-nums text-[#262421]">
+                {variationScoreLabel}
+              </span>
+            )}
+          </div>
+          <h3 className="relative text-[14.5px] font-extrabold leading-snug tracking-[-0.015em] text-[#1f1e1c]">
+            Exploring What-If
+          </h3>
+          {branchMoves.length > 0 && (
+            <p className="relative mt-0.5 truncate font-mono text-[12px] font-semibold text-[#3a3833]">
+              {branchMoves.join(' ')}
+            </p>
+          )}
+          {replyLine.length > 0 && (
+            <div className="relative mt-2 flex items-center gap-2 overflow-x-auto rounded-[7px] bg-[#f1efe9] px-2.5 py-1.5 text-[11.5px] text-[#4c4842]">
+              <span className="shrink-0 font-bold text-[#1f1e1c]">Engine line</span>
+              <span className="h-3 w-px shrink-0 bg-black/15" />
+              <span className="whitespace-nowrap font-mono tabular-nums text-[#2f2d2a]">
+                {replyLine.join(' ')}
+              </span>
+            </div>
+          )}
+          {onExitVariation && (
+            <div className="relative mt-2.5 flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={onExitVariation}
+                className="pb-press inline-flex h-8 items-center gap-1.5 rounded-[7px] bg-[#e6f3d8] px-3 text-[12px] font-extrabold text-[#365314] transition-colors hover:bg-[#d7eac2]"
+              >
+                <RotateCcw size={13} />
+                <span>Back to game</span>
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   if (!move || !analyzed) {
     const headline = reviewing
@@ -374,4 +443,4 @@ export function CoachCard({
       </div>
     </div>
   );
-}
+});

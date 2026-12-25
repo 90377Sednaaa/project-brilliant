@@ -1,7 +1,8 @@
 'use client';
 
 import React, { useEffect, useRef } from 'react';
-import { CLASSIFICATION_META, type AnalyzedMove, type Color, type ParsedMove } from '@project-brilliant/chess-core';
+import { CLASSIFICATION_META, type AnalyzedMove, type ParsedMove } from '@project-brilliant/chess-core';
+import { renderFigurineSan } from './ChessFigurine';
 import { ClassificationBadge } from './ClassificationBadge';
 
 interface MoveListProps {
@@ -10,36 +11,6 @@ interface MoveListProps {
   currentPly: number;
   onSelectPly: (ply: number) => void;
   result?: string;
-}
-
-const WHITE_FIGURINES: Record<string, string> = {
-  K: '♔',
-  Q: '♕',
-  R: '♖',
-  B: '♗',
-  N: '♘',
-};
-
-const BLACK_FIGURINES: Record<string, string> = {
-  K: '♚',
-  Q: '♛',
-  R: '♜',
-  B: '♝',
-  N: '♞',
-};
-
-function renderFigurineSan(san: string, color: Color): React.ReactNode {
-  const first = san[0];
-  if (!first || !(first in WHITE_FIGURINES)) return san;
-  const glyph = color === 'white' ? WHITE_FIGURINES[first] : BLACK_FIGURINES[first];
-  return (
-    <>
-      <span aria-hidden="true" className="mr-[2px] text-[16px] leading-none align-[-1px]">
-        {glyph}
-      </span>
-      <span>{san.slice(1)}</span>
-    </>
-  );
 }
 
 function formatElapsed(sec?: number): string {
@@ -55,7 +26,7 @@ function formatElapsed(sec?: number): string {
  * Chess.com-familiar two-column move list with figurine notation, alternating
  * dark rows, neutral active-ply highlight chip, classification badges, and elapsed-time bars.
  */
-export function MoveList({
+export const MoveList = React.memo(function MoveList({
   moves,
   analyzedByPly,
   currentPly,
@@ -247,4 +218,4 @@ export function MoveList({
       </div>
     </div>
   );
-}
+});

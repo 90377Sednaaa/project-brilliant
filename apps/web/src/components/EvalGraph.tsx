@@ -13,27 +13,70 @@ interface EvalGraphProps {
   onSelectPly: (ply: number) => void;
 }
 
-function mid(a: [number, number], b: [number, number]): [number, number] {
-  return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
-}
-
+/**
+ * Monotone cubic Hermite spline (Fritsch-Carlson): passes strictly through every
+ * data point with zero overshoot on sharp blunder spikes so key-moment dots and
+ * the active scrubber dot always sit dead-center on the curve.
+ */
 function buildSmoothLine(
   points: Array<[number, number]>,
   minY: number,
   maxY: number
 ): string {
-  if (points.length === 0) return '';
-  if (points.length === 1) return `M ${points[0]![0].toFixed(1)} ${points[0]![1].toFixed(1)}`;
+  const n = points.length;
+  if (n === 0) return '';
   const clampY = (y: number) => Math.max(minY, Math.min(maxY, y));
-  let d = `M ${points[0]![0].toFixed(1)} ${clampY(points[0]![1]).toFixed(1)}`;
-  for (let i = 1; i < points.length - 1; i++) {
-    const cur = points[i]!;
-    const next = points[i + 1]!;
-    const m = mid(cur, next);
-    d += ` Q ${cur[0].toFixed(1)} ${clampY(cur[1]).toFixed(1)} ${m[0].toFixed(1)} ${clampY(m[1]).toFixed(1)}`;
+  const ys = points.map((p) => clampY(p[1]));
+  if (n === 1) return `M ${points[0]![0].toFixed(2)} ${ys[0]!.toFixed(2)}`;
+  if (n === 2) {
+    return `M ${points[0]![0].toFixed(2)} ${ys[0]!.toFixed(2)} L ${points[1]![0].toFixed(2)} ${ys[1]!.toFixed(2)}`;
   }
-  const last = points[points.length - 1]!;
-  d += ` L ${last[0].toFixed(1)} ${clampY(last[1]).toFixed(1)}`;
+
+  const slopes: number[] = new Array(n - 1);
+  for (let i = 0; i < n - 1; i++) {
+    const dx = points[i + 1]![0] - points[i]![0];
+    slopes[i] = dx > 1e-6 ? (ys[i + 1]! - ys[i]!) / dx : 0;
+  }
+
+  const m: number[] = new Array(n);
+  m[0] = slopes[0]!;
+  m[n - 1] = slopes[n - 2]!;
+  for (let i = 1; i < n - 1; i++) {
+    const d0 = slopes[i - 1]!;
+    const d1 = slopes[i]!;
+    m[i] = d0 * d1 <= 0 ? 0 : (d0 + d1) / 2;
+  }
+
+  for (let i = 0; i < n - 1; i++) {
+    const d = slopes[i]!;
+    if (Math.abs(d) < 1e-6) {
+      m[i] = 0;
+      m[i + 1] = 0;
+    } else {
+      const a = m[i]! / d;
+      const b = m[i + 1]! / d;
+      const h = Math.hypot(a, b);
+      if (h > 3) {
+        const s = 3 / h;
+        m[i] = s * a * d;
+        m[i + 1] = s * b * d;
+      }
+    }
+  }
+
+  let d = `M ${points[0]![0].toFixed(2)} ${ys[0]!.toFixed(2)}`;
+  for (let i = 0; i < n - 1; i++) {
+    const x0 = points[i]![0];
+    const y0 = ys[i]!;
+    const x1 = points[i + 1]![0];
+    const y1 = ys[i + 1]!;
+    const dx = (x1 - x0) / 3;
+    const cp1x = x0 + dx;
+    const cp1y = clampY(y0 + m[i]! * dx);
+    const cp2x = x1 - dx;
+    const cp2y = clampY(y1 - m[i + 1]! * dx);
+    d += ` C ${cp1x.toFixed(2)} ${cp1y.toFixed(2)} ${cp2x.toFixed(2)} ${cp2y.toFixed(2)} ${x1.toFixed(2)} ${y1.toFixed(2)}`;
+  }
   return d;
 }
 
@@ -41,7 +84,7 @@ function buildSmoothLine(
  * Interactive advantage chart: white area above the midline, deep charcoal below,
  * key-moment medallions, smooth pointer-scrubbing, and a live move readout.
  */
-export function EvalGraph({ review, currentPly, onSelectPly }: EvalGraphProps) {
+export const EvalGraph = React.memo(function EvalGraph({ review, currentPly, onSelectPly }: EvalGraphProps) {
   const rawId = useId();
   const uid = rawId.replace(/[^a-zA-Z0-9_-]/g, '');
   const [hoverPly, setHoverPly] = useState<number | null>(null);
@@ -271,13 +314,8 @@ export function EvalGraph({ review, currentPly, onSelectPly }: EvalGraphProps) {
           );
         })}
 
-        {/* Active ply scrubber line + dot */}
-        <g
-          style={{
-            transform: `translateX(${activeX}px)`,
-            transition: scrubbingRef.current ? 'none' : 'transform 130ms cubic-bezier(0.2, 0.8, 0.2, 1)',
-          }}
-        >
+        {/* Active ply scrubber line + dot (native SVG viewBox coordinates for exact alignment) */}
+        <g transform={`translate(${activeX.toFixed(2)} 0)`}>
           <line
             x1={0}
             y1={PAD_Y - 5}
@@ -293,4 +331,4 @@ export function EvalGraph({ review, currentPly, onSelectPly }: EvalGraphProps) {
       </svg>
     </div>
   );
-}
+});

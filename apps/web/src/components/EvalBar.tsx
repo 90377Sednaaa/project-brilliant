@@ -21,7 +21,7 @@ interface EvalBarProps {
  * Animated vertical white-and-charcoal Stockfish Evaluation Bar that flips cleanly
  * with board orientation. Pure neutral contrast with zero cyan seam or glow.
  */
-export function EvalBar({
+export const EvalBar = React.memo(function EvalBar({
   score,
   orientation,
   isAnalyzing = false,
@@ -87,16 +87,16 @@ export function EvalBar({
       />
 
       <div
-        key={`${labelOnTop ? 'top' : 'bot'}-${whiteAhead ? 'w' : 'b'}`}
+        key={`${labelOnTop ? 'top' : 'bot'}-${whiteAhead ? 'w' : 'b'}-${score.type}`}
         className={`pb-score-flip absolute inset-x-0 z-10 flex justify-center px-0.5 font-mono text-[10px] font-extrabold leading-none tabular-nums tracking-[-0.04em] transition-colors duration-200 ${
           labelOnTop ? 'top-1.5' : 'bottom-1.5'
         } ${labelDarkText ? 'text-[#262421]' : 'text-[#f0eee9]'}`}
       >
-        <span key={label} className="pb-score-flip">{label}</span>
+        <span>{label}</span>
       </div>
     </div>
   );
-}
+});
 
 interface HorizontalEvalBarProps {
   score: EngineScore;
@@ -114,7 +114,7 @@ interface HorizontalEvalBarProps {
  * Compact horizontal Stockfish evaluation bar for mobile/tablet layouts.
  * Pure dark charcoal & crisp white with zero cyan seam.
  */
-export function HorizontalEvalBar({
+export const HorizontalEvalBar = React.memo(function HorizontalEvalBar({
   score,
   isAnalyzing = false,
   hasEval = true,
@@ -143,7 +143,7 @@ export function HorizontalEvalBar({
           style={{ transform: `scaleX(${whitePct / 100})` }}
         />
         <span
-          key={`${label}-${whiteAhead ? 'w' : 'b'}`}
+          key={`${whiteAhead ? 'w' : 'b'}-${score.type}`}
           className={`pb-score-flip pointer-events-none absolute top-1/2 z-10 -translate-y-1/2 font-mono text-[11px] font-extrabold leading-none tabular-nums tracking-[-0.02em] ${
             whiteAhead ? 'right-2 text-[#1f1e1c]' : 'left-2 text-[#f0eee9]'
           }`}
@@ -170,7 +170,7 @@ export function HorizontalEvalBar({
           Stockfish 19 Lite
         </span>
         <span
-          key={label}
+          key={`${whiteAhead ? 'w' : 'b'}-${score.type}`}
           className="pb-score-flip font-mono text-[12px] font-bold leading-none tabular-nums tracking-[-0.02em] text-ink"
         >
           {label}
@@ -184,4 +184,4 @@ export function HorizontalEvalBar({
       </div>
     </div>
   );
-}
+});

@@ -16,8 +16,44 @@ import {
 } from '@project-brilliant/chess-core';
 import { BoardArrowOverlay, type CustomBoardArrow } from './BoardArrowOverlay';
 import { ClassificationBadge } from './ClassificationBadge';
+import { usePrefersReducedMotion } from '@/lib/use-reduced-motion';
 
 export type BoardArrow = CustomBoardArrow;
+
+export interface BoardKingBadge {
+  square: string;
+  kind: 'win' | 'loss' | 'draw';
+}
+
+/** Locate the algebraic square (e.g. "e1") of the given side's king in a FEN. */
+export function findKingSquare(fen: string, color: Color): string | null {
+  const board = fen.split(' ')[0] ?? '';
+  const target = color === 'white' ? 'K' : 'k';
+  const ranks = board.split('/');
+  for (let r = 0; r < ranks.length; r++) {
+    const row = ranks[r] ?? '';
+    let col = 0;
+    for (const ch of row) {
+      if (ch >= '1' && ch <= '8') {
+        col += Number(ch);
+      } else {
+        if (ch === target) {
+          const rank = 8 - r;
+          return `${String.fromCharCode(97 + col)}${rank}`;
+        }
+        col++;
+      }
+    }
+  }
+  return null;
+}
+
+/** Map the user's move-animation preference to Chessground duration (ms). */
+export function moveSpeedToDurationMs(speed?: 'instant' | 'fast' | 'normal'): number {
+  if (speed === 'instant') return 0;
+  if (speed === 'fast') return 110;
+  return 170;
+}
 
 interface BoardAnnotations {
   highlights: string[];
@@ -48,6 +84,10 @@ interface ChessBoardStageProps {
   lastMove?: [string, string];
   checkColor?: Color | false;
   badge?: { square: string; classification: MoveClassification };
+  /** End-of-game medallions rendered on top-right of the king squares. */
+  kingBadges?: BoardKingBadge[];
+  /** Piece slide animation duration in ms (0 disables; automatically 0 under prefers-reduced-motion). */
+  animationDurationMs?: number;
   arrows?: CustomBoardArrow[];
   /** Hue (0–359) for the best-move arrow. */
   arrowHue?: number;
@@ -73,6 +113,50 @@ interface ChessBoardStageProps {
 
 /** Wait for the opponent's 170ms move animation to settle before playing a queued premove. */
 const PREMOVE_PLAY_DELAY_MS = 190;
+
+const ROLE_TO_PIECE_CODE: Record<string, string> = {
+  pawn: 'P',
+  knight: 'N',
+  bishop: 'B',
+  rook: 'R',
+  queen: 'Q',
+  king: 'K',
+};
+
+const BRILLIANT_SPARKS = [
+  { dx: 0, dy: -56, delay: 0, size: 11, color: '#56e3dc', star: true },
+  { dx: 42, dy: -42, delay: 25, size: 9, color: '#ffffff', star: false },
+  { dx: 58, dy: 0, delay: 10, size: 10, color: '#1baca6', star: true },
+  { dx: 40, dy: 42, delay: 40, size: 8, color: '#56e3dc', star: false },
+  { dx: 0, dy: 56, delay: 15, size: 10, color: '#ffffff', star: true },
+  { dx: -42, dy: 40, delay: 45, size: 8, color: '#1baca6', star: false },
+  { dx: -58, dy: 0, delay: 20, size: 11, color: '#56e3dc', star: true },
+  { dx: -40, dy: -42, delay: 35, size: 9, color: '#ffffff', star: false },
+] as const;
+
+interface PeekDragState {
+  pointerId: number;
+  orig: string;
+  pieceUrl: string;
+  rotated: boolean;
+  origX: number;
+  origY: number;
+  x: number;
+  y: number;
+  size: number;
+  snapping: boolean;
+}
+
+function findChessgroundPieceEl(boardEl: HTMLElement | null | undefined, key: string): HTMLElement | null {
+  if (!boardEl) return null;
+  let el = boardEl.firstChild;
+  while (el) {
+    const htmlEl = el as HTMLElement & { cgKey?: string };
+    if (htmlEl.cgKey === key && htmlEl.tagName === 'PIECE') return htmlEl;
+    el = el.nextSibling;
+  }
+  return null;
+}
 
 function squareToPercentPosition(
   square: string,
@@ -111,6 +195,8 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
   lastMove,
   checkColor = false,
   badge,
+  kingBadges = [],
+  animationDurationMs = 170,
   arrows = [],
   arrowHue,
   arrowOpacity,
@@ -128,6 +214,10 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const hostRef = useRef<HTMLDivElement | null>(null);
   const apiRef = useRef<Api | null>(null);
+  const cgContainerRef = useRef<HTMLElement | null>(null);
+  const boardRectRef = useRef<DOMRect | null>(null);
+  const reducedMotion = usePrefersReducedMotion();
+  const effectiveAnimMs = reducedMotion ? 0 : Math.max(0, Math.round(animationDurationMs));
   const onMoveRef = useRef(onMove);
   onMoveRef.current = onMove;
   const onPremoveChangeRef = useRef(onPremoveChange);
@@ -152,6 +242,25 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
   const annotationDragRef = useRef<AnnotationDrag | null>(null);
   // Whitish target-tile tint under the pointer while dragging or aiming a piece.
   const [dropHoverSquare, setDropHoverSquare] = useState<string | null>(null);
+  // Visual-only drag/hold animation for opponent or locked pieces (snaps back on release).
+  const [peekDrag, setPeekDrag] = useState<PeekDragState | null>(null);
+  const peekDragRef = useRef<PeekDragState | null>(null);
+  const peekElRef = useRef<HTMLImageElement | null>(null);
+  const peekHiddenElRef = useRef<HTMLElement | null>(null);
+  const peekSnapTimerRef = useRef<number | null>(null);
+
+  const clearPeekDrag = React.useCallback(() => {
+    if (peekSnapTimerRef.current !== null) {
+      window.clearTimeout(peekSnapTimerRef.current);
+      peekSnapTimerRef.current = null;
+    }
+    if (peekHiddenElRef.current) {
+      peekHiddenElRef.current.style.opacity = '';
+      peekHiddenElRef.current = null;
+    }
+    peekDragRef.current = null;
+    setPeekDrag(null);
+  }, []);
 
   const theme = BOARD_THEME_MAP[boardThemeId] ?? BOARD_THEME_MAP['classic-green'];
 
@@ -188,7 +297,7 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
       fen,
       orientation,
       coordinates: true,
-      animation: { enabled: true, duration: 170 },
+      animation: { enabled: effectiveAnimMs > 0, duration: effectiveAnimMs },
       highlight: { lastMove: true, check: true },
       // Right-click annotations are rendered by BoardArrowOverlay so knight
       // arrows bend in an L and follow the user's arrow hue. Disable
@@ -288,9 +397,11 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
       // Skip while an ancestor transform is active so the overlay box stays unscaled.
       if (Math.abs(wrap.clientWidth - wrap.getBoundingClientRect().width) > 0.5) return;
       const target = getBoardEl();
+      cgContainerRef.current = target;
       const wrapRect = wrap.getBoundingClientRect();
       const rect = target.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return;
+      boardRectRef.current = rect;
       const next = {
         left: rect.left - wrapRect.left,
         top: rect.top - wrapRect.top,
@@ -342,6 +453,7 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
     }
     window.addEventListener('resize', schedule);
     window.addEventListener('orientationchange', schedule);
+    window.addEventListener('scroll', measure, { passive: true });
     window.visualViewport?.addEventListener('resize', schedule);
     return () => {
       cancelAnimationFrame(raf);
@@ -352,6 +464,7 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
       ro?.disconnect();
       window.removeEventListener('resize', schedule);
       window.removeEventListener('orientationchange', schedule);
+      window.removeEventListener('scroll', measure);
       window.visualViewport?.removeEventListener('resize', schedule);
     };
   }, []);
@@ -376,6 +489,7 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
       turnColor,
       lastMove: lastMoveFrom && lastMoveTo ? ([lastMoveFrom, lastMoveTo] as Key[]) : undefined,
       check: checkColor || false,
+      animation: { enabled: effectiveAnimMs > 0, duration: effectiveAnimMs },
       movable: {
         free: false,
         color: interactive ? (movableColor ?? turnColor) : undefined,
@@ -427,6 +541,7 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
     movableColor,
     dests,
     canPremove,
+    effectiveAnimMs,
     syncKey,
     premoveResetKey,
   ]);
@@ -465,7 +580,61 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
     setDraftAnnotation(null);
     annotationDragRef.current = null;
     setDropHoverSquare(null);
-  }, [fen]);
+    clearPeekDrag();
+  }, [fen, orientation, pieceSetId, clearPeekDrag]);
+
+  useEffect(() => () => clearPeekDrag(), [clearPeekDrag]);
+
+  // Track pointer movement and smooth snap-back for non-movable piece peek/hold drag.
+  useEffect(() => {
+    if (!peekDrag || peekDrag.snapping) return;
+
+    const onMove = (e: PointerEvent) => {
+      const cur = peekDragRef.current;
+      if (!cur || cur.snapping || cur.pointerId !== e.pointerId) return;
+      const rect = boardRectRef.current;
+      if (!rect || rect.width <= 0) return;
+      const sq = cur.size;
+      const pad = sq * 0.35;
+      const nextX = Math.max(-pad, Math.min(rect.width - sq + pad, e.clientX - rect.left - sq / 2));
+      const nextY = Math.max(-pad, Math.min(rect.height - sq + pad, e.clientY - rect.top - sq / 2));
+      cur.x = nextX;
+      cur.y = nextY;
+      const img = peekElRef.current;
+      if (img) {
+        img.style.transform = `translate3d(${nextX}px, ${nextY}px, 0) scale(1.12)${cur.rotated ? ' rotate(180deg)' : ''}`;
+      }
+    };
+
+    const finish = (e: PointerEvent) => {
+      const cur = peekDragRef.current;
+      if (!cur || cur.snapping || cur.pointerId !== e.pointerId) return;
+      if (reducedMotion) {
+        clearPeekDrag();
+        return;
+      }
+      cur.snapping = true;
+      setPeekDrag({ ...cur, snapping: true });
+      const img = peekElRef.current;
+      if (img) {
+        img.style.transition = 'transform 140ms cubic-bezier(0.2, 0.9, 0.3, 1), filter 140ms ease';
+        img.style.transform = `translate3d(${cur.origX}px, ${cur.origY}px, 0) scale(1)${cur.rotated ? ' rotate(180deg)' : ''}`;
+        img.style.filter = 'none';
+      }
+      peekSnapTimerRef.current = window.setTimeout(() => {
+        clearPeekDrag();
+      }, 145);
+    };
+
+    window.addEventListener('pointermove', onMove, { passive: true });
+    window.addEventListener('pointerup', finish);
+    window.addEventListener('pointercancel', finish);
+    return () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', finish);
+      window.removeEventListener('pointercancel', finish);
+    };
+  }, [peekDrag, reducedMotion, clearPeekDrag]);
 
   useEffect(() => {
     if (!interactive) setDropHoverSquare(null);
@@ -496,15 +665,24 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [annotations.highlights.length, annotations.arrows.length]);
 
-  const squareFromPoint = (clientX: number, clientY: number): string | null => {
+  const refreshBoardRect = () => {
     const host = hostRef.current;
     if (!host) return null;
     const target =
-      (host.querySelector('cg-container') as HTMLElement | null) ??
-      (host.querySelector('cg-board') as HTMLElement | null) ??
-      host;
+      cgContainerRef.current && cgContainerRef.current.isConnected
+        ? cgContainerRef.current
+        : (host.querySelector('cg-container') as HTMLElement | null) ??
+          (host.querySelector('cg-board') as HTMLElement | null) ??
+          host;
+    cgContainerRef.current = target;
     const rect = target.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return null;
+    if (rect.width > 0 && rect.height > 0) boardRectRef.current = rect;
+    return rect;
+  };
+
+  const squareFromPoint = (clientX: number, clientY: number): string | null => {
+    const rect = boardRectRef.current ?? refreshBoardRect();
+    if (!rect || rect.width <= 0 || rect.height <= 0) return null;
     const relX = clientX - rect.left;
     const relY = clientY - rect.top;
     if (relX < 0 || relY < 0 || relX >= rect.width || relY >= rect.height) return null;
@@ -516,10 +694,74 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    const rect = refreshBoardRect();
     // A normal left click clears temporary annotations, like a standard board.
     if (e.button === 0) {
       if (annotations.highlights.length > 0 || annotations.arrows.length > 0) {
         setAnnotations(EMPTY_ANNOTATIONS);
+      }
+      // Visual-only drag/hold feedback when grabbing a piece that cannot currently be moved
+      // (opponent piece, bot turn, or locked board). Never interferes with real moves or premoves.
+      const api = apiRef.current;
+      if (api && rect && rect.width > 0) {
+        const orig = squareFromPoint(e.clientX, e.clientY);
+        if (orig) {
+          const piece = api.state.pieces.get(orig as Key);
+          if (piece) {
+            const sel = api.state.selected;
+            const isClickCapture = Boolean(sel && interactive && dests?.get(sel)?.includes(orig));
+            const isClickPremove = Boolean(
+              sel &&
+                canPremove &&
+                api.state.pieces.get(sel)?.color === movableColor &&
+                sel !== orig
+            );
+            const turnColor: Color = fen.split(' ')[1] === 'b' ? 'black' : 'white';
+            const activeMovable = interactive ? (movableColor ?? turnColor) : undefined;
+            const cgWillDrag = Boolean(
+              interactive &&
+                (activeMovable === 'both' ||
+                  (activeMovable === piece.color && (turnColor === piece.color || canPremove)))
+            );
+            if (!isClickCapture && !isClickPremove && !cgWillDrag) {
+              clearPeekDrag();
+              const pieceCode = `${piece.color === 'white' ? 'w' : 'b'}${ROLE_TO_PIECE_CODE[piece.role] ?? 'P'}`;
+              const file = orig.charCodeAt(0) - 97;
+              const rank = Number(orig[1]) - 1;
+              const col = orientation === 'white' ? file : 7 - file;
+              const row = orientation === 'white' ? 7 - rank : rank;
+              const sq = rect.width / 8;
+              const origX = col * sq;
+              const origY = row * sq;
+              const curX = e.clientX - rect.left - sq / 2;
+              const curY = e.clientY - rect.top - sq / 2;
+              const rotated = Boolean(
+                tabletopMirrored &&
+                  ((orientation === 'white' && piece.color === 'black') ||
+                    (orientation === 'black' && piece.color === 'white'))
+              );
+              const hiddenEl = findChessgroundPieceEl(api.state.dom.elements.board, orig);
+              if (hiddenEl) {
+                hiddenEl.style.opacity = '0';
+                peekHiddenElRef.current = hiddenEl;
+              }
+              const nextState: PeekDragState = {
+                pointerId: e.pointerId,
+                orig,
+                pieceUrl: getPieceAssetUrl(pieceSetId, pieceCode),
+                rotated,
+                origX,
+                origY,
+                x: curX,
+                y: curY,
+                size: sq,
+                snapping: false,
+              };
+              peekDragRef.current = nextState;
+              setPeekDrag(nextState);
+            }
+          }
+        }
       }
       return;
     }
@@ -590,7 +832,7 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
           ...prev,
           arrows: exists
             ? prev.arrows.filter((a) => !(a.orig === orig && a.dest === hover))
-            : [...prev.arrows, { orig, dest: hover, brush: 'best' }],
+            : [...prev.arrows, { orig, dest: hover, brush: 'best', isDraft: true }],
         };
       });
       return;
@@ -614,7 +856,7 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
   const renderedArrows = useMemo<CustomBoardArrow[]>(() => {
     const draft =
       draftAnnotation && draftAnnotation.dest
-        ? [{ orig: draftAnnotation.orig, dest: draftAnnotation.dest, brush: 'best' as const }]
+        ? [{ orig: draftAnnotation.orig, dest: draftAnnotation.dest, brush: 'best' as const, isDraft: true }]
         : [];
     const seen = new Set<string>();
     const out: CustomBoardArrow[] = [];
@@ -656,6 +898,8 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
       onPointerLeave={() => setDropHoverSquare(null)}
       onContextMenu={(e) => e.preventDefault()}
       className={`pb-board-wrap pb-board-shell relative aspect-square w-full h-full select-none${
+        peekDrag && !peekDrag.snapping ? ' cursor-grabbing touch-none' : ''
+      }${
         tabletopMirrored
           ? orientation === 'black'
             ? ' pb-tabletop-mirrored pb-tabletop-flip-white'
@@ -685,22 +929,194 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
             dropTarget={dropHoverSquare}
           />
 
-          {badge && badgePos && (
-            <div
-              key={`${badge.square}-${badge.classification}-${orientation}`}
-              data-move-badge="true"
+          {peekDrag && (
+            <img
+              ref={peekElRef}
+              src={peekDrag.pieceUrl}
+              alt=""
+              aria-hidden="true"
+              draggable={false}
               style={{
-                left: badgePos.left,
-                top: badgePos.top,
-                transform: `translate(${badgePos.translateX}, ${badgePos.translateY})`, 
+                width: peekDrag.size,
+                height: peekDrag.size,
+                transform: `translate3d(${peekDrag.snapping ? peekDrag.origX : peekDrag.x}px, ${
+                  peekDrag.snapping ? peekDrag.origY : peekDrag.y
+                }px, 0) scale(${peekDrag.snapping ? 1 : 1.12})${peekDrag.rotated ? ' rotate(180deg)' : ''}`,
+                filter: peekDrag.snapping ? 'none' : 'drop-shadow(0 8px 14px rgba(0,0,0,0.38))',
               }}
-              className="pointer-events-none absolute z-20 leading-none"
-            >
-              <div className="pb-badge-pop flex">
-                <ClassificationBadge classification={badge.classification} sizePx={badgeSizePx} />
-              </div>
-            </div>
+              className="pointer-events-none absolute left-0 top-0 z-30 select-none will-change-transform"
+            />
           )}
+
+          {badge && badgePos && (() => {
+            const isBrilliant = badge.classification === 'brilliant';
+            const bFile = badge.square.charCodeAt(0) - 97;
+            const bRank = Number(badge.square[1]) - 1;
+            const bCol = orientation === 'white' ? bFile : 7 - bFile;
+            const bRow = orientation === 'white' ? 7 - bRank : bRank;
+            return (
+              <>
+                {isBrilliant && (
+                  <>
+                    {/* Crisp flat cyan tile flash directly over the destination square */}
+                    <div
+                      key={`flash-${badge.square}-${orientation}`}
+                      aria-hidden="true"
+                      style={{
+                        left: `${bCol * 12.5}%`,
+                        top: `${bRow * 12.5}%`,
+                        width: '12.5%',
+                        height: '12.5%',
+                      }}
+                      className="pb-brilliant-flash pointer-events-none absolute z-[18]"
+                    />
+                    {/* Twin staggered cyan shockwave rings */}
+                    <div
+                      key={`ring1-${badge.square}-${orientation}`}
+                      aria-hidden="true"
+                      style={{
+                        left: `${(bCol + 0.5) * 12.5}%`,
+                        top: `${(bRow + 0.5) * 12.5}%`,
+                        width: '12.5%',
+                        height: '12.5%',
+                      }}
+                      className="pb-brilliant-ring pointer-events-none absolute z-[19] rounded-full border-[3px] border-[#1baca6]"
+                    />
+                    <div
+                      key={`ring2-${badge.square}-${orientation}`}
+                      aria-hidden="true"
+                      style={{
+                        left: `${(bCol + 0.5) * 12.5}%`,
+                        top: `${(bRow + 0.5) * 12.5}%`,
+                        width: '12.5%',
+                        height: '12.5%',
+                      }}
+                      className="pb-brilliant-ring-2 pointer-events-none absolute z-[19] rounded-full border-[2px] border-[#56e3dc]"
+                    />
+                    {/* 8-ray flat-2D geometric starburst particles */}
+                    <div
+                      key={`burst-${badge.square}-${orientation}`}
+                      aria-hidden="true"
+                      style={{
+                        left: `${(bCol + 0.5) * 12.5}%`,
+                        top: `${(bRow + 0.5) * 12.5}%`,
+                      }}
+                      className="pointer-events-none absolute z-[21]"
+                    >
+                      {BRILLIANT_SPARKS.map((sp, i) => (
+                        <svg
+                          key={i}
+                          width={sp.size}
+                          height={sp.size}
+                          viewBox="0 0 12 12"
+                          fill="none"
+                          aria-hidden="true"
+                          style={
+                            {
+                              '--pb-sx': `${Math.round((sp.dx / 100) * Math.max(40, squarePx))}px`,
+                              '--pb-sy': `${Math.round((sp.dy / 100) * Math.max(40, squarePx))}px`,
+                              '--pb-sdelay': `${sp.delay}ms`,
+                              marginLeft: -sp.size / 2,
+                              marginTop: -sp.size / 2,
+                            } as React.CSSProperties
+                          }
+                          className="pb-brilliant-spark absolute left-0 top-0"
+                        >
+                          {sp.star ? (
+                            <path
+                              d="M6 0.5L7.4 4.6L11.5 6L7.4 7.4L6 11.5L4.6 7.4L0.5 6L4.6 4.6Z"
+                              fill={sp.color}
+                            />
+                          ) : (
+                            <path d="M6 1.2L10.8 6L6 10.8L1.2 6Z" fill={sp.color} />
+                          )}
+                        </svg>
+                      ))}
+                    </div>
+                  </>
+                )}
+                <div
+                  key={`${badge.square}-${badge.classification}-${orientation}`}
+                  data-move-badge="true"
+                  style={{
+                    left: badgePos.left,
+                    top: badgePos.top,
+                    transform: `translate(${badgePos.translateX}, ${badgePos.translateY})`,
+                  }}
+                  className="pointer-events-none absolute z-20 leading-none"
+                >
+                  <div className={isBrilliant ? 'pb-brilliant-badge-pop relative flex' : 'pb-badge-pop flex'}>
+                    <ClassificationBadge classification={badge.classification} sizePx={badgeSizePx} onBoard />
+                    {isBrilliant && (
+                      <>
+                        <svg
+                          width="12"
+                          height="12"
+                          viewBox="0 0 12 12"
+                          fill="none"
+                          aria-hidden="true"
+                          style={{ '--pb-sdelay': '120ms' } as React.CSSProperties}
+                          className="pb-brilliant-twinkle pointer-events-none absolute -right-1.5 -top-1.5"
+                        >
+                          <path d="M6 0.5L7.4 4.6L11.5 6L7.4 7.4L6 11.5L4.6 7.4L0.5 6L4.6 4.6Z" fill="#ffffff" />
+                        </svg>
+                        <svg
+                          width="9"
+                          height="9"
+                          viewBox="0 0 12 12"
+                          fill="none"
+                          aria-hidden="true"
+                          style={{ '--pb-sdelay': '260ms' } as React.CSSProperties}
+                          className="pb-brilliant-twinkle pointer-events-none absolute -bottom-1 -left-1"
+                        >
+                          <path d="M6 0.5L7.4 4.6L11.5 6L7.4 7.4L6 11.5L4.6 7.4L0.5 6L4.6 4.6Z" fill="#56e3dc" />
+                        </svg>
+                      </>
+                    )}
+                  </div>
+                </div>
+              </>
+            );
+          })()}
+
+          {kingBadges.map((kb) => {
+            const kbPos = squareToPercentPosition(kb.square, orientation);
+            if (!kbPos) return null;
+            const bg = kb.kind === 'win' ? '#81b64c' : kb.kind === 'loss' ? '#ca3431' : '#6b6862';
+            const symbol = kb.kind === 'win' ? (
+              <svg viewBox="0 0 24 24" className="h-[62%] w-[62%]" fill="#ffffff" aria-hidden="true">
+                <path d="M4 17.5L5.8 7.8L9.9 11.4L12 6.2L14.1 11.4L18.2 7.8L20 17.5H4ZM5 19H19V20.8H5V19Z" />
+              </svg>
+            ) : kb.kind === 'loss' ? (
+              <span className="font-mono font-black leading-none text-white" style={{ fontSize: Math.max(11, Math.round(badgeSizePx * 0.58)) }}>
+                #
+              </span>
+            ) : (
+              <span className="font-mono font-black leading-none text-white" style={{ fontSize: Math.max(11, Math.round(badgeSizePx * 0.56)) }}>
+                ½
+              </span>
+            );
+            return (
+              <div
+                key={`king-${kb.square}-${kb.kind}-${orientation}`}
+                data-king-badge={kb.kind}
+                style={{
+                  left: kbPos.left,
+                  top: kbPos.top,
+                  transform: `translate(${kbPos.translateX}, ${kbPos.translateY})`,
+                }}
+                className="pointer-events-none absolute z-20 leading-none"
+              >
+                <div
+                  className="pb-badge-pop flex items-center justify-center rounded-full"
+                  style={{ width: badgeSizePx, height: badgeSizePx, backgroundColor: bg }}
+                  aria-label={kb.kind === 'win' ? 'Winning king' : kb.kind === 'loss' ? 'Defeated king' : 'Drawn game'}
+                >
+                  {symbol}
+                </div>
+              </div>
+            );
+          })}
         </div>
       )}
     </div>

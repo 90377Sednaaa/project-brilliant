@@ -54,7 +54,7 @@ import { DEFAULT_TIME_CONTROL, TIME_CONTROL_PRESETS, TimeControlIcon, type TimeC
 import { TimeControlPicker } from './TimeControlPicker';
 import { BotStars } from './BotStars';
 import { BrilliantLogo } from './BrilliantLogo';
-import { ChessBoardStage } from './ChessBoardStage';
+import { ChessBoardStage, findKingSquare, moveSpeedToDurationMs, type BoardKingBadge } from './ChessBoardStage';
 import { ClassificationBadge } from './ClassificationBadge';
 import { CoachAvatar } from './CoachAvatar';
 import { osTts, resolveCoachGender } from '@/lib/tts-engine';
@@ -192,7 +192,7 @@ function buildPgn(snap: GameSessionSnapshot, meta: PgnMeta): string {
     tokens.push(m.san);
   }
   const result =
-    snap.status === 'checkmate' || snap.status === 'resigned'
+    snap.status === 'checkmate' || snap.status === 'resigned' || snap.status === 'timeout'
       ? snap.winner === 'white'
         ? '1-0'
         : '0-1'
@@ -276,8 +276,7 @@ function buildGameOverSummary(
   if (
     snap.status === 'active' ||
     snap.status === 'waiting' ||
-    snap.status === 'aborted' ||
-    snap.status === 'timeout'
+    snap.status === 'aborted'
   ) {
     return null;
   }
@@ -302,23 +301,28 @@ function buildGameOverSummary(
     };
   }
   const resigned = snap.status === 'resigned';
-  const reason = resigned ? 'By Resignation' : 'By Checkmate';
+  const timedOut = snap.status === 'timeout';
+  const reason = timedOut ? 'On Time' : resigned ? 'By Resignation' : 'By Checkmate';
   if (isBotPlaying) {
     const humanWon = snap.winner === humanColor;
     if (humanWon) {
       return {
         title: 'You Won!',
         reason,
-        tip: resigned
-          ? `${botName} resigned. Great pressure — review the game to see your best moves.`
-          : `Checkmate! You beat ${botName}. Review the game to relive your best moves.`,
+        tip: timedOut
+          ? `${botName} ran out of time. Nice time management — review the game to check key moments.`
+          : resigned
+            ? `${botName} resigned. Great pressure — review the game to see your best moves.`
+            : `Checkmate! You beat ${botName}. Review the game to relive your best moves.`,
         tone: 'win',
       };
     }
     return {
-      title: resigned ? 'You Resigned' : 'You Lost',
+      title: resigned ? 'You Resigned' : timedOut ? 'Time Expired' : 'You Lost',
       reason,
-      tip: `Tough one against ${botName}. Review the game to spot where things slipped, then come back stronger.`,
+      tip: timedOut
+        ? `Your clock ran out against ${botName}. Try a longer time control or review to spot faster plans.`
+        : `Tough one against ${botName}. Review the game to spot where things slipped, then come back stronger.`,
       tone: 'loss',
     };
   }
@@ -540,6 +544,8 @@ export function LocalPlayWorkspace({
   const hintEngineRef = useRef<StockfishWasmEngine | null>(null);
   const hintAbortRef = useRef<AbortController | null>(null);
   const hintTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lowTimePlayedRef = useRef<{ white: boolean; black: boolean }>({ white: false, black: false });
+  const flaggedGameIdRef = useRef<string | null>(null);
   const undoingRef = useRef(false);
   const moveBtnRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const moveListRef = useRef<HTMLDivElement | null>(null);
@@ -632,6 +638,8 @@ export function LocalPlayWorkspace({
     setResignOpen(false);
     setPremove(null);
     setPremoveResetKey((n) => n + 1);
+    lowTimePlayedRef.current = { white: false, black: false };
+    flaggedGameIdRef.current = null;
     prevEvalByPlyRef.current = new Map();
     swungPlyRef.current = -1;
   };
@@ -738,6 +746,8 @@ export function LocalPlayWorkspace({
       if (isBotSelect || snap.moves.length === 0) {
         setWhiteClock(preset.initialSec);
         setBlackClock(preset.initialSec);
+        lowTimePlayedRef.current = { white: false, black: false };
+        flaggedGameIdRef.current = null;
       }
     },
     [isBotSelect, snap.moves.length]
@@ -759,18 +769,35 @@ export function LocalPlayWorkspace({
     const scheduleNext = () => {
       if (cancelled) return;
       const cur = activeClockRef.current;
+      if (cur <= 0) {
+        if (flaggedGameIdRef.current !== snap.id) {
+          flaggedGameIdRef.current = snap.id;
+          void sessionRef.current?.flag(snap.turn);
+        }
+        return;
+      }
       const delay = cur <= 20.5 ? 100 : Math.min(1000, Math.max(100, (cur - 20) * 1000));
       timer = window.setTimeout(() => {
         if (cancelled) return;
         const now = performance.now();
         const elapsed = Math.max(0, (now - lastTick) / 1000);
         lastTick = now;
-        const setClock = snap.turn === 'white' ? setWhiteClock : setBlackClock;
-        setClock((c) => {
-          const next = Math.max(0, Math.round((c - elapsed) * 10) / 10);
-          activeClockRef.current = next;
-          return next;
-        });
+        const side = snap.turn;
+        const next = Math.max(0, Math.round((activeClockRef.current - elapsed) * 10) / 10);
+        activeClockRef.current = next;
+        const setClock = side === 'white' ? setWhiteClock : setBlackClock;
+        setClock(next);
+        if (next > 0 && next <= 10 && !lowTimePlayedRef.current[side]) {
+          lowTimePlayedRef.current[side] = true;
+          void audioEngine.play('LowTime');
+        }
+        if (next <= 0) {
+          if (flaggedGameIdRef.current !== snap.id) {
+            flaggedGameIdRef.current = snap.id;
+            void sessionRef.current?.flag(side);
+          }
+          return;
+        }
         scheduleNext();
       }, delay);
     };
@@ -780,7 +807,7 @@ export function LocalPlayWorkspace({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [isBotSelect, timeControl.unlimited, snap.status, snap.turn, snap.moves.length]);
+  }, [isBotSelect, timeControl.unlimited, snap.id, snap.status, snap.turn, snap.moves.length]);
 
   // Play acoustic sounds & trigger reactive bot banter on every new move (human or bot).
   useEffect(() => {
@@ -835,6 +862,7 @@ export function LocalPlayWorkspace({
     if (
       snap.status !== 'checkmate' &&
       snap.status !== 'resigned' &&
+      snap.status !== 'timeout' &&
       snap.status !== 'stalemate' &&
       snap.status !== 'draw'
     ) {
@@ -843,6 +871,12 @@ export function LocalPlayWorkspace({
     if (snap.moves.length === 0) return;
     if (recordedGameIdRef.current === snap.id) return;
     recordedGameIdRef.current = snap.id;
+
+    if (snap.status === 'timeout') {
+      void audioEngine.play(
+        isBotPlaying && snap.winner !== humanColor ? 'Defeat' : 'Victory'
+      );
+    }
 
     if (isBotPlaying) {
       let result: BotResult;
@@ -1083,6 +1117,14 @@ export function LocalPlayWorkspace({
     }
   };
 
+  const handleMoveRef = useRef<(orig: string, dest: string, meta?: { premove: boolean }) => void>(() => {});
+  const stableHandleMove = useCallback(
+    (orig: string, dest: string, meta?: { premove: boolean }) => {
+      handleMoveRef.current(orig, dest, meta);
+    },
+    []
+  );
+
   const handleMove = (orig: string, dest: string, meta?: { premove: boolean }) => {
     if (isBotSelect) {
       if (playAs !== 'white') return;
@@ -1130,6 +1172,7 @@ export function LocalPlayWorkspace({
     }
     void submitBoardMove(orig, dest, undefined, isPremove);
   };
+  handleMoveRef.current = handleMove;
 
   const handleSendToReview = () => {
     if (snap.moves.length === 0) return;
@@ -1435,6 +1478,36 @@ export function LocalPlayWorkspace({
         prevEvalByPlyRef.current
       )
     : null;
+
+  const kingBadges = useMemo<BoardKingBadge[]>(() => {
+    if (
+      snap.status !== 'checkmate' &&
+      snap.status !== 'resigned' &&
+      snap.status !== 'timeout' &&
+      snap.status !== 'stalemate' &&
+      snap.status !== 'draw'
+    ) {
+      return [];
+    }
+    const fen = viewPly !== null ? viewedFen : snap.fen;
+    if (viewPly !== null && viewPly < snap.moves.length) return [];
+    const wSq = findKingSquare(fen, 'white');
+    const bSq = findKingSquare(fen, 'black');
+    const badges: BoardKingBadge[] = [];
+    if (snap.status === 'stalemate' || snap.status === 'draw') {
+      if (wSq) badges.push({ square: wSq, kind: 'draw' });
+      if (bSq) badges.push({ square: bSq, kind: 'draw' });
+    } else if (snap.winner) {
+      const loser: Color = snap.winner === 'white' ? 'black' : 'white';
+      const winSq = findKingSquare(fen, snap.winner);
+      const loseSq = findKingSquare(fen, loser);
+      if (winSq) badges.push({ square: winSq, kind: 'win' });
+      if (loseSq) badges.push({ square: loseSq, kind: 'loss' });
+    }
+    return badges;
+  }, [snap.status, snap.winner, snap.fen, snap.moves.length, viewPly, viewedFen]);
+
+  const moveAnimMs = moveSpeedToDurationMs(prefs.moveAnimationSpeed);
   const showGameOverCard =
     gameOverSummary !== null && resultReady && !resultDismissed && viewPly === null;
   const showGameOverReopen =
@@ -1763,7 +1836,9 @@ export function LocalPlayWorkspace({
                 interactive={viewPly === null && isBoardInteractive}
                 movableColor={isBotPlaying ? humanColor : viewedTurn}
                 dests={viewedDests}
-                onMove={handleMove}
+                onMove={stableHandleMove}
+                kingBadges={kingBadges}
+                animationDurationMs={moveAnimMs}
                 premovable={isBotPlaying && viewPly === null && snap.status === 'active'}
                 premoveResetKey={premoveResetKey}
                 onPremoveChange={setPremove}
@@ -1778,6 +1853,8 @@ export function LocalPlayWorkspace({
                 <PromotionPicker
                   color={pendingPromotion.color}
                   pieceSetId={prefs.pieceSetId}
+                  square={pendingPromotion.dest}
+                  orientation={orientation}
                   onPick={(piece) => {
                     const p = pendingPromotion;
                     setPendingPromotion(null);
@@ -2144,7 +2221,9 @@ export function LocalPlayWorkspace({
             interactive={isBoardInteractive}
             movableColor={boardMovableColor}
             dests={boardDests}
-            onMove={handleMove}
+            onMove={stableHandleMove}
+            kingBadges={isBotSelect ? [] : kingBadges}
+            animationDurationMs={moveAnimMs}
             premovable={isBotPlaying && snap.status === 'active'}
             premoveResetKey={premoveResetKey}
             onPremoveChange={setPremove}
@@ -2159,6 +2238,8 @@ export function LocalPlayWorkspace({
             <PromotionPicker
               color={pendingPromotion.color}
               pieceSetId={prefs.pieceSetId}
+              square={pendingPromotion.dest}
+              orientation={orientation}
               onPick={(piece) => {
                 const p = pendingPromotion;
                 setPendingPromotion(null);

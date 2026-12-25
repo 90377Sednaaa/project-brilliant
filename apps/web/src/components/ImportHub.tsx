@@ -1,10 +1,11 @@
 'use client';
 
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   SAMPLE_GAME_PGN,
   parseFenGame,
   parsePgnGame,
+  type Color,
   type GameSummary,
   type ImportedGame,
 } from '@project-brilliant/chess-core';
@@ -31,6 +32,41 @@ import type { StoredGameRecord } from '@/lib/storage';
 import { ImportIcon } from './NavIcons';
 
 type ImportTab = 'chesscom' | 'lichess' | 'pgn';
+type ImportPerspective = 'auto' | Color;
+
+const IMPORT_USERS_KEY = 'pb_import_users_v1';
+
+interface RememberedImportUsers {
+  chesscom?: string;
+  lichess?: string;
+}
+
+function loadRememberedUsers(): RememberedImportUsers {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = localStorage.getItem(IMPORT_USERS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as RememberedImportUsers;
+    return {
+      chesscom: typeof parsed.chesscom === 'string' ? parsed.chesscom.trim() || undefined : undefined,
+      lichess: typeof parsed.lichess === 'string' ? parsed.lichess.trim() || undefined : undefined,
+    };
+  } catch {
+    return {};
+  }
+}
+
+function saveRememberedUser(platform: 'chesscom' | 'lichess', username: string): RememberedImportUsers {
+  const clean = username.trim();
+  const prev = loadRememberedUsers();
+  const next: RememberedImportUsers = { ...prev, [platform]: clean || undefined };
+  try {
+    localStorage.setItem(IMPORT_USERS_KEY, JSON.stringify(next));
+  } catch {
+    // ignore storage errors
+  }
+  return next;
+}
 
 interface ImportHubProps {
   savedRecords: StoredGameRecord[];
@@ -58,14 +94,59 @@ export function ImportHub({
   onViewHistory,
 }: ImportHubProps) {
   const [tab, setTab] = useState<ImportTab>('chesscom');
+  const [perspective, setPerspective] = useState<ImportPerspective>('auto');
   const [chessComInput, setChessComInput] = useState('');
   const [lichessInput, setLichessInput] = useState('');
   const [pgnInput, setPgnInput] = useState('');
+  const [queriedChessComUser, setQueriedChessComUser] = useState<string>('');
+  const [queriedLichessUser, setQueriedLichessUser] = useState<string>('');
+  const [rememberedUsers, setRememberedUsers] = useState<RememberedImportUsers>({});
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [userGames, setUserGames] = useState<GameSummary[]>([]);
   const [lichessGames, setLichessGames] = useState<GameSummary[]>([]);
   const fileRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    setRememberedUsers(loadRememberedUsers());
+  }, []);
+
+  /**
+   * Apply either the user's explicit White/Black override or smart Auto detection
+   * (URL perspective/username hint -> queried archive username -> remembered username).
+   */
+  const applyPerspective = (game: ImportedGame, preferredUsername?: string): ImportedGame => {
+    if (perspective === 'white' || perspective === 'black') {
+      game.headers['ViewerColor'] = perspective;
+      return game;
+    }
+    const existing = (game.headers['ViewerColor'] ?? '').trim().toLowerCase();
+    if (existing === 'white' || existing === 'black') return game;
+
+    const w = game.white.name.trim().toLowerCase();
+    const b = game.black.name.trim().toLowerCase();
+    const candidates = [
+      preferredUsername,
+      game.source === 'lichess' ? rememberedUsers.lichess : undefined,
+      game.source === 'chesscom-url' || game.source === 'chesscom-pubapi' ? rememberedUsers.chesscom : undefined,
+      rememberedUsers.chesscom,
+      rememberedUsers.lichess,
+    ]
+      .map((u) => u?.trim().toLowerCase())
+      .filter((u): u is string => Boolean(u));
+
+    for (const candidate of candidates) {
+      if (w === candidate && b !== candidate) {
+        game.headers['ViewerColor'] = 'white';
+        return game;
+      }
+      if (b === candidate && w !== candidate) {
+        game.headers['ViewerColor'] = 'black';
+        return game;
+      }
+    }
+    return game;
+  };
 
   const runAsync = async (fn: () => Promise<void>) => {
     setError(null);
@@ -89,9 +170,11 @@ export function ImportHub({
     void runAsync(async () => {
       if (isChessComUrlLike(val)) {
         const game = await importChessComUrl(val);
-        onLoadGame(game, true);
+        onLoadGame(applyPerspective(game), true);
       } else {
         const games = await fetchChessComUserGames(val);
+        setQueriedChessComUser(val);
+        setRememberedUsers(saveRememberedUser('chesscom', val));
         setUserGames(games);
         if (games.length === 0) {
           setError(`No recent archived games found for "${val}".`);
@@ -110,9 +193,11 @@ export function ImportHub({
     void runAsync(async () => {
       if (isLichessUrlLike(val)) {
         const game = await importLichessUrl(val);
-        onLoadGame(game, true);
+        onLoadGame(applyPerspective(game), true);
       } else {
         const games = await fetchLichessUserGames(val);
+        setQueriedLichessUser(val);
+        setRememberedUsers(saveRememberedUser('lichess', val));
         setLichessGames(games);
         if (games.length === 0) {
           setError(`No recent games found for Lichess user "${val}".`);
@@ -137,7 +222,7 @@ export function ImportHub({
         text.split(/\s+/).length >= 4 &&
         text.split(/\s+/).length <= 6;
       const game = isFen ? parseFenGame(text) : parsePgnGame(text, { source: 'pgn' });
-      onLoadGame(game, !isFen);
+      onLoadGame(applyPerspective(game), !isFen);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not parse PGN or FEN.');
     }
@@ -156,7 +241,7 @@ export function ImportHub({
     setError(null);
     try {
       const game = parsePgnGame(text, { source: 'pgn' });
-      onLoadGame(game, true);
+      onLoadGame(applyPerspective(game), true);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not parse uploaded PGN file.');
     }
@@ -169,17 +254,11 @@ export function ImportHub({
         source: summary.source,
         sourceUrl: summary.sourceUrl,
       });
-      const candidate = (summary.source === 'lichess' ? lichessInput : chessComInput)
-        .trim()
-        .toLowerCase();
-      if (candidate) {
-        if (summary.white.name.trim().toLowerCase() === candidate) {
-          game.headers['ViewerColor'] = 'white';
-        } else if (summary.black.name.trim().toLowerCase() === candidate) {
-          game.headers['ViewerColor'] = 'black';
-        }
-      }
-      onLoadGame(game, true);
+      const preferred =
+        summary.source === 'lichess'
+          ? queriedLichessUser || lichessInput
+          : queriedChessComUser || chessComInput;
+      onLoadGame(applyPerspective(game, preferred), true);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not parse game PGN.');
     }
@@ -187,7 +266,7 @@ export function ImportHub({
 
   const handleLoadSample = () => {
     const sample = parsePgnGame(SAMPLE_GAME_PGN, { source: 'sample' });
-    sample.headers['ViewerColor'] = 'black';
+    sample.headers['ViewerColor'] = perspective === 'auto' ? 'black' : perspective;
     onLoadGame(sample, true);
   };
 
@@ -294,6 +373,57 @@ export function ImportHub({
             </button>
           );
         })}
+      </div>
+
+      {/* Board Perspective Selector */}
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2.5 rounded-[12px] border border-white/8 bg-[#24221f] px-3.5 py-2.5">
+        <div className="min-w-0">
+          <div className="text-[12.5px] font-bold text-ink">Board perspective</div>
+          <p className="text-[11.5px] text-ink-dim">
+            {perspective === 'auto'
+              ? rememberedUsers.chesscom || rememberedUsers.lichess
+                ? `Auto-detecting from URL or saved username (${[rememberedUsers.chesscom, rememberedUsers.lichess].filter(Boolean).join(', ')})`
+                : 'Auto-detects from Lichess link or searched username; choose White or Black to override'
+              : `Always open imported games from ${perspective === 'white' ? 'White' : 'Black'}'s side`}
+          </p>
+        </div>
+        <div
+          role="radiogroup"
+          aria-label="Imported game perspective"
+          className="inline-flex shrink-0 rounded-[9px] border border-white/10 bg-[#1a1917] p-0.5"
+        >
+          {(
+            [
+              { id: 'auto', label: 'Auto' },
+              { id: 'white', label: 'White' },
+              { id: 'black', label: 'Black' },
+            ] as const
+          ).map((opt) => {
+            const active = perspective === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                onClick={() => setPerspective(opt.id)}
+                className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-[7px] px-3 text-[12px] font-bold transition-colors ${
+                  active
+                    ? 'bg-[#323d28] text-[#d9f0ba] ring-1 ring-inset ring-[#7fbf45]/45'
+                    : 'text-ink-muted hover:text-ink'
+                }`}
+              >
+                {opt.id === 'white' && (
+                  <span aria-hidden="true" className="h-2.5 w-2.5 rounded-[3px] border border-black/30 bg-[#f0eee9]" />
+                )}
+                {opt.id === 'black' && (
+                  <span aria-hidden="true" className="h-2.5 w-2.5 rounded-[3px] border border-white/25 bg-[#2a2825]" />
+                )}
+                <span>{opt.label}</span>
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {/* Error Banner */}

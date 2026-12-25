@@ -1,10 +1,12 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import dynamic from 'next/dynamic';
 import {
   CLASSIFICATION_META,
   SAMPLE_GAME_PGN,
   applyMoveToFen,
+  computeMaterialFromFen,
   evalToWinProbability,
   formatScore,
   getLegalDests,
@@ -20,7 +22,7 @@ import {
   type MoveClassification,
   type PromotionPiece,
 } from '@project-brilliant/chess-core';
-import { BarChart3, Crosshair, Cpu, GitBranch, Loader2, RotateCcw, Search } from 'lucide-react';
+import { BarChart3, Crosshair, Cpu, GitBranch, Keyboard, Loader2, RotateCcw, Search } from 'lucide-react';
 import { audioEngine } from '@/lib/audio-engine';
 import {
   StockfishWasmEngine,
@@ -44,17 +46,13 @@ import { usePrefersReducedMotion } from '@/lib/use-reduced-motion';
 import { getKeyMoments, isRetryableClassification } from '@/lib/review-insights';
 import { useDialogFocusTrap } from './GameOverOverlay';
 import { BrilliantLogo } from './BrilliantLogo';
-import { ChessBoardStage, type BoardArrow } from './ChessBoardStage';
+import { ChessBoardStage, findKingSquare, moveSpeedToDurationMs, type BoardArrow, type BoardKingBadge } from './ChessBoardStage';
 import { ClassificationBadge } from './ClassificationBadge';
 import { CoachCard } from './CoachCard';
 import { DesktopBoardShell } from './DesktopBoardShell';
 import { EvalBar, HorizontalEvalBar } from './EvalBar';
 import { EmptyReviewState } from './EmptyReviewState';
 import { EvalGraph } from './EvalGraph';
-import { HistoryPage } from './HistoryPage';
-import { ImportHub } from './ImportHub';
-import { LessonsWorkspace } from './LessonsWorkspace';
-import { LocalPlayWorkspace } from './LocalPlayWorkspace';
 import { MobileAnalysisView } from './MobileAnalysisView';
 import { MobileAppHeader, MobileHeaderAction } from './MobileAppHeader';
 import { MobileMorePage, type MoreDestination } from './MobileMorePage';
@@ -62,8 +60,54 @@ import { MobileReviewPlayer } from './MobileReviewPlayer';
 import { MobileReviewSummary } from './MobileReviewSummary';
 import { MobileTabBar, type MobileTabId } from './MobileTabBar';
 import { MoveList } from './MoveList';
-import { OpeningExplorerWorkspace } from './OpeningExplorerWorkspace';
-import { PuzzleWorkspace } from './PuzzleWorkspace';
+
+function WorkspaceLoadingFallback() {
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className="flex min-h-[60dvh] w-full items-center justify-center bg-[#2f2d2a] text-[13px] font-semibold text-ink-muted"
+    >
+      <span className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-[#262421] px-4 py-2">
+        <Loader2 size={15} className="animate-spin text-[#a9d874]" />
+        <span>Loading workspace…</span>
+      </span>
+    </div>
+  );
+}
+
+const HistoryPage = dynamic(() => import('./HistoryPage').then((m) => m.HistoryPage), {
+  ssr: false,
+  loading: () => <WorkspaceLoadingFallback />,
+});
+const ImportHub = dynamic(() => import('./ImportHub').then((m) => m.ImportHub), {
+  ssr: false,
+  loading: () => <WorkspaceLoadingFallback />,
+});
+const LessonsWorkspace = dynamic(() => import('./LessonsWorkspace').then((m) => m.LessonsWorkspace), {
+  ssr: false,
+  loading: () => <WorkspaceLoadingFallback />,
+});
+const LocalPlayWorkspace = dynamic(() => import('./LocalPlayWorkspace').then((m) => m.LocalPlayWorkspace), {
+  ssr: false,
+  loading: () => <WorkspaceLoadingFallback />,
+});
+const OpeningExplorerWorkspace = dynamic(
+  () => import('./OpeningExplorerWorkspace').then((m) => m.OpeningExplorerWorkspace),
+  { ssr: false, loading: () => <WorkspaceLoadingFallback /> }
+);
+const PuzzleWorkspace = dynamic(() => import('./PuzzleWorkspace').then((m) => m.PuzzleWorkspace), {
+  ssr: false,
+  loading: () => <WorkspaceLoadingFallback />,
+});
+const SettingsPanel = dynamic(() => import('./SettingsPanel').then((m) => m.SettingsPanel), {
+  ssr: false,
+  loading: () => <WorkspaceLoadingFallback />,
+});
+const ThemeCustomizer = dynamic(() => import('./ThemeCustomizer').then((m) => m.ThemeCustomizer), {
+  ssr: false,
+  loading: () => <WorkspaceLoadingFallback />,
+});
 import {
   CloseIcon,
   FirstIcon,
@@ -86,8 +130,6 @@ import {
 } from './NavIcons';
 import { PlayerBar } from './PlayerBar';
 import { PromotionPicker } from './PromotionPicker';
-import { SettingsPanel } from './SettingsPanel';
-import { ThemeCustomizer } from './ThemeCustomizer';
 
 type ViewId = 'review' | 'play' | 'puzzles' | 'lessons' | 'openings' | 'more' | 'import' | 'history' | 'themes' | 'settings';
 
@@ -236,9 +278,12 @@ export function BrilliantApp() {
   const [coachExpanded, setCoachExpanded] = useState(false);
   const [ttsNotice, setTtsNotice] = useState<string | null>(null);
   const [desktopSummaryOpen, setDesktopSummaryOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [guidedKeyMoments, setGuidedKeyMoments] = useState(true);
   const desktopSummaryRef = useRef<HTMLDivElement | null>(null);
+  const shortcutsRef = useRef<HTMLDivElement | null>(null);
   useDialogFocusTrap(desktopSummaryRef, desktopSummaryOpen);
+  useDialogFocusTrap(shortcutsRef, shortcutsOpen);
 
   const currentPlyRef = useRef(currentPly);
   currentPlyRef.current = currentPly;
@@ -248,8 +293,17 @@ export function BrilliantApp() {
   const abortRef = useRef<AbortController | null>(null);
   const liveEngineRef = useRef<StockfishWasmEngine | null>(null);
   const liveAbortRef = useRef<AbortController | null>(null);
+  const retryAbortRef = useRef<AbortController | null>(null);
+  const retrySeqRef = useRef(0);
   const prefsRef = useRef(prefs);
   prefsRef.current = prefs;
+
+  const cancelRetryCheck = useCallback(() => {
+    retrySeqRef.current += 1;
+    retryAbortRef.current?.abort();
+    retryAbortRef.current = null;
+    setRetryChecking(false);
+  }, []);
 
   const ttsRef = useRef<ReturnType<typeof createTtsController> | null>(null);
   if (!ttsRef.current && typeof window !== 'undefined') {
@@ -264,6 +318,9 @@ export function BrilliantApp() {
     return () => {
       abortRef.current?.abort();
       liveAbortRef.current?.abort();
+      retrySeqRef.current += 1;
+      retryAbortRef.current?.abort();
+      retryAbortRef.current = null;
       releaseStockfishWorker(engineRef.current);
       releaseStockfishWorker(liveEngineRef.current);
       engineRef.current = null;
@@ -452,8 +509,8 @@ export function BrilliantApp() {
 
   const activeFen = useMemo(() => {
     if (isRetryActive && currentMove) return currentMove.fenBefore;
-    if (retrySolvedMove) return retrySolvedMove.fenAfter;
     if (currentVarMove) return currentVarMove.fenAfter;
+    if (retrySolvedMove) return retrySolvedMove.fenAfter;
     return currentMove ? currentMove.fenAfter : gameInitialFen;
   }, [isRetryActive, retrySolvedMove, currentMove, currentVarMove, gameInitialFen]);
 
@@ -548,6 +605,7 @@ export function BrilliantApp() {
           if (!liveEngineRef.current) {
             liveEngineRef.current = acquireStockfishWorker();
           }
+          let lastProgressEmit = 0;
           const res = await liveEngineRef.current.analyze({
             fen: activeFen,
             depth: 14,
@@ -555,6 +613,10 @@ export function BrilliantApp() {
             signal: ctrl.signal,
             onProgress: (line) => {
               if (ctrl.signal.aborted) return;
+              if (line.depth < 6 && line.score.type !== 'mate') return;
+              const now = performance.now();
+              if (now - lastProgressEmit < 90) return;
+              lastProgressEmit = now;
               const enriched: EngineLine =
                 line.pv.length > 0
                   ? { ...line, pvSan: uciLineToSan(activeFen, line.pv, 6) }
@@ -621,9 +683,9 @@ export function BrilliantApp() {
       const moves = game?.moves ?? [];
       const clamped = Math.max(0, Math.min(moves.length, ply));
       if (clamped === currentPly && !variation) return;
+      cancelRetryCheck();
       setRetryState('idle');
       setRetrySolved(null);
-      setRetryChecking(false);
       exitVariation();
       setCurrentPly(clamped);
 
@@ -718,7 +780,10 @@ export function BrilliantApp() {
 
       // Escape is always safe to handle for transient overlays.
       if (e.key === 'Escape') {
-        if (pendingPromotion) {
+        if (shortcutsOpen) {
+          e.preventDefault();
+          setShortcutsOpen(false);
+        } else if (pendingPromotion) {
           e.preventDefault();
           cancelPromotion();
         } else if (!reviewing && inVariation) {
@@ -732,6 +797,12 @@ export function BrilliantApp() {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       // Never override native keyboard activation of focused controls.
       if (target?.closest?.(INTERACTIVE_SELECTOR)) return;
+
+      if (e.key === '?') {
+        e.preventDefault();
+        setShortcutsOpen((v) => !v);
+        return;
+      }
       if (reviewing || pendingPromotion) return;
 
       if (e.key === ' ') {
@@ -756,7 +827,7 @@ export function BrilliantApp() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [view, game, currentPly, goToPly, stepPrev, stepNext, inVariation, exitVariation, pendingPromotion, cancelPromotion, reviewing]);
+  }, [view, game, currentPly, goToPly, stepPrev, stepNext, inVariation, exitVariation, pendingPromotion, cancelPromotion, reviewing, shortcutsOpen]);
 
   // Phone-only compact shell (<768px). Tablets (768-1023) use the desktop review
   // shell so Analysis/variations, flip/import actions and headings stay reachable.
@@ -836,6 +907,7 @@ export function BrilliantApp() {
       const g = targetGame ?? game;
       if (!g) return;
       abortRef.current?.abort();
+      cancelRetryCheck();
       const ctrl = new AbortController();
       abortRef.current = ctrl;
 
@@ -910,11 +982,11 @@ export function BrilliantApp() {
   const handleLoadGame = useCallback(
     (imported: ImportedGame, autoReview = false) => {
       abortRef.current?.abort();
+      cancelRetryCheck();
       stopSpeak();
       setIsPlayingAuto(false);
       setRetryState('idle');
       setRetrySolved(null);
-      setRetryChecking(false);
       exitVariation();
       setGame(imported);
       setReview(null);
@@ -941,6 +1013,7 @@ export function BrilliantApp() {
   const handleOpenSaved = useCallback(
     (rec: StoredGameRecord) => {
       abortRef.current?.abort();
+      cancelRetryCheck();
       setGame(rec.game);
       setReview(rec.review ?? null);
       setLiveEvalByPly(new Map());
@@ -949,7 +1022,6 @@ export function BrilliantApp() {
       setOrientation(resolveReviewPerspective(rec.game));
       setRetryState('idle');
       setRetrySolved(null);
-      setRetryChecking(false);
       exitVariation();
       pushViewHash('review');
       setView('review');
@@ -1025,8 +1097,11 @@ export function BrilliantApp() {
 
       // Alternative move: quickly evaluate the resulting position at low depth and
       // accept it when it gives up at most 2 expected-point percentage points.
-      setRetryChecking(true);
+      cancelRetryCheck();
+      const seq = retrySeqRef.current;
       const evalCtrl = new AbortController();
+      retryAbortRef.current = evalCtrl;
+      setRetryChecking(true);
       const evalTimer = window.setTimeout(() => evalCtrl.abort(), 5000);
       void (async () => {
         try {
@@ -1038,6 +1113,8 @@ export function BrilliantApp() {
             signal: evalCtrl.signal,
           });
           window.clearTimeout(evalTimer);
+          if (evalCtrl.signal.aborted || retrySeqRef.current !== seq) return;
+          retryAbortRef.current = null;
           const scoreAfter = out.lines[0]?.score;
           if (!scoreAfter) {
             markWrong();
@@ -1053,6 +1130,8 @@ export function BrilliantApp() {
           }
         } catch {
           window.clearTimeout(evalTimer);
+          if (retrySeqRef.current !== seq) return;
+          retryAbortRef.current = null;
           markWrong();
         }
       })();
@@ -1109,6 +1188,9 @@ export function BrilliantApp() {
     };
 
     setIsPlayingAuto(false);
+    cancelRetryCheck();
+    setRetryState('idle');
+    setRetrySolved(null);
     setVariationEval(null);
     setVariationLine(null);
     setVariation((prev) => {
@@ -1141,7 +1223,7 @@ export function BrilliantApp() {
         {
           orig: topUci.slice(0, 2),
           dest: topUci.slice(2, 4),
-          brush: 'best',
+          brush: 'whatif',
         },
       ];
     }
@@ -1269,9 +1351,13 @@ export function BrilliantApp() {
   }, [game, currentPly]);
 
   const barMove = reviewing ? displayMove : currentMove;
-  const matDiff = barMove?.materialDiff ?? 0;
-  const capturedByWhite = barMove?.capturedByWhite ?? [];
-  const capturedByBlack = barMove?.capturedByBlack ?? [];
+  const activeMaterial = useMemo(
+    () => (inVariation || retrySolvedMove ? computeMaterialFromFen(activeFen) : null),
+    [inVariation, retrySolvedMove, activeFen]
+  );
+  const matDiff = activeMaterial?.materialDiff ?? barMove?.materialDiff ?? 0;
+  const capturedByWhite = activeMaterial?.capturedByWhite ?? barMove?.capturedByWhite ?? [];
+  const capturedByBlack = activeMaterial?.capturedByBlack ?? barMove?.capturedByBlack ?? [];
 
   const topColor: Color = orientation === 'white' ? 'black' : 'white';
   const bottomColor: Color = orientation;
@@ -1494,6 +1580,45 @@ export function BrilliantApp() {
   const canGoNext = !reviewing && (inVariation ? variation.index < variation.moves.length : currentPly < gameMoves.length);
   const canGoLast = !reviewing && (inVariation || currentPly < gameMoves.length);
 
+  const handleBoardMoveRef = useRef(handleBoardMove);
+  handleBoardMoveRef.current = handleBoardMove;
+  const stableHandleBoardMove = useCallback((orig: string, dest: string) => {
+    handleBoardMoveRef.current(orig, dest);
+  }, []);
+
+  const variationMovesSan = useMemo(
+    () => (variation && variation.index > 0 ? variation.moves.slice(0, variation.index).map((m) => m.san) : []),
+    [variation]
+  );
+
+  const kingBadges = useMemo<BoardKingBadge[]>(() => {
+    if (!game || reviewing || inVariation || isRetryActive || retrySolvedMove) return [];
+    if (currentPly < gameMoves.length || game.result === '*') return [];
+    const wSq = findKingSquare(boardFen, 'white');
+    const bSq = findKingSquare(boardFen, 'black');
+    if (game.result === '1-0') {
+      return [
+        ...(wSq ? [{ square: wSq, kind: 'win' as const }] : []),
+        ...(bSq ? [{ square: bSq, kind: 'loss' as const }] : []),
+      ];
+    }
+    if (game.result === '0-1') {
+      return [
+        ...(bSq ? [{ square: bSq, kind: 'win' as const }] : []),
+        ...(wSq ? [{ square: wSq, kind: 'loss' as const }] : []),
+      ];
+    }
+    if (game.result === '1/2-1/2') {
+      return [
+        ...(wSq ? [{ square: wSq, kind: 'draw' as const }] : []),
+        ...(bSq ? [{ square: bSq, kind: 'draw' as const }] : []),
+      ];
+    }
+    return [];
+  }, [game, reviewing, inVariation, isRetryActive, retrySolvedMove, currentPly, gameMoves.length, boardFen]);
+
+  const moveAnimMs = moveSpeedToDurationMs(prefs.moveAnimationSpeed);
+
   // Shared board stage — during Game Review analysis it plays through the moves, then
   // snaps back to the starting position once analysis reaches 100%.
   const boardStageNode = (
@@ -1509,6 +1634,8 @@ export function BrilliantApp() {
         lastMove={boardLastMove}
         checkColor={boardCheckColor}
         badge={reviewing ? undefined : badge}
+        kingBadges={kingBadges}
+        animationDurationMs={moveAnimMs}
         arrows={reviewing ? [] : arrows}
         arrowHue={prefs.arrowHue}
         arrowOpacity={prefs.arrowOpacity}
@@ -1516,17 +1643,14 @@ export function BrilliantApp() {
         interactive={Boolean(game) && !reviewing && !retryChecking}
         movableColor={isRetryActive ? currentMove?.color : boardTurnColor}
         dests={activeDests}
-        onMove={(orig, dest) => handleBoardMove(orig, dest)}
+        onMove={stableHandleBoardMove}
         syncKey={boardSyncNonce}
       />
-      {inVariation && isCompact && (
-        <div className="pb-status-pop pointer-events-auto absolute left-1/2 top-2 z-30 flex -translate-x-1/2 items-center gap-2 rounded-full border border-[#7fbf45]/45 bg-[#1f1e1c]/95 px-3 py-1.5 text-[11.5px] font-bold text-ink shadow-[0_6px_18px_rgba(0,0,0,0.45)]">
-          <GitBranch size={13} className="shrink-0 text-[#a9d874]" />
+      {inVariation && isCompact && mobileSubMode !== 'analysis' && (
+        <div className="pb-status-pop pointer-events-auto absolute left-1/2 top-2 z-30 flex -translate-x-1/2 items-center gap-2 rounded-full border border-[#27c6bb]/45 bg-[#1f1e1c]/95 px-3 py-1.5 text-[11.5px] font-bold text-ink shadow-[0_6px_18px_rgba(0,0,0,0.45)]">
+          <GitBranch size={13} className="shrink-0 text-[#27c6bb]" />
           <span className="max-w-[150px] truncate font-mono">
-            {variation.moves
-              .slice(0, variation.index)
-              .map((m) => m.san)
-              .join(' ')}
+            {variationMovesSan.join(' ')}
           </span>
           <button
             type="button"
@@ -1534,7 +1658,7 @@ export function BrilliantApp() {
             className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#364429] px-2 py-0.5 text-[10.5px] font-extrabold text-[#d9f0ba] hover:bg-[#445634]"
           >
             <RotateCcw size={10} />
-            <span>Back</span>
+            <span>Resume</span>
           </button>
         </div>
       )}
@@ -1542,6 +1666,8 @@ export function BrilliantApp() {
         <PromotionPicker
           color={pendingPromotion.color}
           pieceSetId={prefs.pieceSetId}
+          square={pendingPromotion.dest}
+          orientation={orientation}
           onPick={(piece) => {
             const pending = pendingPromotion;
             setPendingPromotion(null);
@@ -1750,6 +1876,10 @@ export function BrilliantApp() {
             retryChecking={retryChecking}
             retrySolvedSan={retrySolved?.san}
             retrySolvedIsBest={retrySolved?.isBest}
+            inVariation={inVariation}
+            variationMovesSan={variationMovesSan}
+            variationLine={variationLine ?? undefined}
+            onExitVariation={exitVariation}
             coachExpanded={coachExpanded}
             ttsNotice={ttsNotice}
             coachGender={coachGender}
@@ -1790,6 +1920,8 @@ export function BrilliantApp() {
               )
             }
             canGoFirst={canGoFirst}
+            canGoPrev={canGoPrev}
+            canGoNext={canGoNext}
             canGoLast={canGoLast}
             onFirst={() => goToPly(0, false)}
             onPrev={stepPrev}
@@ -1799,16 +1931,16 @@ export function BrilliantApp() {
             onExplain={handleExplain}
             onBest={() => setBestHintOn((v) => !v)}
             onStartRetry={() => {
+              cancelRetryCheck();
               setPendingPromotion(null);
               setRetrySolved(null);
-              setRetryChecking(false);
               exitVariation();
               setRetryState('active');
             }}
             onCancelRetry={() => {
+              cancelRetryCheck();
               setPendingPromotion(null);
               setRetrySolved(null);
-              setRetryChecking(false);
               setRetryState('idle');
             }}
             onStartReview={() => void startGameReview()}
@@ -1831,6 +1963,9 @@ export function BrilliantApp() {
             hasEval={hasEval}
             isLiveEvalLoading={liveEvalLoading}
             liveLine={inVariation ? (variationLine ?? undefined) : liveLineByPly.get(currentPly)}
+            inVariation={inVariation}
+            variationMovesSan={variationMovesSan}
+            onExitVariation={exitVariation}
             board={boardStageNode}
             summary={
               review ? (
@@ -1904,11 +2039,11 @@ export function BrilliantApp() {
                 {game.opening?.name ? `, ${game.opening.name}` : ''}
               </h1>
               {/* Panel Header */}
-              <div className="flex h-[54px] shrink-0 items-center justify-between gap-2 border-b border-white/8 bg-[#24221f] px-4">
-                <div className="flex min-w-0 flex-1 items-center gap-2.5">
+              <div className="flex h-[54px] shrink-0 items-center justify-between gap-2 border-b border-white/8 bg-[#24221f] px-3.5">
+                <div className="flex min-w-0 flex-1 items-center gap-2">
                   <ReviewIcon size={22} />
-                  <div className="min-w-0">
-                    <div className="truncate text-[14px] font-extrabold leading-tight tracking-[-0.015em] text-ink">
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-[13.5px] font-extrabold leading-tight tracking-[-0.015em] text-ink">
                       {game.opening?.name ?? 'Game Review'}
                     </div>
                     <div className="mt-0.5 flex items-center gap-1.5 text-[10.5px] font-medium text-ink-dim">
@@ -1926,21 +2061,21 @@ export function BrilliantApp() {
                     </div>
                   </div>
                 </div>
-                <div className="flex shrink-0 items-center gap-1.5">
+                <div className="flex shrink-0 items-center gap-1">
                   {review && !reviewing && keyMoments.length > 0 && (
                     <button
                       type="button"
                       onClick={() => setGuidedKeyMoments((v) => !v)}
                       aria-pressed={guidedKeyMoments}
-                      title="Toggle guided Key Moments navigation"
-                      className={`pb-btn-secondary inline-flex h-9 items-center gap-1.5 rounded-[8px] px-2.5 text-[12px] font-bold ${
+                      aria-label="Toggle guided Key Moments"
+                      title={guidedKeyMoments ? 'Guided Key Moments (On)' : 'Guided Key Moments (Off)'}
+                      className={`pb-btn-secondary flex h-8 w-8 items-center justify-center rounded-[8px] ${
                         guidedKeyMoments
                           ? '!border-[#7fbf45]/60 !bg-[#2e3a24] !text-[#d9f0ba]'
                           : ''
                       }`}
                     >
-                      <Crosshair size={15} />
-                      <span>Guided</span>
+                      <Crosshair size={16} />
                     </button>
                   )}
                   {review && !reviewing && (
@@ -1949,10 +2084,9 @@ export function BrilliantApp() {
                       onClick={() => setDesktopSummaryOpen(true)}
                       title="View Game Review Summary"
                       aria-label="View Game Review Summary"
-                      className="pb-btn-secondary inline-flex h-9 items-center gap-1.5 rounded-[8px] px-2.5 text-[12px] font-bold"
+                      className="pb-btn-secondary flex h-8 w-8 items-center justify-center rounded-[8px]"
                     >
                       <BarChart3 size={16} />
-                      <span>Summary</span>
                     </button>
                   )}
                   {review && !reviewing && (
@@ -1961,10 +2095,9 @@ export function BrilliantApp() {
                       onClick={() => void startGameReview()}
                       title="Re-run Game Review"
                       aria-label="Re-run Game Review"
-                      className="pb-btn-secondary inline-flex h-9 items-center gap-1.5 rounded-[8px] px-2.5 text-[12px] font-bold"
+                      className="pb-btn-secondary flex h-8 w-8 items-center justify-center rounded-[8px]"
                     >
                       <GameReviewCtaIcon size={17} />
-                      <span>Re-run</span>
                     </button>
                   )}
                   <button
@@ -1972,19 +2105,27 @@ export function BrilliantApp() {
                     onClick={() => openMorePage('import')}
                     title="Import another game"
                     aria-label="Import another game"
-                    className="pb-btn-secondary inline-flex h-9 items-center gap-1.5 rounded-[8px] px-3 text-[12.5px] font-bold"
+                    className="pb-btn-secondary flex h-8 w-8 items-center justify-center rounded-[8px]"
                   >
-                    <ImportIcon size={17} />
-                    <span>Import</span>
+                    <ImportIcon size={16} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShortcutsOpen(true)}
+                    title="Keyboard shortcuts (?)"
+                    aria-label="Keyboard shortcuts"
+                    className="pb-btn-secondary flex h-8 w-8 items-center justify-center rounded-[8px] text-ink-muted hover:text-white"
+                  >
+                    <Keyboard size={16} />
                   </button>
                   <button
                     type="button"
                     onClick={() => setOrientation((o) => (o === 'white' ? 'black' : 'white'))}
                     title="Flip board (F)"
                     aria-label="Flip board"
-                    className="pb-btn-secondary flex h-9 w-9 items-center justify-center rounded-[8px] text-ink hover:text-white"
+                    className="pb-btn-secondary flex h-8 w-8 items-center justify-center rounded-[8px] text-ink hover:text-white"
                   >
-                    <FlipBoardIcon size={19} />
+                    <FlipBoardIcon size={17} />
                   </button>
                 </div>
               </div>
@@ -1998,43 +2139,8 @@ export function BrilliantApp() {
                 </div>
               )}
 
-              {/* Coach Card + Primary Green CTA directly underneath (Reference Image 1 layout) */}
-              <div className="space-y-3 border-b border-white/8 bg-[#262421] px-4 pt-3.5 pb-3">
-                {inVariation && variation && (
-                  <div className="pb-status-pop flex items-center justify-between gap-2 rounded-[9px] border border-[#7fbf45]/40 bg-[#252e1e] px-3 py-2">
-                    <div className="flex min-w-0 items-center gap-2">
-                      <GitBranch size={14} className="shrink-0 text-[#a9d874]" />
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5 text-[11px] font-extrabold text-[#d9f0ba]">
-                          <span>
-                            {currentVarMove?.isEngineBest
-                              ? 'Best move! Exploring line'
-                              : 'Exploring variation'}
-                          </span>
-                          {hasEval && (
-                            <span className="rounded-[4px] bg-black/30 px-1.5 py-[1px] font-mono text-[10.5px] font-extrabold tabular-nums text-white">
-                              {formatScore(currentScore)}
-                            </span>
-                          )}
-                        </div>
-                        <p className="mt-0.5 truncate font-mono text-[11.5px] text-ink-muted">
-                          {variation.moves
-                            .slice(0, variation.index)
-                            .map((m) => m.san)
-                            .join(' ')}
-                        </p>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={exitVariation}
-                      className="pb-press inline-flex shrink-0 items-center gap-1 rounded-[7px] bg-[#364429] px-2.5 py-1.5 text-[11.5px] font-extrabold text-[#d9f0ba] transition-colors hover:bg-[#445634]"
-                    >
-                      <RotateCcw size={12} />
-                      <span>Back to game</span>
-                    </button>
-                  </div>
-                )}
+              {/* Fixed-height Coach Stage so changing commentary/AI text never shifts controls below */}
+              <div className="pb-scroll h-[196px] shrink-0 overflow-y-auto border-b border-white/8 bg-[#262421] px-4 py-3">
                 <CoachCard
                   game={game}
                   move={currentMove}
@@ -2050,32 +2156,206 @@ export function BrilliantApp() {
                   retryChecking={retryChecking}
                   retrySolvedSan={retrySolved?.san}
                   retrySolvedIsBest={retrySolved?.isBest}
+                  inVariation={inVariation}
+                  variationMovesSan={variationMovesSan}
+                  variationLine={variationLine ?? undefined}
+                  variationScoreLabel={hasEval ? formatScore(currentScore) : undefined}
+                  onExitVariation={exitVariation}
                   onExplain={handleExplain}
                   onStartRetry={() => {
+                    cancelRetryCheck();
                     setPendingPromotion(null);
                     setRetrySolved(null);
-                    setRetryChecking(false);
                     exitVariation();
                     setRetryState('active');
                   }}
                   onCancelRetry={() => {
+                    cancelRetryCheck();
                     setPendingPromotion(null);
                     setRetrySolved(null);
-                    setRetryChecking(false);
                     setRetryState('idle');
                   }}
                 />
+              </div>
 
+              {/* Unified Locked Action + Transport Dock directly below Coach (never buried at the bottom or shifting Y) */}
+              <div className="shrink-0 space-y-2 border-b border-white/8 bg-[#22211f] px-4 py-2.5">
+                {/* Row 1: Fixed-height primary CTA / reviewing progress */}
+                <div className="h-[46px] w-full">
+                  {reviewing && progress ? (
+                    <div className="flex h-full flex-col justify-center gap-1.5 rounded-[10px] border border-white/8 bg-[#1f1e1c] px-3">
+                      <div className="flex items-center justify-between text-[12px] text-ink-muted">
+                        <span className="inline-flex min-w-0 items-center gap-1.5 font-bold text-ink">
+                          <Loader2 size={14} className="shrink-0 animate-spin text-[#a9d874]" />
+                          <span className="truncate">{progressLabelText}</span>
+                        </span>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <span className="font-mono font-bold tabular-nums text-[#a9d874]">{progressPct}%</span>
+                          <button
+                            type="button"
+                            onClick={cancelReview}
+                            aria-label="Cancel Game Review"
+                            className="pb-btn-ghost flex h-6 w-6 items-center justify-center rounded-[6px]"
+                          >
+                            <CloseIcon size={15} />
+                          </button>
+                        </div>
+                      </div>
+                      <div className="relative h-1.5 w-full overflow-hidden rounded-full bg-[#141311]">
+                        <div
+                          className="h-full w-full origin-left rounded-full bg-[#7fbf45] transition-transform duration-200"
+                          style={{ transform: `scaleX(${Math.max(0, Math.min(1, progressPct / 100))})` }}
+                        />
+                      </div>
+                    </div>
+                  ) : !review ? (
+                    <button
+                      type="button"
+                      onClick={() => void startGameReview()}
+                      disabled={game.moves.length === 0}
+                      className="pb-btn-primary inline-flex h-[46px] w-full items-center justify-center gap-2.5 rounded-[10px] px-4 text-[16px] font-extrabold tracking-[-0.015em] disabled:opacity-45"
+                    >
+                      <GameReviewCtaIcon size={25} />
+                      <span>Game Review</span>
+                    </button>
+                  ) : inVariation ? (
+                    <button
+                      type="button"
+                      onClick={exitVariation}
+                      className="pb-btn-primary inline-flex h-[46px] w-full items-center justify-center gap-2 rounded-[10px] px-4 text-[16px] font-extrabold tracking-[-0.015em]"
+                    >
+                      <RotateCcw size={18} />
+                      <span>Resume</span>
+                    </button>
+                  ) : isRetryActive ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        cancelRetryCheck();
+                        setPendingPromotion(null);
+                        setRetrySolved(null);
+                        setRetryState('idle');
+                      }}
+                      className="pb-btn-primary inline-flex h-[46px] w-full items-center justify-center gap-2 rounded-[10px] px-4 text-[16px] font-extrabold tracking-[-0.015em]"
+                    >
+                      <span>Resume</span>
+                      <NextIcon size={23} />
+                    </button>
+                  ) : currentPly < game.moves.length ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsPlayingAuto(false);
+                        goToPly(currentPly + 1, true);
+                      }}
+                      className="pb-btn-primary inline-flex h-[46px] w-full items-center justify-center gap-2 rounded-[10px] px-4 text-[16px] font-extrabold tracking-[-0.015em]"
+                    >
+                      <span>Next</span>
+                      <NextIcon size={23} />
+                    </button>
+                  ) : (
+                    <div className="flex h-full gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setDesktopSummaryOpen(true)}
+                        className="pb-btn-primary inline-flex h-[46px] flex-1 items-center justify-center gap-2 rounded-[10px] px-3 text-[15.5px] font-extrabold tracking-[-0.015em]"
+                      >
+                        <BarChart3 size={21} />
+                        <span>View Summary</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const first = keyMoments.find((m) => isRetryableClassification(m.classification));
+                          if (first) {
+                            goToPly(first.ply, true);
+                            setRetrySolved(null);
+                            setRetryChecking(false);
+                            setRetryState('active');
+                          }
+                        }}
+                        disabled={!keyMoments.some((m) => isRetryableClassification(m.classification))}
+                        title="Retry a key mistake"
+                        className="pb-btn-secondary inline-flex h-[46px] items-center justify-center gap-1.5 rounded-[10px] px-3 text-[12.5px] font-extrabold disabled:opacity-40"
+                      >
+                        <RotateCcw size={17} />
+                        <span>Retry mistakes</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {/* Row 2: Fixed 5-button Quick Navigation transport bar right under primary CTA */}
+                <div role="group" aria-label="Move navigation" className="grid h-[42px] grid-cols-5 items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsPlayingAuto(false);
+                      goToPly(0, false);
+                    }}
+                    disabled={!canGoFirst}
+                    aria-label="First move"
+                    title="First move (Home)"
+                    className="pb-btn-secondary flex h-[42px] w-full items-center justify-center rounded-[10px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#a3dd63]/70"
+                  >
+                    <FirstIcon size={23} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={stepPrev}
+                    disabled={!canGoPrev}
+                    aria-label="Previous move"
+                    title="Previous move (←)"
+                    className="pb-btn-secondary flex h-[42px] w-full items-center justify-center rounded-[10px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#a3dd63]/70"
+                  >
+                    <PrevIcon size={23} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsPlayingAuto((p) => !p)}
+                    disabled={reviewing || inVariation || currentPly >= game.moves.length}
+                    aria-label={isPlayingAuto ? 'Pause replay' : 'Auto-play replay'}
+                    title={isPlayingAuto ? 'Pause replay (Space)' : 'Auto-play replay (Space)'}
+                    className="pb-btn-secondary pb-btn-transport-play flex h-[42px] w-full items-center justify-center rounded-[10px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#a3dd63]/70"
+                  >
+                    {isPlayingAuto ? <PauseGlyphIcon size={24} /> : <PlayGlyphIcon size={24} />}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={stepNext}
+                    disabled={!canGoNext}
+                    aria-label="Next move"
+                    title="Next move (→)"
+                    className="pb-btn-secondary flex h-[42px] w-full items-center justify-center rounded-[10px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#a3dd63]/70"
+                  >
+                    <NextIcon size={23} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsPlayingAuto(false);
+                      goToPly(game.moves.length, true);
+                    }}
+                    disabled={!canGoLast}
+                    aria-label="Last move"
+                    title="Last move (End)"
+                    className="pb-btn-secondary flex h-[42px] w-full items-center justify-center rounded-[10px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#a3dd63]/70"
+                  >
+                    <LastIcon size={23} />
+                  </button>
+                </div>
+
+                {/* Row 3: Optional Guided Key Moments bar placed below controls so toggling never shifts Row 1/2 */}
                 {review && !reviewing && guidedKeyMoments && keyMoments.length > 0 && (
                   <div
                     role="group"
                     aria-label="Guided Key Moments"
-                    className="flex items-center justify-between gap-2 rounded-[9px] border border-[#7fbf45]/30 bg-[#252e1e] px-3 py-2"
+                    className="flex items-center justify-between gap-2 rounded-[9px] border border-[#7fbf45]/30 bg-[#252e1e] px-3 py-1.5"
                   >
                     <div className="flex min-w-0 items-center gap-2">
-                      <Crosshair size={15} className="shrink-0 text-[#a9d874]" />
+                      <Crosshair size={14} className="shrink-0 text-[#a9d874]" />
                       <div className="min-w-0">
-                        <div className="text-[11.5px] font-extrabold text-[#d9f0ba]">
+                        <div className="text-[11.5px] font-extrabold leading-tight text-[#d9f0ba]">
                           {activeKeyMoment
                             ? `Key moment ${currentKeyIndex + 1} of ${keyMoments.length}`
                             : `${keyMoments.length} key moments`}
@@ -2095,7 +2375,7 @@ export function BrilliantApp() {
                         aria-label="Previous key moment"
                         className="pb-btn-secondary flex h-8 w-8 items-center justify-center rounded-[7px] disabled:opacity-40"
                       >
-                        <PrevIcon size={16} />
+                        <PrevIcon size={17} />
                       </button>
                       <button
                         type="button"
@@ -2104,108 +2384,15 @@ export function BrilliantApp() {
                         aria-label="Next key moment"
                         className="pb-btn-secondary flex h-8 w-8 items-center justify-center rounded-[7px] disabled:opacity-40"
                       >
-                        <NextIcon size={16} />
+                        <NextIcon size={17} />
                       </button>
                     </div>
-                  </div>
-                )}
-
-                {reviewing && progress ? (
-                  <div className="space-y-2 rounded-[10px] border border-white/8 bg-[#1f1e1c] px-3 py-2.5">
-                    <div className="flex items-center justify-between text-[12.5px] text-ink-muted">
-                      <span className="inline-flex items-center gap-1.5 font-bold text-ink">
-                        <Loader2 size={15} className="animate-spin text-[#a9d874]" />
-                        {progressLabelText}
-                      </span>
-                      <div className="flex items-center gap-2">
-                        <span className="font-mono font-bold tabular-nums text-[#a9d874]">{progressPct}%</span>
-                        <button
-                          type="button"
-                          onClick={cancelReview}
-                          aria-label="Cancel Game Review"
-                          className="pb-btn-ghost flex h-7 w-7 items-center justify-center rounded-[6px]"
-                        >
-                          <CloseIcon size={16} />
-                        </button>
-                      </div>
-                    </div>
-                    <div className="relative h-2 w-full overflow-hidden rounded-full bg-[#141311]">
-                      <div
-                        className="h-full w-full origin-left rounded-full bg-[#7fbf45] transition-transform duration-200"
-                        style={{ transform: `scaleX(${Math.max(0, Math.min(1, progressPct / 100))})` }}
-                      />
-                    </div>
-                  </div>
-                ) : !review ? (
-                  <button
-                    type="button"
-                    onClick={() => void startGameReview()}
-                    disabled={game.moves.length === 0}
-                    className="pb-btn-primary inline-flex h-[48px] w-full items-center justify-center gap-2.5 rounded-[10px] px-4 text-[16px] font-extrabold tracking-[-0.015em] disabled:opacity-45"
-                  >
-                    <GameReviewCtaIcon size={25} />
-                    <span>Game Review</span>
-                  </button>
-                ) : isRetryActive ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPendingPromotion(null);
-                      setRetrySolved(null);
-                      setRetryChecking(false);
-                      setRetryState('idle');
-                    }}
-                    className="pb-btn-primary inline-flex h-[48px] w-full items-center justify-center gap-2 rounded-[10px] px-4 text-[16px] font-extrabold tracking-[-0.015em]"
-                  >
-                    <span>Resume</span>
-                    <NextIcon size={22} />
-                  </button>
-                ) : currentPly < game.moves.length ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsPlayingAuto(false);
-                      goToPly(currentPly + 1, true);
-                    }}
-                    className="pb-btn-primary inline-flex h-[48px] w-full items-center justify-center gap-2 rounded-[10px] px-4 text-[16px] font-extrabold tracking-[-0.015em]"
-                  >
-                    <span>Next</span>
-                    <NextIcon size={22} />
-                  </button>
-                ) : (
-                  <div className="flex gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setDesktopSummaryOpen(true)}
-                      className="pb-btn-primary inline-flex h-[48px] flex-1 items-center justify-center gap-2 rounded-[10px] px-3 text-[15.5px] font-extrabold tracking-[-0.015em]"
-                    >
-                      <BarChart3 size={22} />
-                      <span>View Summary</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const first = keyMoments.find((m) => isRetryableClassification(m.classification));
-                        if (first) {
-                          goToPly(first.ply, true);
-                          setRetrySolved(null);
-                          setRetryChecking(false);
-                          setRetryState('active');
-                        }
-                      }}
-                      disabled={!keyMoments.some((m) => isRetryableClassification(m.classification))}
-                      title="Retry a key mistake"
-                      className="pb-btn-secondary inline-flex h-[48px] items-center justify-center gap-1.5 rounded-[10px] px-3 text-[12.5px] font-extrabold disabled:opacity-40"
-                    >
-                      <RotateCcw size={17} />
-                      <span>Retry mistakes</span>
-                    </button>
                   </div>
                 )}
               </div>
 
               {/* Move List */}
-              <div className="flex min-h-[160px] flex-1 flex-col overflow-hidden">
+              <div className="flex min-h-[140px] flex-1 flex-col overflow-hidden">
                 <MoveList
                   moves={game.moves}
                   analyzedByPly={analyzedByPly}
@@ -2215,120 +2402,60 @@ export function BrilliantApp() {
                 />
               </div>
 
-              {/* Bottom Dock: Eval Graph + Summary Pills + Chunky 5-button Transport Bar */}
-              <div className="shrink-0 space-y-2.5 border-t border-white/8 bg-[#22211f] px-4 py-3">
-                {review && (
+              {/* Bottom Overview Dock: Eval Graph + Classification Counts (only shown after review) */}
+              {review && (
+                <div className="shrink-0 space-y-2 border-t border-white/8 bg-[#22211f] px-4 py-2.5">
                   <EvalGraph
                     review={review}
                     currentPly={currentPly}
                     onSelectPly={(ply) => goToPly(ply, true)}
                   />
-                )}
 
-                {review && summaryColumns.length > 0 && (
-                  <table className="hidden w-full table-fixed text-[11px] font-bold lg:table">
-                    <caption className="sr-only">Move classification counts by player</caption>
-                    <thead>
-                      <tr>
-                        <th className="w-[78px] text-left" />
-                        {summaryColumns.map((k) => (
-                          <th key={k} className="pb-1 text-center" title={CLASSIFICATION_META[k].label}>
-                            <span className="inline-flex justify-center">
-                              <ClassificationBadge classification={k} size="sm" />
-                            </span>
-                          </th>
-                        ))}
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {(
-                        [
-                          { name: game.white.name, counts: review.whiteCounts },
-                          { name: game.black.name, counts: review.blackCounts },
-                        ] as const
-                      ).map((row) => (
-                        <tr key={row.name}>
-                          <td
-                            className="truncate pr-1 text-[10px] font-extrabold uppercase tracking-[0.06em] text-ink-dim"
-                            title={row.name}
-                          >
-                            {row.name}
-                          </td>
+                  {summaryColumns.length > 0 && (
+                    <table className="hidden w-full table-fixed text-[11px] font-bold lg:table">
+                      <caption className="sr-only">Move classification counts by player</caption>
+                      <thead>
+                        <tr>
+                          <th className="w-[78px] text-left" />
                           {summaryColumns.map((k) => (
-                            <td
-                              key={k}
-                              className="text-center font-mono tabular-nums text-[#dad6cd]"
-                              aria-label={`${CLASSIFICATION_META[k].label}: ${row.counts[k] ?? 0}`}
-                            >
-                              {row.counts[k] ?? 0}
-                            </td>
+                            <th key={k} className="pb-1 text-center" title={CLASSIFICATION_META[k].label}>
+                              <span className="inline-flex justify-center">
+                                <ClassificationBadge classification={k} size="sm" />
+                              </span>
+                            </th>
                           ))}
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                )}
-
-                {/* Chunky 5-button Quick Navigation transport bar */}
-                <div role="group" aria-label="Move navigation" className="grid grid-cols-5 items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsPlayingAuto(false);
-                      goToPly(0, false);
-                    }}
-                    disabled={!canGoFirst}
-                    aria-label="First move"
-                    title="First move (Home)"
-                    className="pb-btn-secondary flex h-[48px] w-full items-center justify-center rounded-[10px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#a3dd63]/70"
-                  >
-                    <FirstIcon size={23} />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={stepPrev}
-                    disabled={!canGoPrev}
-                    aria-label="Previous move"
-                    title="Previous move (←)"
-                    className="pb-btn-secondary flex h-[48px] w-full items-center justify-center rounded-[10px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#a3dd63]/70"
-                  >
-                    <PrevIcon size={23} />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setIsPlayingAuto((p) => !p)}
-                    disabled={reviewing || inVariation || currentPly >= game.moves.length}
-                    aria-label={isPlayingAuto ? 'Pause replay' : 'Auto-play replay'}
-                    title={isPlayingAuto ? 'Pause replay (Space)' : 'Auto-play replay (Space)'}
-                    className="pb-btn-secondary pb-btn-transport-play flex h-[48px] w-full items-center justify-center rounded-[10px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#a3dd63]/70"
-                  >
-                    {isPlayingAuto ? <PauseGlyphIcon size={25} /> : <PlayGlyphIcon size={25} />}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={stepNext}
-                    disabled={!canGoNext}
-                    aria-label="Next move"
-                    title="Next move (→)"
-                    className="pb-btn-secondary flex h-[48px] w-full items-center justify-center rounded-[10px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#a3dd63]/70"
-                  >
-                    <NextIcon size={23} />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsPlayingAuto(false);
-                      goToPly(game.moves.length, true);
-                    }}
-                    disabled={!canGoLast}
-                    aria-label="Last move"
-                    title="Last move (End)"
-                    className="pb-btn-secondary flex h-[48px] w-full items-center justify-center rounded-[10px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#a3dd63]/70"
-                  >
-                    <LastIcon size={23} />
-                  </button>
+                      </thead>
+                      <tbody>
+                        {(
+                          [
+                            { name: game.white.name, counts: review.whiteCounts },
+                            { name: game.black.name, counts: review.blackCounts },
+                          ] as const
+                        ).map((row) => (
+                          <tr key={row.name}>
+                            <td
+                              className="truncate pr-1 text-[10px] font-extrabold uppercase tracking-[0.06em] text-ink-dim"
+                              title={row.name}
+                            >
+                              {row.name}
+                            </td>
+                            {summaryColumns.map((k) => (
+                              <td
+                                key={k}
+                                className="text-center font-mono tabular-nums text-[#dad6cd]"
+                                aria-label={`${CLASSIFICATION_META[k].label}: ${row.counts[k] ?? 0}`}
+                              >
+                                {row.counts[k] ?? 0}
+                              </td>
+                            ))}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
                 </div>
-              </div>
+              )}
               </>
             }
           />
@@ -2422,7 +2549,7 @@ export function BrilliantApp() {
           aria-modal="true"
           aria-label="Game Review Summary"
           onPointerDown={() => setDesktopSummaryOpen(false)}
-          className="pb-backdrop-enter fixed inset-0 z-[60] flex items-center justify-center bg-black/76 p-4 backdrop-blur-[2px]"
+          className="pb-backdrop-enter fixed inset-0 z-[60] flex items-center justify-center bg-black/76 p-4 md:backdrop-blur-[2px]"
         >
           <div
             ref={desktopSummaryRef}
@@ -2469,6 +2596,60 @@ export function BrilliantApp() {
                 }}
                 hideTitle
               />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Keyboard shortcuts modal (?) */}
+      {shortcutsOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Keyboard shortcuts"
+          onPointerDown={() => setShortcutsOpen(false)}
+          className="pb-backdrop-enter fixed inset-0 z-[60] flex items-center justify-center bg-black/76 p-4 md:backdrop-blur-[2px]"
+        >
+          <div
+            ref={shortcutsRef}
+            onPointerDown={(e) => e.stopPropagation()}
+            className="pb-dialog-enter w-full max-w-[380px] overflow-hidden rounded-[18px] border border-white/10 bg-[#262421] shadow-[0_24px_60px_rgba(0,0,0,0.65)]"
+          >
+            <div className="flex h-12 items-center justify-between border-b border-white/8 px-4">
+              <h2 className="flex items-center gap-2 text-[14px] font-extrabold text-ink">
+                <Keyboard size={16} className="text-[#a9d874]" />
+                <span>Keyboard Shortcuts</span>
+              </h2>
+              <button
+                type="button"
+                onClick={() => setShortcutsOpen(false)}
+                aria-label="Close keyboard shortcuts"
+                data-autofocus
+                className="pb-btn-ghost flex h-9 w-9 items-center justify-center rounded-[8px]"
+              >
+                <CloseIcon size={18} />
+              </button>
+            </div>
+            <div className="space-y-2 p-4 text-[13px]">
+              {[
+                { keys: '← / →', desc: 'Previous / next move (or What-If step)' },
+                { keys: 'Home / End', desc: 'Jump to first / last position' },
+                { keys: 'Space', desc: 'Play or pause auto-replay' },
+                { keys: 'F', desc: 'Flip board orientation' },
+                { keys: 'Esc', desc: 'Exit What-If, cancel dialog or annotations' },
+                { keys: 'Right-click', desc: 'Toggle red square or drag arrow' },
+                { keys: '?', desc: 'Toggle this shortcuts sheet' },
+              ].map((item) => (
+                <div
+                  key={item.keys}
+                  className="flex items-center justify-between gap-3 rounded-[8px] bg-[#1f1e1c] px-3 py-2"
+                >
+                  <span className="text-ink-muted">{item.desc}</span>
+                  <kbd className="shrink-0 rounded-[5px] border border-white/15 bg-[#2e2c28] px-2 py-0.5 font-mono text-[11px] font-bold text-ink">
+                    {item.keys}
+                  </kbd>
+                </div>
+              ))}
             </div>
           </div>
         </div>

@@ -4,12 +4,13 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   CLASSIFICATION_META,
   type AnalyzedMove,
+  type EngineLine,
   type GameReviewSummary,
   type ImportedGame,
   type MoveClassification,
   type ParsedMove,
 } from '@project-brilliant/chess-core';
-import { Loader2 } from 'lucide-react';
+import { GitBranch, Loader2, RotateCcw } from 'lucide-react';
 import { ClassificationBadge } from './ClassificationBadge';
 import { CoachAvatar, type CoachGender } from './CoachAvatar';
 import { CoachSpeechBubble } from './CoachSpeechBubble';
@@ -33,6 +34,10 @@ export interface MobileReviewPlayerProps {
   retryChecking?: boolean;
   retrySolvedSan?: string;
   retrySolvedIsBest?: boolean;
+  inVariation?: boolean;
+  variationMovesSan?: string[];
+  variationLine?: EngineLine;
+  onExitVariation?: () => void;
   coachExpanded?: boolean;
   ttsNotice?: string | null;
   coachGender: CoachGender;
@@ -44,6 +49,8 @@ export interface MobileReviewPlayerProps {
   bottomPlayerBar?: React.ReactNode;
   summary: React.ReactNode;
   canGoFirst: boolean;
+  canGoPrev?: boolean;
+  canGoNext?: boolean;
   canGoLast: boolean;
   onFirst: () => void;
   onPrev: () => void;
@@ -147,6 +154,10 @@ export function MobileReviewPlayer({
   retryChecking = false,
   retrySolvedSan,
   retrySolvedIsBest = true,
+  inVariation = false,
+  variationMovesSan,
+  variationLine,
+  onExitVariation,
   coachExpanded = false,
   ttsNotice = null,
   coachGender,
@@ -156,6 +167,8 @@ export function MobileReviewPlayer({
   bottomPlayerBar,
   summary,
   canGoFirst,
+  canGoPrev,
+  canGoNext,
   canGoLast,
   onFirst,
   onPrev,
@@ -414,6 +427,36 @@ export function MobileReviewPlayer({
         </p>
       </div>
     );
+  } else if (inVariation) {
+    const branchMoves = variationMovesSan ?? [];
+    const replyLine = variationLine?.pvSan ?? [];
+    bubbleBody = (
+      <div className="min-w-0">
+        <div className="flex items-center justify-between gap-1.5">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#dff3f1] text-[#0f5f5a]">
+              <GitBranch size={11} />
+            </span>
+            <span className="truncate text-[12.5px] font-extrabold text-[#1f1e1c]">
+              Exploring What-If
+            </span>
+          </div>
+          <div className="flex shrink-0 items-center gap-1">
+            {evalChip}
+          </div>
+        </div>
+        {branchMoves.length > 0 && (
+          <p className="mt-0.5 truncate font-mono text-[11px] font-semibold text-[#3a3833]">
+            {branchMoves.join(' ')}
+          </p>
+        )}
+        {replyLine.length > 0 && (
+          <p className="mt-0.5 truncate font-mono text-[10.5px] font-semibold text-[#4c4842]">
+            Best · {replyLine.slice(0, 4).join(' ')}
+          </p>
+        )}
+      </div>
+    );
   } else if (!review) {
     bubbleBody = (
       <div className="min-w-0">
@@ -481,8 +524,8 @@ export function MobileReviewPlayer({
     );
   }
 
-  const canPrev = currentPly > 0 && !reviewing;
-  const canNext = currentPly < moves.length && !reviewing;
+  const canPrev = canGoPrev ?? (currentPly > 0 && !reviewing);
+  const canNext = canGoNext ?? (currentPly < moves.length && !reviewing);
   const atEnd = currentPly >= moves.length;
 
   let primaryLabel: string;
@@ -492,6 +535,9 @@ export function MobileReviewPlayer({
     primaryLabel = 'Cancel';
     primaryOnClick = onCancelReview;
     primaryVariant = 'secondary';
+  } else if (inVariation) {
+    primaryLabel = 'Resume';
+    primaryOnClick = onExitVariation ?? (() => undefined);
   } else if (!review) {
     primaryLabel = 'Game Review';
     primaryOnClick = onStartReview;
@@ -531,7 +577,7 @@ export function MobileReviewPlayer({
         >
           {/* Coach Speech Bubble Row aligned cleanly with board edges */}
           <div
-            className="flex shrink-0 items-end px-2 pb-0.5 pt-1 transition-[height] duration-200"
+            className="flex shrink-0 items-end px-2 pb-0.5 pt-1"
             style={{ height: `${coachH}px` }}
           >
             <div className="flex h-full w-full items-end gap-2.5">
@@ -540,9 +586,9 @@ export function MobileReviewPlayer({
               </div>
               <CoachSpeechBubble
                 aria-live="polite"
-                className="mb-1 flex min-w-0 flex-1 flex-col justify-center self-stretch"
+                className="mb-1 flex max-h-full min-h-0 min-w-0 flex-1 flex-col justify-center self-stretch overflow-y-auto pb-no-scrollbar"
               >
-                <div key={reviewing ? 'rev' : `${currentPly}-${retryState}`} className="pb-bubble-swap">
+                <div key={reviewing ? 'rev' : inVariation ? `var-${variationMovesSan?.length ?? 0}` : `${currentPly}-${retryState}`} className="pb-bubble-swap min-h-0">
                   {bubbleBody}
                 </div>
               </CoachSpeechBubble>
@@ -757,7 +803,7 @@ export function MobileReviewPlayer({
             <>
               <span>{primaryLabel}</span>
               {(primaryLabel === 'Next' || primaryLabel === 'Resume') && (
-                <NextIcon size={17} />
+                inVariation ? <RotateCcw size={15} /> : <NextIcon size={17} />
               )}
             </>
           )}

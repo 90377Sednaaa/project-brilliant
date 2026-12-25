@@ -1,6 +1,7 @@
-/* Project Brilliant offline shell. Cache-first for immutable static assets,
+/* Project Brilliant offline shell. Cache-first for immutable hashed/engine assets,
+ * stale-while-revalidate for unhashed static assets (icons, badges, pieces, avatars, sounds),
  * network-first for HTML navigations, never cache cross-origin API/dataset calls. */
-const CACHE = 'pb-shell-v1';
+const CACHE = 'pb-shell-v2';
 
 const CORE = [
   '/',
@@ -8,10 +9,6 @@ const CORE = [
   '/manifest.webmanifest',
   '/icons/pwa-192.png',
   '/icons/pwa-512.png',
-  '/engine/stockfish-19-lite.js',
-  '/engine/stockfish-19-lite.wasm',
-  '/engine/stockfish-19-lite-single.js',
-  '/engine/stockfish-19-lite-single.wasm',
 ];
 
 self.addEventListener('install', (event) => {
@@ -52,18 +49,38 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Same-origin static assets (pieces, badges, sounds, engine, fonts, chunks):
-  // cache-first, populate on miss.
+  // Hashed Next.js chunks and lazy-cached Stockfish engine binaries: cache-first.
+  if (url.pathname.startsWith('/_next/static/') || url.pathname.startsWith('/engine/')) {
+    event.respondWith(
+      caches.match(req).then((cached) => {
+        if (cached) return cached;
+        return fetch(req).then((res) => {
+          if (res.ok && res.type === 'basic') {
+            const copy = res.clone();
+            caches.open(CACHE).then((c) => c.put(req, copy));
+          }
+          return res;
+        });
+      })
+    );
+    return;
+  }
+
+  // Unhashed same-origin static assets (badges, icons, avatars, pieces, sounds):
+  // stale-while-revalidate so deployed asset fixes reach returning users cleanly.
   event.respondWith(
-    caches.match(req).then((cached) => {
-      if (cached) return cached;
-      return fetch(req).then((res) => {
-        if (res.ok && res.type === 'basic') {
-          const copy = res.clone();
-          caches.open(CACHE).then((c) => c.put(req, copy));
-        }
-        return res;
-      });
-    })
+    caches.open(CACHE).then((cache) =>
+      cache.match(req).then((cached) => {
+        const networkFetch = fetch(req)
+          .then((res) => {
+            if (res.ok && res.type === 'basic') {
+              cache.put(req, res.clone());
+            }
+            return res;
+          })
+          .catch(() => cached);
+        return cached || networkFetch;
+      })
+    )
   );
 });

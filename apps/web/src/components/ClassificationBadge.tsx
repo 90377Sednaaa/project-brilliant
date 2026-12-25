@@ -10,6 +10,8 @@ interface ClassificationBadgeProps {
   sizePx?: number;
   className?: string;
   animate?: boolean;
+  /** Optional board-specific flag (kept clean/flat with no dark outline rim). */
+  onBoard?: boolean;
 }
 
 const SIZE_PX = {
@@ -41,6 +43,7 @@ export function ClassificationBadge({
   sizePx,
   className = '',
   animate = false,
+  onBoard = false,
 }: ClassificationBadgeProps) {
   const [failed, setFailed] = useState(false);
   const meta = CLASSIFICATION_META[classification];
@@ -51,7 +54,9 @@ export function ClassificationBadge({
       title={meta.label}
       aria-label={meta.label}
       style={{ width: boxPx, height: boxPx }}
-      className={`inline-flex shrink-0 items-center justify-center ${animate ? 'pb-badge-pop' : ''} ${className}`}
+      className={`inline-flex shrink-0 items-center justify-center ${
+        onBoard ? 'rounded-full' : ''
+      } ${animate ? 'pb-badge-pop' : ''} ${className}`}
     >
       {failed ? (
         <span

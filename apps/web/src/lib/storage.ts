@@ -42,6 +42,8 @@ export interface UserPreferences {
   soundPackId: SoundPackId;
   depthPreset: ReviewDepthPresetId;
   showBestMoveArrow: boolean;
+  /** Piece slide duration preference ('instant' = 0ms, 'fast' = 110ms, 'normal' = 170ms). */
+  moveAnimationSpeed?: 'instant' | 'fast' | 'normal';
   /** Hue (0–359) for the engine's best-move arrow. */
   arrowHue: number;
   /** Opacity (0.20–1.00) for board arrows. */
@@ -72,6 +74,7 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   soundPackId: 'classic',
   depthPreset: 'balanced',
   showBestMoveArrow: true,
+  moveAnimationSpeed: 'normal',
   arrowHue: DEFAULT_ARROW_HUE,
   arrowOpacity: DEFAULT_ARROW_OPACITY,
   highlightOpacity: DEFAULT_HIGHLIGHT_OPACITY,
@@ -156,6 +159,13 @@ export function loadPreferences(): UserPreferences {
     next.arrowHue = normalizeArrowHue(next.arrowHue);
     next.arrowOpacity = normalizeArrowOpacity(next.arrowOpacity);
     next.highlightOpacity = normalizeHighlightOpacity(next.highlightOpacity);
+    if (
+      next.moveAnimationSpeed !== 'instant' &&
+      next.moveAnimationSpeed !== 'fast' &&
+      next.moveAnimationSpeed !== 'normal'
+    ) {
+      next.moveAnimationSpeed = 'normal';
+    }
     if (migrated) {
       localStorage.setItem(PREFS_KEY, JSON.stringify(next));
     }

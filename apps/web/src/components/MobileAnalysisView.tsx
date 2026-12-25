@@ -3,14 +3,14 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   type AnalyzedMove,
-  type Color,
   type EngineLine,
   type EngineScore,
   type GameReviewSummary,
   type ImportedGame,
   type ParsedMove,
 } from '@project-brilliant/chess-core';
-import { Compass, List, Loader2, Pencil } from 'lucide-react';
+import { Compass, GitBranch, List, Loader2, Pencil, RotateCcw } from 'lucide-react';
+import { renderFigurineSan } from './ChessFigurine';
 import { ClassificationBadge } from './ClassificationBadge';
 import { HorizontalEvalBar } from './EvalBar';
 import { MobileBottomSheet } from './MobileBottomSheet';
@@ -39,6 +39,9 @@ export interface MobileAnalysisViewProps {
   hasEval: boolean;
   isLiveEvalLoading?: boolean;
   liveLine?: EngineLine;
+  inVariation?: boolean;
+  variationMovesSan?: string[];
+  onExitVariation?: () => void;
   board: React.ReactNode;
   summary: React.ReactNode;
   canGoPrev: boolean;
@@ -53,36 +56,6 @@ export interface MobileAnalysisViewProps {
   onOpenThemes: () => void;
   onOpenPlay: () => void;
   onOpenSettings: () => void;
-}
-
-const WHITE_FIGURINES: Record<string, string> = {
-  K: '♔',
-  Q: '♕',
-  R: '♖',
-  B: '♗',
-  N: '♘',
-};
-
-const BLACK_FIGURINES: Record<string, string> = {
-  K: '♚',
-  Q: '♛',
-  R: '♜',
-  B: '♝',
-  N: '♞',
-};
-
-function renderFigurineSan(san: string, color: Color): React.ReactNode {
-  const first = san[0];
-  if (!first || !(first in WHITE_FIGURINES)) return san;
-  const glyph = color === 'white' ? WHITE_FIGURINES[first] : BLACK_FIGURINES[first];
-  return (
-    <>
-      <span aria-hidden="true" className="mr-[2px] text-[15px] leading-none align-[-1px]">
-        {glyph}
-      </span>
-      <span>{san.slice(1)}</span>
-    </>
-  );
 }
 
 const DOCK_BTN_BASE =
@@ -106,6 +79,9 @@ export function MobileAnalysisView({
   hasEval,
   isLiveEvalLoading = false,
   liveLine,
+  inVariation = false,
+  variationMovesSan,
+  onExitVariation,
   board,
   summary,
   canGoPrev,
@@ -187,8 +163,9 @@ export function MobileAnalysisView({
     }
   }
 
-  const pvMoves =
-    currentAnalyzed?.bestLineSan && currentAnalyzed.bestLineSan.length > 0
+  const pvMoves = inVariation
+    ? (liveLine?.pvSan && liveLine.pvSan.length > 0 ? liveLine.pvSan.slice(0, 6) : [])
+    : currentAnalyzed?.bestLineSan && currentAnalyzed.bestLineSan.length > 0
       ? currentAnalyzed.bestLineSan.slice(0, 6)
       : currentAnalyzed?.bestMoveSan
         ? [currentAnalyzed.bestMoveSan]
@@ -234,7 +211,9 @@ export function MobileAnalysisView({
       >
         {showBadge && analyzed ? (
           <ClassificationBadge classification={analyzed.classification} size="sm" />
-        ) : null}
+        ) : (
+          <span aria-hidden="true" className="h-[22px] w-[22px] shrink-0" />
+        )}
         <span
           className={`truncate text-[13.5px] leading-tight tracking-[-0.01em] tabular-nums ${
             active ? 'font-extrabold' : 'font-semibold'
@@ -308,11 +287,34 @@ export function MobileAnalysisView({
         </div>
       </div>
 
-      {/* 5. Centered Opening Name Strip (28px) */}
+      {/* 5. Centered Opening Name Strip (or What-If branch bar when exploring) */}
       <div className="flex h-7 shrink-0 items-center justify-center border-y border-white/[0.06] bg-[#262421] px-3">
-        <span className="truncate text-center text-[11.5px] font-semibold text-[#b8b3a8]">
-          {openingTitle}
-        </span>
+        {inVariation ? (
+          <div className="flex w-full min-w-0 items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-1.5">
+              <GitBranch size={12} className="shrink-0 text-[#27c6bb]" />
+              <span className="truncate font-mono text-[11px] font-bold text-[#d9f0ba]">
+                {variationMovesSan && variationMovesSan.length > 0
+                  ? variationMovesSan.join(' ')
+                  : 'What-If variation'}
+              </span>
+            </div>
+            {onExitVariation && (
+              <button
+                type="button"
+                onClick={onExitVariation}
+                className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#364429] px-2 py-0.5 text-[10.5px] font-extrabold text-[#d9f0ba] hover:bg-[#445634]"
+              >
+                <RotateCcw size={10} />
+                <span>Resume</span>
+              </button>
+            )}
+          </div>
+        ) : (
+          <span className="truncate text-center text-[11.5px] font-semibold text-[#b8b3a8]">
+            {openingTitle}
+          </span>
+        )}
       </div>
 
       {/* 6. Independently Scrollable 2-Column Move List (fills remaining 100dvh height) */}

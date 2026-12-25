@@ -23,7 +23,7 @@ import {
   releaseStockfishWorker,
 } from '@/lib/stockfish-engine';
 import type { UserPreferences } from '@/lib/storage';
-import { ChessBoardStage } from './ChessBoardStage';
+import { ChessBoardStage, moveSpeedToDurationMs } from './ChessBoardStage';
 import { DesktopBoardShell } from './DesktopBoardShell';
 import { EvalBar, HorizontalEvalBar } from './EvalBar';
 import { MobileFullPage } from './MobileFullPage';
@@ -236,12 +236,15 @@ export function OpeningExplorerWorkspace({
         movableColor={activeTurn}
         dests={dests}
         onMove={(orig, dest) => playMove(orig, dest)}
+        animationDurationMs={moveSpeedToDurationMs(prefs.moveAnimationSpeed)}
         syncKey={boardSyncNonce}
       />
       {pendingPromo && (
         <PromotionPicker
           color={pendingPromo.color}
           pieceSetId={prefs.pieceSetId}
+          square={pendingPromo.dest}
+          orientation={orientation}
           onPick={(piece) => {
             const p = pendingPromo;
             setPendingPromo(null);

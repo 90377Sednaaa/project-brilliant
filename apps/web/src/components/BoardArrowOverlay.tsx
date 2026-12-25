@@ -15,7 +15,7 @@ import {
   type Color,
 } from '@project-brilliant/chess-core';
 
-export type CustomBoardArrow = BoardArrowInput;
+export type CustomBoardArrow = BoardArrowInput & { isDraft?: boolean };
 
 interface BoardArrowOverlayProps {
   arrows: CustomBoardArrow[];
@@ -53,8 +53,11 @@ export const BoardArrowOverlay = React.memo(function BoardArrowOverlay({
   const geometries = React.useMemo(
     () =>
       arrows
-        .map((arrow) => buildBoardArrowGeometry(arrow, orientation))
-        .filter((g): g is BoardArrowGeometry => g !== null),
+        .map((arrow) => {
+          const geo = buildBoardArrowGeometry(arrow, orientation);
+          return geo ? { geo, isDraft: Boolean(arrow.isDraft) } : null;
+        })
+        .filter((item): item is { geo: BoardArrowGeometry; isDraft: boolean } => item !== null),
     [arrows, orientation]
   );
 
@@ -96,10 +99,10 @@ export const BoardArrowOverlay = React.memo(function BoardArrowOverlay({
           {dropPoint && (
             <rect
               data-drop-target="true"
-              x={dropPoint.x - 50}
-              y={dropPoint.y - 50}
-              width="100"
-              height="100"
+              x={dropPoint.x - 48}
+              y={dropPoint.y - 48}
+              width="96"
+              height="96"
               fill="#ffffff"
               fillOpacity="0.34"
               stroke="#ffffff"
@@ -116,29 +119,25 @@ export const BoardArrowOverlay = React.memo(function BoardArrowOverlay({
           className="pointer-events-none absolute inset-0 z-10 h-full w-full overflow-hidden"
           aria-hidden="true"
         >
-          {geometries.map((geo) => {
+          {geometries.map(({ geo, isDraft }) => {
             const color = arrowColorForHue(arrowHue, geo.brush);
             return (
-              // Outer group carries the user's Arrow intensity; the entrance
-              // animation lives on an inner group so its opacity keyframes
-              // cannot override the intensity attribute.
-              <g key={`${geo.brush}:${geo.shaftPath}`} opacity={resolvedArrowOpacity}>
-                <g className="pb-arrow-in">
-                  <path
-                    d={geo.shaftPath}
-                    fill="none"
-                    stroke={color}
-                    strokeWidth="20"
-                    strokeLinecap="butt"
-                    strokeLinejoin="miter"
-                  />
-                  <path
-                    d={geo.headPath}
-                    fill={color}
-                    stroke={color}
-                    strokeWidth="3"
-                    strokeLinejoin="round"
-                  />
+              // Outer group carries the user's Arrow intensity. Inner group scales
+              // smoothly from the arrow origin in viewBox space with zero mask or
+              // opacity flash.
+              <g key={`${geo.brush}:${geo.outlinePath}`} opacity={resolvedArrowOpacity}>
+                <g
+                  className={isDraft ? undefined : 'pb-arrow-in'}
+                  style={
+                    isDraft
+                      ? undefined
+                      : {
+                          transformBox: 'view-box',
+                          transformOrigin: `${geo.originPoint.x}px ${geo.originPoint.y}px`,
+                        }
+                  }
+                >
+                  <path d={geo.outlinePath} fill={color} />
                 </g>
               </g>
             );

@@ -714,7 +714,7 @@ export function ResignConfirmDialog({
               onClick={onConfirm}
               className="pb-btn-danger inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-[10px] px-4 py-3 text-[15.5px] font-black"
             >
-              <ResignIcon size={19} className="brightness-0 invert" />
+              <ResignIcon size={19} />
               <span>Resign game</span>
             </button>
             <button

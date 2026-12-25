@@ -109,17 +109,32 @@ export function GameReviewCtaIcon({ size = 24, className = '' }: IconProps) {
   );
 }
 
-/** Supplied action glyphs: Game Review, New Bot, Rematch, Bot, Star and Checkmate. */
+/** Supplied action glyphs: inline currentColor SVGs so hover/active states tint cleanly. */
 export function GameReviewIcon({ size = 18, className = '' }: IconProps) {
-  return <AssetNavIcon src="/icons/game-review.svg" size={size} className={className} />;
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" shapeRendering="geometricPrecision" aria-hidden="true" className={`shrink-0 ${className}`}>
+      <path fillRule="evenodd" d="M 10.5 2.5 A 8 8 0 1 0 10.5 18.5 A 8 8 0 1 0 10.5 2.5 Z M 10.5 4.75 A 5.75 5.75 0 1 1 10.5 16.25 A 5.75 5.75 0 1 1 10.5 4.75 Z" />
+      <path d="M 16.5 14.7 L 21.3 19.5 A 1.27 1.27 0 0 1 19.5 21.3 L 14.7 16.5 Z" />
+      <circle cx="10.5" cy="8.1" r="1.7" />
+      <path d="M 9.1 9.7 H 11.9 C 12.2 9.7 12.2 10.6 11.6 10.7 C 11.5 11.9 12.2 12.9 13.2 13.4 Q 13.6 13.5 13.6 13.9 V 14.2 Q 13.6 14.6 13.2 14.6 H 7.8 Q 7.4 14.6 7.4 14.2 V 13.9 Q 7.4 13.5 7.8 13.4 C 8.8 12.9 9.5 11.9 9.4 10.7 C 8.8 10.6 8.8 9.7 9.1 9.7 Z" />
+    </svg>
+  );
 }
 
 export function NewBotIcon({ size = 16, className = '' }: IconProps) {
-  return <AssetNavIcon src="/icons/new-bot.svg" size={size} className={className} />;
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" shapeRendering="geometricPrecision" aria-hidden="true" className={`shrink-0 ${className}`}>
+      <path d="M 10 6 A 2 2 0 0 1 14 6 V 10 H 18 A 2 2 0 0 1 18 14 H 14 V 18 A 2 2 0 0 1 10 18 V 14 H 6 A 2 2 0 0 1 6 10 H 10 Z" />
+    </svg>
+  );
 }
 
 export function RematchIcon({ size = 16, className = '' }: IconProps) {
-  return <AssetNavIcon src="/icons/rematch.svg" size={size} className={className} />;
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" shapeRendering="geometricPrecision" aria-hidden="true" className={`shrink-0 ${className}`}>
+      <path d="M 5.65 16.45 A 7.75 7.75 0 1 0 5.65 7.55 L 4.38 6.66 L 4.67 11.14 L 8.97 9.88 L 7.70 8.99 A 5.25 5.25 0 1 1 7.70 15.01 A 1.25 1.25 0 0 0 5.65 16.45 Z" />
+    </svg>
+  );
 }
 
 export function BotGlyphIcon({ size = 16, className = '' }: IconProps) {
@@ -127,36 +142,67 @@ export function BotGlyphIcon({ size = 16, className = '' }: IconProps) {
 }
 
 export function StarGlyphIcon({ size = 14, className = '' }: IconProps) {
-  return <AssetNavIcon src="/icons/star.svg" size={size} className={className} />;
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="#FBBF24" shapeRendering="geometricPrecision" aria-hidden="true" className={`shrink-0 ${className}`}>
+      <path d="M 11.60 3.72 Q 12.00 2.80 12.40 3.72 L 14.25 8.04 Q 14.65 8.96 15.65 9.05 L 20.32 9.48 Q 21.32 9.57 20.56 10.23 L 17.04 13.33 Q 16.28 13.99 16.50 14.97 L 17.54 19.55 Q 17.76 20.53 16.90 20.02 L 12.86 17.61 Q 12.00 17.10 11.14 17.61 L 7.10 20.02 Q 6.24 20.53 6.46 19.55 L 7.50 14.97 Q 7.72 13.99 6.96 13.33 L 3.44 10.23 Q 2.68 9.57 3.68 9.48 L 8.35 9.05 Q 9.35 8.96 9.75 8.04 Z" />
+    </svg>
+  );
 }
 
 export function CheckmateIcon({ size = 20, className = '' }: IconProps) {
   return <AssetNavIcon src="/icons/checkmate.webp" size={size} className={className} />;
 }
 
-/** Supplied control glyphs: back, close, hint, resign, undo, redo. */
+/** Supplied control glyphs: inline currentColor SVGs for uniform tinting and contrast. */
 export function BackIcon({ size = 24, className = '' }: IconProps) {
-  return <AssetNavIcon src="/icons/back.svg" size={size} className={className} />;
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" shapeRendering="geometricPrecision" aria-hidden="true" className={`shrink-0 ${className}`}>
+      <path d="M 3.6 10.9 L 9.8 4.7 A 1.55 1.55 0 0 1 12.0 6.9 L 8.5 10.4 H 18.85 A 1.6 1.6 0 0 1 18.85 13.6 H 8.5 L 12.0 17.1 A 1.55 1.55 0 0 1 9.8 19.3 L 3.6 13.1 C 3.0 12.5 3.0 11.5 3.6 10.9 Z" />
+    </svg>
+  );
 }
 
 export function CloseIcon({ size = 18, className = '' }: IconProps) {
-  return <AssetNavIcon src="/icons/close.svg" size={size} className={className} />;
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" shapeRendering="geometricPrecision" aria-hidden="true" className={`shrink-0 ${className}`}>
+      <path d="M 16.57 5.1 A 1.65 1.65 0 0 1 18.9 7.43 L 14.33 12 L 18.9 16.57 A 1.65 1.65 0 0 1 16.57 18.9 L 12 14.33 L 7.43 18.9 A 1.65 1.65 0 0 1 5.1 16.57 L 9.67 12 L 5.1 7.43 A 1.65 1.65 0 0 1 7.43 5.1 L 12 9.67 Z" />
+    </svg>
+  );
 }
 
 export function HintIcon({ size = 20, className = '' }: IconProps) {
-  return <AssetNavIcon src="/icons/hint.svg" size={size} className={className} />;
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" shapeRendering="geometricPrecision" aria-hidden="true" className={`shrink-0 ${className}`}>
+      <path d="M 12 2.25 C 15.59 2.25, 18.5 5.16, 18.5 8.75 C 18.5 11.15, 17.25 13.15, 15.8 14.35 C 15.25 14.8, 14.9 15.25, 14.9 15.75 Q 14.9 16.25, 14.4 16.25 H 9.6 Q 9.1 16.25, 9.1 15.75 C 9.1 15.25, 8.75 14.8, 8.2 14.35 C 6.75 13.15, 5.5 11.15, 5.5 8.75 C 5.5 5.16, 8.41 2.25, 12 2.25 Z" />
+      <rect x="9.1" y="17.4" width="5.8" height="1.65" rx="0.825" />
+      <path d="M 9.8 20.05 H 14.2 A 2.2 1.7 0 0 1 9.8 20.05 Z" />
+    </svg>
+  );
 }
 
 export function ResignIcon({ size = 20, className = '' }: IconProps) {
-  return <AssetNavIcon src="/icons/resign.svg" size={size} className={className} />;
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" shapeRendering="geometricPrecision" aria-hidden="true" className={`shrink-0 ${className}`}>
+      <rect x="5" y="3.5" width="2" height="17" rx="1" />
+      <path d="M 6.5 5.0 C 9.5 3.3, 12.5 3.5, 14.2 4.8 C 15.8 6.0, 17.4 5.9, 18.6 5.1 Q 19.5 4.5, 19.5 5.7 V 13.1 Q 19.5 13.9, 18.7 14.3 C 17.2 15.0, 15.5 15.0, 13.8 13.8 C 12.0 12.5, 9.2 12.4, 6.5 14.0 Z" />
+    </svg>
+  );
 }
 
 export function UndoIcon({ size = 20, className = '' }: IconProps) {
-  return <AssetNavIcon src="/icons/undo.svg" size={size} className={className} />;
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" shapeRendering="geometricPrecision" aria-hidden="true" className={`shrink-0 ${className}`}>
+      <path d="M 9.5 8.25 H 14 A 6 6 0 0 1 14 20.25 H 9.5 A 1.25 1.25 0 0 1 9.5 17.75 H 14 A 3.5 3.5 0 0 0 14 10.75 H 9.5 V 13.8 Q 9.5 14.5 8.96 14.05 L 4.04 9.95 Q 3.35 9.5 4.04 9.05 L 8.96 4.95 Q 9.5 4.5 9.5 5.2 Z" />
+    </svg>
+  );
 }
 
 export function RedoIcon({ size = 14, className = '' }: IconProps) {
-  return <AssetNavIcon src="/icons/redo.svg" size={size} className={className} />;
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" shapeRendering="geometricPrecision" aria-hidden="true" className={`shrink-0 ${className}`}>
+      <path d="M 14.5 8.25 H 10 A 6 6 0 0 0 10 20.25 H 14.5 A 1.25 1.25 0 0 0 14.5 17.75 H 10 A 3.5 3.5 0 0 1 10 10.75 H 14.5 V 13.8 Q 14.5 14.5 15.04 14.05 L 19.96 9.95 Q 20.65 9.5 19.96 9.05 L 15.04 4.95 Q 14.5 4.5 14.5 5.2 Z" />
+    </svg>
+  );
 }
 
 
@@ -183,23 +229,45 @@ export function FlipBoardIcon({ size = 18, className = '' }: IconProps) {
 }
 
 export function FirstIcon({ size = 18, className = '' }: IconProps) {
-  return <AssetNavIcon src="/icons/first-move.svg" size={size} className={className} />;
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" shapeRendering="geometricPrecision" aria-hidden="true" className={`shrink-0 ${className}`}>
+      <rect x="4.5" y="4.5" width="3.3" height="15" rx="1.2" />
+      <path d="M 17.6 4.7 C 17.0 4.1 16.0 4.1 15.4 4.7 L 9.5 10.9 C 8.9 11.5 8.9 12.5 9.5 13.1 L 15.4 19.3 C 16.0 19.9 17.0 19.9 17.6 19.3 L 18.6 18.3 C 19.2 17.7 19.2 16.7 18.6 16.1 L 14.7 12 L 18.6 7.9 C 19.2 7.3 19.2 6.3 18.6 5.7 Z" />
+    </svg>
+  );
 }
 
 export function LastIcon({ size = 18, className = '' }: IconProps) {
-  return <AssetNavIcon src="/icons/last-move.svg" size={size} className={className} />;
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" shapeRendering="geometricPrecision" aria-hidden="true" className={`shrink-0 ${className}`}>
+      <path d="M 6.4 4.7 C 7.0 4.1 8.0 4.1 8.6 4.7 L 14.5 10.9 C 15.1 11.5 15.1 12.5 14.5 13.1 L 8.6 19.3 C 8.0 19.9 7.0 19.9 6.4 19.3 L 5.4 18.3 C 4.8 17.7 4.8 16.7 5.4 16.1 L 9.3 12 L 5.4 7.9 C 4.8 7.3 4.8 6.3 5.4 5.7 Z" />
+      <rect x="16.2" y="4.5" width="3.3" height="15" rx="1.2" />
+    </svg>
+  );
 }
 
 export function PrevIcon({ size = 18, className = '' }: IconProps) {
-  return <AssetNavIcon src="/icons/previous-move.svg" size={size} className={className} />;
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" shapeRendering="geometricPrecision" aria-hidden="true" className={`shrink-0 ${className}`}>
+      <path d="M 15.6 4.6 C 15.0 4.0 14.0 4.0 13.4 4.6 L 7.1 10.9 C 6.5 11.5 6.5 12.5 7.1 13.1 L 13.4 19.4 C 14.0 20.0 15.0 20.0 15.6 19.4 L 16.6 18.4 C 17.2 17.8 17.2 16.8 16.6 16.2 L 12.4 12 L 16.6 7.8 C 17.2 7.2 17.2 6.2 16.6 5.6 Z" />
+    </svg>
+  );
 }
 
 export function NextIcon({ size = 18, className = '' }: IconProps) {
-  return <AssetNavIcon src="/icons/next-move.svg" size={size} className={className} />;
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" shapeRendering="geometricPrecision" aria-hidden="true" className={`shrink-0 ${className}`}>
+      <path d="M 8.4 4.6 C 9.0 4.0 10.0 4.0 10.6 4.6 L 16.9 10.9 C 17.5 11.5 17.5 12.5 16.9 13.1 L 10.6 19.4 C 10.0 20.0 9.0 20.0 8.4 19.4 L 7.4 18.4 C 6.8 17.8 6.8 16.8 7.4 16.2 L 11.6 12 L 7.4 7.8 C 6.8 7.2 6.8 6.2 7.4 5.6 Z" />
+    </svg>
+  );
 }
 
 export function PlayGlyphIcon({ size = 22, className = '' }: IconProps) {
-  return <AssetNavIcon src="/icons/play-glyph.svg" size={size} className={className} />;
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" shapeRendering="geometricPrecision" aria-hidden="true" className={`shrink-0 ${className}`}>
+      <path d="M 5.2 5.1 V 18.9 Q 5.2 20.6 6.8 19.7 L 19.4 12.95 Q 20.8 12 19.4 11.05 L 6.8 4.3 Q 5.2 3.4 5.2 5.1 Z" />
+    </svg>
+  );
 }
 
 export function PauseGlyphIcon({ size = 22, className = '' }: IconProps) {

@@ -110,6 +110,38 @@ function parseChessComUrl(rawUrl: string): { kind: 'live' | 'daily'; id: string 
   return null;
 }
 
+function detectChessComUrlViewerHint(rawUrl: string): { username?: string; color?: 'white' | 'black' } {
+  try {
+    const u = new URL(rawUrl.trim());
+    const colorParam = (u.searchParams.get('color') ?? u.searchParams.get('perspective') ?? '').trim().toLowerCase();
+    const color = colorParam === 'white' || colorParam === 'black' ? colorParam : undefined;
+    const username = (u.searchParams.get('username') ?? u.searchParams.get('user') ?? '').trim() || undefined;
+    return { username, color };
+  } catch {
+    return {};
+  }
+}
+
+function applyChessComUrlHint(game: ImportedGame, rawUrl: string): ImportedGame {
+  const hint = detectChessComUrlViewerHint(rawUrl);
+  if (hint.color) {
+    game.headers['ViewerColor'] = hint.color;
+  } else if (hint.username) {
+    const target = hint.username.toLowerCase();
+    const w = game.white.name.trim().toLowerCase();
+    const b = game.black.name.trim().toLowerCase();
+    if (w === target && b !== target) game.headers['ViewerColor'] = 'white';
+    else if (b === target && w !== target) game.headers['ViewerColor'] = 'black';
+  }
+  return game;
+}
+
+function parseLichessUrlPerspective(rawUrl: string): 'white' | 'black' | undefined {
+  const m = rawUrl.trim().match(/lichess\.org\/[a-zA-Z0-9]{8,12}\/(white|black)(?:[/?#]|$)/i);
+  const side = m?.[1]?.toLowerCase();
+  return side === 'white' || side === 'black' ? side : undefined;
+}
+
 function parseLichessGameId(rawUrl: string): string | null {
   const trimmed = rawUrl.trim();
   const m = trimmed.match(/lichess\.org\/([a-zA-Z0-9]{8})(?:[a-zA-Z0-9]{4})?(?:[/?#]|$)/);
@@ -202,7 +234,7 @@ export async function importChessComUrl(url: string): Promise<ImportedGame> {
   // failure or waste a round trip before the fallback.
   if (!Capacitor.isNativePlatform()) {
     const proxied = await importChessComUrlViaProxy(url);
-    if ('game' in proxied) return proxied.game;
+    if ('game' in proxied) return applyChessComUrlHint(proxied.game, url);
     throw new Error(
       'Chess.com URL import needs the import proxy. Set NEXT_PUBLIC_API_URL to a deployed proxy (see README → Import proxy) or run `npm run dev:api` locally. Meanwhile you can import by Chess.com username or paste the PGN.'
     );
@@ -246,7 +278,10 @@ export async function importChessComUrl(url: string): Promise<ImportedGame> {
     );
   }
 
-  return chessComCallbackToGame(payload, `https://www.chess.com/game/${parsed.kind}/${parsed.id}`);
+  return applyChessComUrlHint(
+    chessComCallbackToGame(payload, `https://www.chess.com/game/${parsed.kind}/${parsed.id}`),
+    url
+  );
 }
 
 export async function fetchChessComUserGames(usernameInput: string): Promise<GameSummary[]> {
@@ -362,11 +397,14 @@ export async function importLichessUrl(url: string): Promise<ImportedGame> {
   }
 
   try {
-    return parsePgnGame(res.text, {
+    const game = parsePgnGame(res.text, {
       id,
       source: 'lichess',
       sourceUrl: `https://lichess.org/${id}`,
     });
+    const urlSide = parseLichessUrlPerspective(url);
+    if (urlSide) game.headers['ViewerColor'] = urlSide;
+    return game;
   } catch (err) {
     throw new Error(`Failed to import Lichess game (${errorMessage(err, 'invalid PGN')}).`);
   }

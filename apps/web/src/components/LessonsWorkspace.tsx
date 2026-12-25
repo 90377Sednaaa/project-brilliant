@@ -46,7 +46,7 @@ import {
   type UserPreferences,
 } from '@/lib/storage';
 import { resolveCoachGender } from '@/lib/tts-engine';
-import { ChessBoardStage, type BoardArrow } from './ChessBoardStage';
+import { ChessBoardStage, moveSpeedToDurationMs, type BoardArrow } from './ChessBoardStage';
 import { CoachAvatar } from './CoachAvatar';
 import { DesktopBoardShell } from './DesktopBoardShell';
 import { HintIcon, LearnIcon, SettingsIcon, TrophyEmblemIcon } from './NavIcons';
@@ -860,12 +860,15 @@ export function LessonsWorkspace({
         movableColor={turnColor}
         dests={boardInteractive ? dests : new Map()}
         onMove={(orig, dest) => applyStudentMove(orig, dest)}
+        animationDurationMs={moveSpeedToDurationMs(prefs.moveAnimationSpeed)}
         syncKey={boardSyncNonce}
       />
       {pendingPromo && (
         <PromotionPicker
           color={pendingPromo.color}
           pieceSetId={prefs.pieceSetId}
+          square={pendingPromo.dest}
+          orientation={activeLesson.orientation}
           onPick={(piece) => {
             const p = pendingPromo;
             setPendingPromo(null);

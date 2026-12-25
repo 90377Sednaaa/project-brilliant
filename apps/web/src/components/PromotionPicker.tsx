@@ -4,9 +4,12 @@ import React, { useEffect } from 'react';
 import { getPieceAssetUrl, type Color, type PieceSetId, type PromotionPiece } from '@project-brilliant/chess-core';
 import { CloseIcon } from './NavIcons';
 
-interface PromotionPickerProps {
+export interface PromotionPickerProps {
   color: Color;
   pieceSetId: PieceSetId;
+  /** Destination square (e.g. "e8") to anchor the picker directly on the promotion file. */
+  square?: string;
+  orientation?: Color;
   onPick: (piece: PromotionPiece) => void;
   onCancel: () => void;
 }
@@ -18,7 +21,14 @@ const CHOICES: Array<{ id: PromotionPiece; label: string; code: string; shortcut
   { id: 'n', label: 'Knight', code: 'N', shortcut: 'N' },
 ];
 
-export function PromotionPicker({ color, pieceSetId, onPick, onCancel }: PromotionPickerProps) {
+export function PromotionPicker({
+  color,
+  pieceSetId,
+  square,
+  orientation,
+  onPick,
+  onCancel,
+}: PromotionPickerProps) {
   const prefix = color === 'white' ? 'w' : 'b';
 
   useEffect(() => {
@@ -38,6 +48,79 @@ export function PromotionPicker({ color, pieceSetId, onPick, onCancel }: Promoti
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [onPick, onCancel]);
+
+  let anchoredCol: number | null = null;
+  let isTopEdge = true;
+  if (square && square.length >= 2 && orientation) {
+    const file = square.toLowerCase().charCodeAt(0) - 97;
+    const rank = Number(square[1]) - 1;
+    if (file >= 0 && file <= 7 && rank >= 0 && rank <= 7) {
+      anchoredCol = orientation === 'white' ? file : 7 - file;
+      isTopEdge = (orientation === 'white' && rank === 7) || (orientation === 'black' && rank === 0);
+    }
+  }
+
+  if (anchoredCol !== null) {
+    const orderedChoices = isTopEdge ? CHOICES : [...CHOICES].reverse();
+    return (
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Choose promotion piece"
+        onPointerDown={onCancel}
+        className="absolute inset-0 z-30 rounded-[7px] bg-black/28"
+      >
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          style={{
+            left: `${anchoredCol * 12.5}%`,
+            width: '12.5%',
+            ...(isTopEdge ? { top: 0 } : { bottom: 0 }),
+          }}
+          className="pb-promo-card absolute flex flex-col overflow-hidden rounded-[6px] border border-white/20 bg-[#f4f1ea] shadow-[0_10px_28px_rgba(0,0,0,0.55)]"
+        >
+          {!isTopEdge && (
+            <button
+              type="button"
+              onClick={onCancel}
+              aria-label="Cancel promotion"
+              className="flex h-7 w-full items-center justify-center bg-[#262421] text-ink-muted hover:bg-[#35322e] hover:text-ink"
+            >
+              <CloseIcon size={14} />
+            </button>
+          )}
+          {orderedChoices.map((choice) => (
+            <button
+              key={choice.id}
+              type="button"
+              autoFocus={choice.id === 'q'}
+              onClick={() => onPick(choice.id)}
+              aria-label={`Promote to ${choice.label}`}
+              title={`${choice.label} (${choice.shortcut})`}
+              className="flex aspect-square w-full items-center justify-center p-[6%] transition-colors hover:bg-[#d8e8c0] focus-visible:bg-[#d8e8c0] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#4f7f24]"
+            >
+              <img
+                src={getPieceAssetUrl(pieceSetId, `${prefix}${choice.code}`)}
+                alt=""
+                draggable={false}
+                className="h-full w-full select-none object-contain"
+              />
+            </button>
+          ))}
+          {isTopEdge && (
+            <button
+              type="button"
+              onClick={onCancel}
+              aria-label="Cancel promotion"
+              className="flex h-7 w-full items-center justify-center bg-[#262421] text-ink-muted hover:bg-[#35322e] hover:text-ink"
+            >
+              <CloseIcon size={14} />
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div

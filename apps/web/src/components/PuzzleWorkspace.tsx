@@ -52,7 +52,7 @@ import {
   type ThemeLevelProgress,
 } from '@/lib/puzzle-api';
 import { loadPuzzleStats, savePuzzleStats, type UserPreferences } from '@/lib/storage';
-import { ChessBoardStage, type BoardArrow } from './ChessBoardStage';
+import { ChessBoardStage, moveSpeedToDurationMs, type BoardArrow } from './ChessBoardStage';
 import { DesktopBoardShell } from './DesktopBoardShell';
 import { MobileFullPage } from './MobileFullPage';
 import { GameReviewIcon, HintIcon, PuzzleIcon, SettingsIcon } from './NavIcons';
@@ -704,10 +704,11 @@ export function PuzzleWorkspace({ prefs, onAnalyzeGame, onOpenSettings }: Puzzle
         movableColor={solverColor}
         dests={boardInteractive ? dests : new Map()}
         onMove={(orig, dest) => applyPlayerMove(orig, dest)}
+        animationDurationMs={moveSpeedToDurationMs(prefs.moveAnimationSpeed)}
         syncKey={boardSyncNonce}
       />
       {fetchingDb && (
-        <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center rounded-[7px] bg-black/35 backdrop-blur-[1px]">
+        <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center rounded-[7px] bg-black/35 md:backdrop-blur-[1px]">
           <div className="inline-flex items-center gap-2 rounded-full border border-white/12 bg-[#1f1e1c]/95 px-3.5 py-2 text-[12px] font-bold text-ink shadow-lg">
             <Loader2 size={14} className="animate-spin text-[#a9d874]" />
             <span>Loading puzzle…</span>
@@ -718,6 +719,8 @@ export function PuzzleWorkspace({ prefs, onAnalyzeGame, onOpenSettings }: Puzzle
         <PromotionPicker
           color={pendingPromo.color}
           pieceSetId={prefs.pieceSetId}
+          square={pendingPromo.dest}
+          orientation={solverColor}
           onPick={(piece) => {
             const p = pendingPromo;
             setPendingPromo(null);

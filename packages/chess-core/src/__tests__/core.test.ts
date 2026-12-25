@@ -15,6 +15,7 @@ import {
   buildGameReview,
   chessComCallbackToGame,
   computeBotWinStars,
+  computeMaterialFromFen,
   getBotBestStars,
   getBotProfile,
   getBotTierStarSummary,
@@ -292,6 +293,16 @@ describe('Board arrow geometry and hue', () => {
     // e2 center (450,650) -> neck (450,486); head tip at e4 center (450,450)
     expect(numbers(geo!.shaftPath)).toEqual([450, 650, 450, 486]);
     expect(numbers(geo!.headPath)).toEqual([450, 450, 471.5, 486, 428.5, 486]);
+    expect(geo!.outlinePath.trim().endsWith('Z')).toBe(true);
+    expect(geo!.originPoint).toEqual({ x: 450, y: 650 });
+  });
+
+  it('produces a closed seamless outlinePath and originPoint for knight arrows', () => {
+    const geo = buildBoardArrowGeometry({ orig: 'b1', dest: 'c3', brush: 'whatif' }, 'white');
+    expect(geo).not.toBeNull();
+    expect(geo!.outlinePath.trim().endsWith('Z')).toBe(true);
+    expect(geo!.outlinePath.startsWith('M ')).toBe(true);
+    expect(geo!.originPoint).toEqual({ x: 150, y: 750 });
   });
 
   it('maps annotation squares to the 800x800 board in both orientations', () => {
@@ -643,6 +654,32 @@ describe('Audit regression tests', () => {
   it('clamps non-finite/fractional bot stars safely', () => {
     expect(getBotBestStars({ wins: 1, losses: 0, draws: 0, beatenFriendly: true, beatenChallenge: false, bestStars: 2.9 as 2 })).toBe(2);
     expect(getBotBestStars({ wins: 1, losses: 0, draws: 0, beatenFriendly: false, beatenChallenge: false, bestStars: Number.NaN as 0 })).toBe(0);
+  });
+
+  it('flags an active GameSession on timeout without marking it resigned', async () => {
+    const session = new GameSession('flag-test', new LocalTransport());
+    await session.start();
+    await session.flag('white');
+    const snap = session.getSnapshot();
+    expect(snap.status).toBe('timeout');
+    expect(snap.winner).toBe('black');
+    session.dispose();
+  });
+
+  it('computes material balance and captured pieces directly from a FEN', () => {
+    const startMat = computeMaterialFromFen(getStartingFen());
+    expect(startMat).not.toBeNull();
+    expect(startMat!.materialDiff).toBe(0);
+    expect(startMat!.capturedByWhite).toEqual([]);
+    expect(startMat!.capturedByBlack).toEqual([]);
+
+    // After Black loses queen and one pawn (White is +10)
+    const mat = computeMaterialFromFen('rnb1kbnr/pppp1ppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1');
+    expect(mat).not.toBeNull();
+    expect(mat!.materialDiff).toBe(10);
+    expect(mat!.capturedByWhite).toContain('queen');
+    expect(mat!.capturedByWhite).toContain('pawn');
+    expect(computeMaterialFromFen('not-a-fen')).toBeNull();
   });
 });
 

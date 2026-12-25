@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="512" height="512" fill="none">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" fill="none">
   <circle cx="50" cy="50" r="50" fill="#5C8BB0" />
   <!-- Glyph from the palette (24x24) scaled to 66% of the medallion -->
   <g transform="translate(17 17) scale(2.75)">

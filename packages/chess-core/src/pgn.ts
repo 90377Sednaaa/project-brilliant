@@ -7,7 +7,7 @@ import { makeSanAndPlay, parseSan } from 'chessops/san';
 import { makeUci, parseUci } from 'chessops/util';
 import { matchOpening } from './openings.js';
 import { computeMaterialSnapshot, normalizeResult, parseTimeControl } from './tcn.js';
-import type { Color, GameSource, ImportedGame, ParsedMove, PromotionPiece } from './types.js';
+import type { Color, GameSource, ImportedGame, ParsedMove, PieceRole, PromotionPiece } from './types.js';
 
 function parseClkComment(comments?: string[]): number | undefined {
   if (!comments || comments.length === 0) return undefined;
@@ -322,6 +322,21 @@ export function applyMoveToFen(
 
 export function getStartingFen(): string {
   return makeFen(defaultPosition('chess').toSetup());
+}
+
+/**
+ * Computes material balance and captured pieces directly from any FEN string.
+ */
+export function computeMaterialFromFen(fen: string): {
+  materialDiff: number;
+  capturedByWhite: Array<Exclude<PieceRole, 'king'>>;
+  capturedByBlack: Array<Exclude<PieceRole, 'king'>>;
+} | null {
+  const setupRes = parseFen(fen);
+  if (!setupRes.isOk) return null;
+  const posRes = Chess.fromSetup(setupRes.value);
+  if (!posRes.isOk) return null;
+  return computeMaterialSnapshot(posRes.value);
 }
 
 /**

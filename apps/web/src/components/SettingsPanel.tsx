@@ -155,6 +155,7 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
   const [storageSummary, setStorageSummary] = useState<{ games: number; bytes: number } | null>(null);
   const [dataNotice, setDataNotice] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
   const [byokTest, setByokTest] = useState<{ busy: boolean; ok?: boolean; text: string } | null>(null);
+  const [activeTab, setActiveTab] = useState<'engine' | 'voice' | 'coach' | 'data'>('engine');
   const resetDialogRef = useRef<HTMLDivElement | null>(null);
   const clearDialogRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -439,30 +440,50 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
         </button>
       </div>
 
-      {/* Sticky in-page section jump nav */}
-      <nav
+      {/* Segmented Settings tabs — shows one focused section at a time */}
+      <div
+        role="tablist"
         aria-label="Settings sections"
-        className="pb-scroll sticky top-0 z-10 -mx-4 mt-5 flex gap-1.5 overflow-x-auto border-b border-white/8 bg-[#1b1a18]/95 px-4 py-2 backdrop-blur sm:-mx-8 sm:px-8"
+        className="pb-no-scrollbar mt-5 flex gap-1.5 overflow-x-auto rounded-[12px] border border-white/[0.08] bg-[#22211f] p-1.5 sm:grid sm:grid-cols-4 sm:overflow-visible"
       >
-        {[
-          { id: 'settings-engine', label: 'Engine' },
-          { id: 'settings-voice', label: 'Voice' },
-          { id: 'settings-coach', label: 'AI Coach' },
-          { id: 'settings-data', label: 'Data & privacy' },
-        ].map((s) => (
-          <button
-            key={s.id}
-            type="button"
-            onClick={() => document.getElementById(s.id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
-            className="pb-press inline-flex min-h-[36px] shrink-0 items-center rounded-[8px] px-3 text-[12px] font-bold text-ink-muted hover:bg-white/[0.06] hover:text-ink"
-          >
-            {s.label}
-          </button>
-        ))}
-      </nav>
+        {(
+          [
+            { id: 'engine', label: 'Engine', icon: <Cpu size={14} className="shrink-0" /> },
+            { id: 'voice', label: 'Voice', icon: <Volume2 size={14} className="shrink-0" /> },
+            { id: 'coach', label: 'AI Coach', icon: <Sparkles size={14} className="shrink-0" /> },
+            { id: 'data', label: 'Data & privacy', icon: <Database size={14} className="shrink-0" /> },
+          ] as const
+        ).map((s) => {
+          const active = activeTab === s.id;
+          return (
+            <button
+              key={s.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              aria-controls={`settings-panel-${s.id}`}
+              onClick={() => setActiveTab(s.id)}
+              className={`pb-press inline-flex min-h-[38px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-[8px] border px-3 text-[12.5px] font-bold transition-colors sm:w-full ${
+                active
+                  ? 'border-[#7fbf45]/50 bg-[#323d28] text-[#d9f0ba]'
+                  : 'border-transparent text-ink-muted hover:bg-white/[0.05] hover:text-ink'
+              }`}
+            >
+              {s.icon}
+              <span>{s.label}</span>
+            </button>
+          );
+        })}
+      </div>
 
-      <div id="settings-engine" className="mt-6 space-y-5 scroll-mt-16">
+      <div
+        key={activeTab}
+        id={`settings-panel-${activeTab}`}
+        role="tabpanel"
+        className="pb-tab-panel-in mt-5"
+      >
         {/* Engine Settings */}
+        {activeTab === 'engine' && (
         <SettingsCard
           icon={<Cpu size={17} />}
           title="Stockfish 19 Lite Engine"
@@ -522,10 +543,53 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
               onChange={() => onUpdate({ showBestMoveArrow: !prefs.showBestMoveArrow })}
             />
           </div>
+
+          <div className="border-t border-white/8 pt-3.5">
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+              <div className="min-w-0">
+                <div className="text-[13.5px] font-bold text-ink">Move animation</div>
+                <p className="mt-0.5 text-[12px] text-ink-muted">
+                  Piece slide speed across all boards (automatically disabled when reduced motion is enabled).
+                </p>
+              </div>
+              <div
+                role="radiogroup"
+                aria-label="Move animation speed"
+                className="inline-flex shrink-0 rounded-[8px] border border-white/10 bg-[#1c1b19] p-0.5"
+              >
+                {(
+                  [
+                    { id: 'instant', label: 'Instant' },
+                    { id: 'fast', label: 'Fast' },
+                    { id: 'normal', label: 'Normal' },
+                  ] as const
+                ).map((opt) => {
+                  const active = (prefs.moveAnimationSpeed ?? 'normal') === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      onClick={() => onUpdate({ moveAnimationSpeed: opt.id })}
+                      className={`rounded-[6px] px-2.5 py-1.5 text-[12px] font-bold transition-colors ${
+                        active
+                          ? 'bg-[#4f7f24] text-white'
+                          : 'text-ink-muted hover:text-ink'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
         </SettingsCard>
+        )}
 
         {/* Voiceovers (TTS) */}
-        <div id="settings-voice" className="scroll-mt-16">
+        {activeTab === 'voice' && (
         <SettingsCard
           icon={<Volume2 size={17} />}
           title="Coach Voiceover"
@@ -1055,10 +1119,10 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
             </label>
           </div>
         </SettingsCard>
-        </div>
+        )}
 
         {/* Optional BYOK AI Coach */}
-        <div id="settings-coach" className="scroll-mt-16">
+        {activeTab === 'coach' && (
         <SettingsCard
           icon={<Sparkles size={17} />}
           title="AI Coach (Bring Your Own Key)"
@@ -1185,10 +1249,10 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
             </span>
           </div>
         </SettingsCard>
-        </div>
+        )}
 
         {/* Data & Privacy */}
-        <div id="settings-data" className="scroll-mt-16">
+        {activeTab === 'data' && (
         <SettingsCard
           icon={<Database size={17} />}
           title="Data & privacy"
@@ -1259,7 +1323,7 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
             </div>
           </div>
         </SettingsCard>
-        </div>
+        )}
       </div>
 
       {/* Reset confirmation */}
@@ -1269,7 +1333,7 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
           aria-modal="true"
           aria-labelledby="reset-dialog-title"
           onPointerDown={() => setResetDialogOpen(false)}
-          className="pb-backdrop-enter fixed inset-0 z-[60] flex items-center justify-center bg-black/76 p-4 backdrop-blur-[2px]"
+          className="pb-backdrop-enter fixed inset-0 z-[60] flex items-center justify-center bg-black/76 p-4 md:backdrop-blur-[2px]"
         >
           <div
             ref={resetDialogRef}

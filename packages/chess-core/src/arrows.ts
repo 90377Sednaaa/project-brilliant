@@ -10,6 +10,8 @@ export interface BoardArrowGeometry {
   brush: ArrowBrush;
   shaftPath: string;
   headPath: string;
+  outlinePath: string;
+  originPoint: { x: number; y: number };
 }
 
 /**
@@ -149,12 +151,23 @@ export function buildBoardArrowGeometry(
 
   const headLength = 36;
   const headHalf = 21.5;
+  const shaftHalf = 10;
+  const fmt = (n: number) => n.toFixed(1);
+  const originPoint = { x: from.x, y: from.y };
 
   if (isKnight) {
     // Two-square leg first, then the one-square leg — a crisp, mitered L bend.
     const horizontalFirst = df === 2;
     const elbowX = horizontalFirst ? to.x : from.x;
     const elbowY = horizontalFirst ? from.y : to.y;
+
+    const dx1 = elbowX - from.x;
+    const dy1 = elbowY - from.y;
+    const len1 = Math.hypot(dx1, dy1) || 1;
+    const u1x = dx1 / len1;
+    const u1y = dy1 / len1;
+    const p1x = -u1y;
+    const p1y = u1x;
 
     const dx2 = to.x - elbowX;
     const dy2 = to.y - elbowY;
@@ -169,15 +182,30 @@ export function buildBoardArrowGeometry(
     const neckX = tipX - ux * headLength;
     const neckY = tipY - uy * headLength;
 
-    const shaftPath = `M ${from.x.toFixed(1)} ${from.y.toFixed(1)} L ${elbowX.toFixed(1)} ${elbowY.toFixed(1)} L ${neckX.toFixed(1)} ${neckY.toFixed(1)}`;
+    const shaftPath = `M ${fmt(from.x)} ${fmt(from.y)} L ${fmt(elbowX)} ${fmt(elbowY)} L ${fmt(neckX)} ${fmt(neckY)}`;
     const headPath = [
-      `M ${tipX.toFixed(1)} ${tipY.toFixed(1)}`,
-      `L ${(neckX + px * headHalf).toFixed(1)} ${(neckY + py * headHalf).toFixed(1)}`,
-      `L ${(neckX - px * headHalf).toFixed(1)} ${(neckY - py * headHalf).toFixed(1)}`,
+      `M ${fmt(tipX)} ${fmt(tipY)}`,
+      `L ${fmt(neckX + px * headHalf)} ${fmt(neckY + py * headHalf)}`,
+      `L ${fmt(neckX - px * headHalf)} ${fmt(neckY - py * headHalf)}`,
+      'Z',
+    ].join(' ');
+    // Exact 90-degree miter offset at the elbow: (p1 + p2) * shaftHalf
+    const mx = (p1x + px) * shaftHalf;
+    const my = (p1y + py) * shaftHalf;
+    const outlinePath = [
+      `M ${fmt(from.x + p1x * shaftHalf)} ${fmt(from.y + p1y * shaftHalf)}`,
+      `L ${fmt(elbowX + mx)} ${fmt(elbowY + my)}`,
+      `L ${fmt(neckX + px * shaftHalf)} ${fmt(neckY + py * shaftHalf)}`,
+      `L ${fmt(neckX + px * headHalf)} ${fmt(neckY + py * headHalf)}`,
+      `L ${fmt(tipX)} ${fmt(tipY)}`,
+      `L ${fmt(neckX - px * headHalf)} ${fmt(neckY - py * headHalf)}`,
+      `L ${fmt(neckX - px * shaftHalf)} ${fmt(neckY - py * shaftHalf)}`,
+      `L ${fmt(elbowX - mx)} ${fmt(elbowY - my)}`,
+      `L ${fmt(from.x - p1x * shaftHalf)} ${fmt(from.y - p1y * shaftHalf)}`,
       'Z',
     ].join(' ');
 
-    return { brush, shaftPath, headPath };
+    return { brush, shaftPath, headPath, outlinePath, originPoint };
   }
 
   const dx = to.x - from.x;
@@ -195,13 +223,23 @@ export function buildBoardArrowGeometry(
   const neckX = tipX - ux * headLength;
   const neckY = tipY - uy * headLength;
 
-  const shaftPath = `M ${from.x.toFixed(1)} ${from.y.toFixed(1)} L ${neckX.toFixed(1)} ${neckY.toFixed(1)}`;
+  const shaftPath = `M ${fmt(from.x)} ${fmt(from.y)} L ${fmt(neckX)} ${fmt(neckY)}`;
   const headPath = [
-    `M ${tipX.toFixed(1)} ${tipY.toFixed(1)}`,
-    `L ${(neckX + px * headHalf).toFixed(1)} ${(neckY + py * headHalf).toFixed(1)}`,
-    `L ${(neckX - px * headHalf).toFixed(1)} ${(neckY - py * headHalf).toFixed(1)}`,
+    `M ${fmt(tipX)} ${fmt(tipY)}`,
+    `L ${fmt(neckX + px * headHalf)} ${fmt(neckY + py * headHalf)}`,
+    `L ${fmt(neckX - px * headHalf)} ${fmt(neckY - py * headHalf)}`,
+    'Z',
+  ].join(' ');
+  const outlinePath = [
+    `M ${fmt(from.x + px * shaftHalf)} ${fmt(from.y + py * shaftHalf)}`,
+    `L ${fmt(neckX + px * shaftHalf)} ${fmt(neckY + py * shaftHalf)}`,
+    `L ${fmt(neckX + px * headHalf)} ${fmt(neckY + py * headHalf)}`,
+    `L ${fmt(tipX)} ${fmt(tipY)}`,
+    `L ${fmt(neckX - px * headHalf)} ${fmt(neckY - py * headHalf)}`,
+    `L ${fmt(neckX - px * shaftHalf)} ${fmt(neckY - py * shaftHalf)}`,
+    `L ${fmt(from.x - px * shaftHalf)} ${fmt(from.y - py * shaftHalf)}`,
     'Z',
   ].join(' ');
 
-  return { brush, shaftPath, headPath };
+  return { brush, shaftPath, headPath, outlinePath, originPoint };
 }

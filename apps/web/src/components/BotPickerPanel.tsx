@@ -364,7 +364,7 @@ export function BotPickerPanel({
           onClick={onStartMatch}
           className="pb-btn-primary inline-flex min-h-[54px] w-full items-center justify-center gap-2.5 rounded-[12px] px-5 py-3.5 text-[17.5px] font-black tracking-[-0.015em]"
         >
-          <PlayGlyphIcon size={24} className="brightness-0 invert" />
+          <PlayGlyphIcon size={24} />
           <span>Play {selectedBot.name}</span>
         </button>
         {playAs === 'white' && (

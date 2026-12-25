@@ -14,14 +14,14 @@ interface CoachAvatarProps {
 }
 
 const PORTRAIT_SRC: Record<CoachGender, string> = {
-  male: '/avatars/coach-male.png',
-  female: '/avatars/coach-female.png',
+  male: '/avatars/coach-male.webp',
+  female: '/avatars/coach-female.webp',
 };
 
 /**
- * Transparent-background flat-2D illustrated Coach portrait matching the
- * bot avatar art style. Smoothly crossfades between Male and Female
- * variants based on the active voiceover in Settings.
+ * Transparent-background flat-2D illustrated Coach portrait served from
+ * optimized 256×256 WebP assets. Only the active gender is mounted so the
+ * browser downloads a single ~10KB portrait instead of both.
  */
 export function CoachAvatar({ gender = 'male', size = 46, className = '' }: CoachAvatarProps) {
   return (
@@ -31,23 +31,16 @@ export function CoachAvatar({ gender = 'male', size = 46, className = '' }: Coac
       data-testid="coach-avatar"
       data-coach-gender={gender}
     >
-      {(['male', 'female'] as const).map((variant) => {
-        const active = gender === variant;
-        return (
-          <img
-            key={variant}
-            src={PORTRAIT_SRC[variant]}
-            alt={active ? (variant === 'female' ? 'Female chess coach' : 'Male chess coach') : ''}
-            aria-hidden={!active}
-            width={size}
-            height={size}
-            draggable={false}
-            className={`absolute inset-0 h-full w-full select-none object-contain object-bottom drop-shadow-[0_2px_6px_rgba(0,0,0,0.45)] transition-[opacity,transform] duration-200 ease-out ${
-              active ? 'scale-100 opacity-100' : 'pointer-events-none scale-95 opacity-0'
-            }`}
-          />
-        );
-      })}
+      <img
+        key={gender}
+        src={PORTRAIT_SRC[gender]}
+        alt={gender === 'female' ? 'Female chess coach' : 'Male chess coach'}
+        width={size}
+        height={size}
+        decoding="async"
+        draggable={false}
+        className="pb-fade-in h-full w-full select-none object-contain object-bottom drop-shadow-[0_2px_6px_rgba(0,0,0,0.45)]"
+      />
     </span>
   );
 }

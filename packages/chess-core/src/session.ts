@@ -179,6 +179,15 @@ export class GameSession {
     }
   }
 
+  async flag(loserColor?: Color): Promise<void> {
+    if (this.status !== 'active') return;
+    const loser = loserColor ?? this.pos.turn;
+    this.winner = loser === 'white' ? 'black' : 'white';
+    this.status = 'timeout';
+    this.transport.disconnect();
+    this.emit();
+  }
+
   dispose(): void {
     for (const u of this.unsubs) u();
     this.unsubs = [];
