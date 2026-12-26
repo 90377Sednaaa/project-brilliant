@@ -13,16 +13,23 @@ import {
   Cpu,
   Database,
   Download,
+  ExternalLink,
   Eye,
   EyeOff,
   KeyRound,
   Loader2,
+  RefreshCw,
   ShieldCheck,
   Sparkles,
   Trash2,
   Upload,
   Volume2,
 } from 'lucide-react';
+import {
+  CURRENT_APP_VERSION,
+  checkForAppUpdate,
+  type AppUpdateCheckResult,
+} from '@/lib/app-update';
 import {
   applyBackup,
   buildBackup,
@@ -156,6 +163,11 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
   const [dataNotice, setDataNotice] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
   const [byokTest, setByokTest] = useState<{ busy: boolean; ok?: boolean; text: string } | null>(null);
   const [activeTab, setActiveTab] = useState<'engine' | 'voice' | 'coach' | 'data'>('engine');
+  const [updateCheck, setUpdateCheck] = useState<{
+    busy: boolean;
+    result?: AppUpdateCheckResult;
+    error?: string;
+  }>({ busy: false });
   const resetDialogRef = useRef<HTMLDivElement | null>(null);
   const clearDialogRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -327,6 +339,22 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
       setByokTest({ busy: false, ok: true, text: msg });
     } catch (err) {
       setByokTest({ busy: false, ok: false, text: err instanceof Error ? err.message : 'Connection failed.' });
+    }
+  };
+
+  const handleCheckForUpdate = async () => {
+    setUpdateCheck({ busy: true });
+    try {
+      const result = await checkForAppUpdate();
+      setUpdateCheck({ busy: false, result });
+    } catch (err) {
+      setUpdateCheck({
+        busy: false,
+        error:
+          err instanceof Error
+            ? err.message
+            : 'Could not check for updates. Check your connection and try again.',
+      });
     }
   };
 
@@ -1324,6 +1352,65 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
           </div>
         </SettingsCard>
         )}
+      </div>
+
+      {/* Mobile-only App Updates card (visible on every Settings tab) */}
+      <div className="mt-5 md:hidden">
+        <SettingsCard
+          icon={<Download size={17} />}
+          title="App updates"
+          subtitle="Check GitHub Releases for a newer Android APK."
+          right={<StatusChip tone="neutral">v{CURRENT_APP_VERSION}</StatusChip>}
+        >
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              disabled={updateCheck.busy}
+              onClick={() => void handleCheckForUpdate()}
+              className="pb-btn-secondary inline-flex min-h-[42px] flex-1 items-center justify-center gap-2 rounded-[9px] px-4 text-[13px] font-extrabold disabled:opacity-60"
+            >
+              <RefreshCw size={15} className={updateCheck.busy ? 'animate-spin' : ''} />
+              <span>{updateCheck.busy ? 'Checking…' : 'Check for update'}</span>
+            </button>
+            {updateCheck.result?.status === 'update-available' && (
+              <a
+                href={updateCheck.result.downloadUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="pb-btn-primary inline-flex min-h-[42px] flex-1 items-center justify-center gap-2 rounded-[9px] px-4 text-[13px] font-extrabold text-white"
+              >
+                {updateCheck.result.apkName ? <Download size={15} /> : <ExternalLink size={15} />}
+                <span>{updateCheck.result.apkName ? 'Download APK' : 'View release'}</span>
+              </a>
+            )}
+          </div>
+
+          <div role="status" aria-live="polite">
+            {updateCheck.error && (
+              <div className="rounded-[8px] border border-[#ca3431]/40 bg-[#3a1f1e] px-3 py-2 text-[12px] font-semibold text-[#f5b4b2]">
+                {updateCheck.error}
+              </div>
+            )}
+            {updateCheck.result?.status === 'up-to-date' && (
+              <div className="flex items-center gap-2 rounded-[8px] border border-[#7fbf45]/40 bg-[#252e1e] px-3 py-2 text-[12px] font-semibold text-[#d9f0ba]">
+                <Check size={14} className="shrink-0 text-[#a9d874]" />
+                <span>You&apos;re up to date (v{updateCheck.result.currentVersion}).</span>
+              </div>
+            )}
+            {updateCheck.result?.status === 'update-available' && (
+              <div className="space-y-1 rounded-[8px] border border-[#7fbf45]/45 bg-[#252e1e] px-3 py-2.5 text-[12px] text-[#d9f0ba]">
+                <div className="font-extrabold">
+                  Update available: v{updateCheck.result.latestVersion}
+                </div>
+                {updateCheck.result.releaseNotes && (
+                  <p className="line-clamp-2 text-[11.5px] font-medium text-[#d9f0ba]/80">
+                    {updateCheck.result.releaseNotes}
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
+        </SettingsCard>
       </div>
 
       {/* Reset confirmation */}
