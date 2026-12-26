@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="docs/assets/banner.svg" alt="Project Brilliant — Open-Source Chess Studio" width="100%" />
+  <img src="docs/assets/banner.png" alt="Project Brilliant — Play. Review. Brilliant. Free, local-first Stockfish 19 Chess Studio" width="100%" />
 
   <br /><br />
 
@@ -18,6 +18,7 @@
   <p>
     <a href="https://project-brilliant-chess.web.app"><strong>Launch Web App</strong></a> ·
     <a href="https://github.com/90377Sednaaa/project-brilliant/releases/latest"><strong>Download Android APK</strong></a> ·
+    <a href="#demo">Demo</a> ·
     <a href="#features">Features</a> ·
     <a href="#screenshots">Screenshots</a> ·
     <a href="#architecture">Architecture</a> ·
@@ -25,6 +26,14 @@
     <a href="#deployment--cicd">CI/CD</a>
   </p>
 </div>
+
+---
+
+## Demo
+
+https://github.com/user-attachments/assets/370ba9fe-c0f2-4efe-abf9-eec17db062c1
+
+<p align="center"><em>Play. Review. Brilliant. — Free Stockfish 19 Game Review, Puzzles, Bots &amp; Tabletop Play. No account.</em></p>
 
 ---
 
