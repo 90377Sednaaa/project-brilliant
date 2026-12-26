@@ -86,13 +86,11 @@ Import a Chess.com or Lichess game (or paste PGN/FEN offline), review turning po
 
 ## Screenshots
 
-| Game Review (Desktop) | Game History & Import (Desktop) |
+| Game Review & Virtual Coach (Desktop) | Game History & Accuracy Insights (Desktop) |
 | :---: | :---: |
-| ![Desktop Game Review](docs/assets/screenshots/review-desktop.png) | ![Desktop History](docs/assets/screenshots/history-desktop.png) |
-
-| Play vs Bots & Time Controls | Face-to-Face Pass & Play (Mobile) |
-| :---: | :---: |
-| ![Time Controls](docs/assets/screenshots/time-controls-desktop.png) | ![Face-to-Face Pass and Play](docs/assets/screenshots/passplay-tabletop-mobile.png) |
+| ![Game Review with Stockfish 19 classifications, best-move arrows and coach explanations](docs/assets/screenshots/review-desktop.png) | ![Game History with accuracy summaries, filters and one-tap Review](docs/assets/screenshots/history-desktop.png) |
+| **Play vs 50 Bots & Time Controls (Desktop)** | **Face-to-Face Tabletop Pass & Play (Mobile)** |
+| ![Play vs Bots with tiered bot selection, time controls and friendly/challenge modes](docs/assets/screenshots/time-controls-desktop.png) | ![Mirrored Face-to-Face Pass & Play tabletop mode on mobile](docs/assets/screenshots/passplay-tabletop-mobile.png) |
 
 ---
 
