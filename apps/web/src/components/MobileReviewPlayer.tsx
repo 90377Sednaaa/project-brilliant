@@ -10,12 +10,12 @@ import {
   type MoveClassification,
   type ParsedMove,
 } from '@project-brilliant/chess-core';
-import { GitBranch, Loader2, RotateCcw } from 'lucide-react';
+import { GitBranch, Loader2 } from 'lucide-react';
 import { ClassificationBadge } from './ClassificationBadge';
 import { CoachAvatar, type CoachGender } from './CoachAvatar';
 import { CoachSpeechBubble } from './CoachSpeechBubble';
 import { MobileFullPage } from './MobileFullPage';
-import { NextIcon, PrevIcon } from './NavIcons';
+import { NextIcon, PrevIcon, RematchIcon } from './NavIcons';
 
 export interface MobileReviewPlayerProps {
   game: ImportedGame;
@@ -803,7 +803,7 @@ export function MobileReviewPlayer({
             <>
               <span>{primaryLabel}</span>
               {(primaryLabel === 'Next' || primaryLabel === 'Resume') && (
-                inVariation ? <RotateCcw size={15} /> : <NextIcon size={17} />
+                inVariation ? <RematchIcon size={17} /> : <NextIcon size={17} />
               )}
             </>
           )}

@@ -7,6 +7,7 @@ import {
   DEFAULT_ARROW_HUE,
   DEFAULT_ARROW_OPACITY,
   DEFAULT_HIGHLIGHT_OPACITY,
+  HIGHLIGHT_RED_HEX,
   PIECE_SETS,
   SOUND_PACKS,
   arrowColorForHue,
@@ -489,7 +490,7 @@ export function ThemeCustomizer({ prefs, onUpdate }: ThemeCustomizerProps) {
                 aria-valuetext={`${highlightPct} percent opacity`}
                 onChange={(e) => onUpdate({ highlightOpacity: Number(e.target.value) / 100 })}
                 className="pb-range pb-range-arrow w-full"
-                style={{ ['--arrow-preview' as string]: '#ef4444' }}
+                style={{ ['--arrow-preview' as string]: HIGHLIGHT_RED_HEX }}
               />
               <div className="mt-0.5 flex justify-between font-mono text-[10px] font-medium text-ink-dim tabular-nums">
                 <span>10% · lighter</span>

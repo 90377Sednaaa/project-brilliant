@@ -21,14 +21,15 @@ import {
   ArrowRight,
   Calendar,
   Check,
+  ChevronDown,
   Database,
+  Eye,
   Flame,
   Loader2,
   Play,
+  RotateCw,
   Shuffle,
   SlidersHorizontal,
-  Sparkles,
-  Star,
   Timer,
   Trophy,
   X,
@@ -43,13 +44,10 @@ import {
   fetchLichessPuzzleBatch,
   getLevelForRating,
   loadSeenPuzzleIds,
-  loadThemeLevelProgress,
   markPuzzleIdSeen,
-  recordThemeLevelSolve,
   selectPuzzleForThemeLevel,
   type PuzzleLevelNumber,
   type PuzzleThemeSelection,
-  type ThemeLevelProgress,
 } from '@/lib/puzzle-api';
 import { loadPuzzleStats, savePuzzleStats, type UserPreferences } from '@/lib/storage';
 import { ChessBoardStage, moveSpeedToDurationMs, type BoardArrow } from './ChessBoardStage';
@@ -110,16 +108,19 @@ function displayPuzzleId(id: string): string {
 
 export function PuzzleWorkspace({ prefs, onAnalyzeGame, onOpenSettings }: PuzzleWorkspaceProps) {
   const [stats, setStats] = useState<PuzzleStats>(() => loadPuzzleStats());
-  const [themeProgress, setThemeProgress] = useState<ThemeLevelProgress>(() => loadThemeLevelProgress());
   const [mode, setMode] = useState<UiPuzzleMode>('rated');
   const [dailyProvider, setDailyProvider] = useState<DailyProvider>('lichess-daily');
   const [dailyError, setDailyError] = useState<string | null>(null);
   const [selectedTheme, setSelectedTheme] = useState<PuzzleThemeSelection>('all');
-  const [selectedLevel, setSelectedLevel] = useState<PuzzleLevelNumber | 'auto'>(1);
+  const [selectedLevel, setSelectedLevel] = useState<PuzzleLevelNumber | 'auto'>(
+    () => getLevelForRating(loadPuzzleStats().rating).level
+  );
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
+  const [setupExpanded, setSetupExpanded] = useState(true);
 
   // Live Lichess DB state
   const [dbSource, setDbSource] = useState<'lichess-db' | 'offline'>('offline');
+  const [onlineFetchFailed, setOnlineFetchFailed] = useState(false);
   const [fetchingDb, setFetchingDb] = useState(false);
 
   // Puzzle state
@@ -134,7 +135,6 @@ export function PuzzleWorkspace({ prefs, onAnalyzeGame, onOpenSettings }: Puzzle
   const [pendingPromo, setPendingPromo] = useState<{ orig: string; dest: string; color: Color } | null>(null);
   const [boardSyncNonce, setBoardSyncNonce] = useState(0);
   const [failedCurrentPuzzle, setFailedCurrentPuzzle] = useState(false);
-  const [justCompletedLevel, setJustCompletedLevel] = useState<PuzzleLevelNumber | null>(null);
 
   // Rush / Survival state
   const [runPhase, setRunPhase] = useState<RunPhase>('idle');
@@ -148,11 +148,13 @@ export function PuzzleWorkspace({ prefs, onAnalyzeGame, onOpenSettings }: Puzzle
 
   const setupTimerRef = useRef<number | null>(null);
   const autoAdvanceRef = useRef<number | null>(null);
+  const solutionTimersRef = useRef<number[]>([]);
   const fetchSeqRef = useRef(0);
   const statsRef = useRef(stats);
   statsRef.current = stats;
 
   const isTimedOrSurvival = mode !== 'rated' && mode !== 'daily';
+  const isRevealed = status === 'solved' || status === 'solution-shown';
   const hasSetupMove = puzzle.hasSetupMove !== false;
   const solverColor = useMemo<Color>(() => {
     const baseColor = colorFromFen(puzzle.fen);
@@ -180,6 +182,10 @@ export function PuzzleWorkspace({ prefs, onAnalyzeGame, onOpenSettings }: Puzzle
       window.clearTimeout(autoAdvanceRef.current);
       autoAdvanceRef.current = null;
     }
+    for (const id of solutionTimersRef.current) {
+      window.clearTimeout(id);
+    }
+    solutionTimersRef.current = [];
   }, []);
 
   useEffect(() => () => clearTimers(), [clearTimers]);
@@ -207,7 +213,6 @@ export function PuzzleWorkspace({ prefs, onAnalyzeGame, onOpenSettings }: Puzzle
       setLastDelta(null);
       setPendingPromo(null);
       setFailedCurrentPuzzle(false);
-      setJustCompletedLevel(null);
 
       if (nextPuzzle.hasSetupMove === false) {
         setStatus('prompt');
@@ -294,6 +299,7 @@ export function PuzzleWorkspace({ prefs, onAnalyzeGame, onOpenSettings }: Puzzle
       // If we already have a live DB puzzle ready in this band, show it immediately!
       if (initialPick.fromLiveDb) {
         setDbSource('lichess-db');
+        setOnlineFetchFailed(false);
         loadPuzzle(initialPick.puzzle, playAudio);
         // Proactively refill the live pool in the background when running low
         if (initialPick.remainingInBand < 5) {
@@ -308,6 +314,7 @@ export function PuzzleWorkspace({ prefs, onAnalyzeGame, onOpenSettings }: Puzzle
         const { source } = await fetchLichessPuzzleBatch(theme, false);
         if (fetchSeqRef.current !== seq) return;
         setDbSource(source);
+        setOnlineFetchFailed(source === 'offline');
         const picked = selectPuzzleForThemeLevel(
           theme,
           level,
@@ -329,12 +336,33 @@ export function PuzzleWorkspace({ prefs, onAnalyzeGame, onOpenSettings }: Puzzle
   useEffect(() => {
     const loaded = loadPuzzleStats();
     setStats(loaded);
-    setThemeProgress(loadThemeLevelProgress());
     const startLevel = getLevelForRating(loaded.rating).level;
     setSelectedLevel(startLevel);
     void loadNextThemePuzzle('all', startLevel, false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const handleRetryOnlineFetch = useCallback(async () => {
+    const seq = ++fetchSeqRef.current;
+    setFetchingDb(true);
+    try {
+      const { source } = await fetchLichessPuzzleBatch(selectedTheme, false);
+      if (fetchSeqRef.current !== seq) return;
+      setDbSource(source);
+      setOnlineFetchFailed(source === 'offline');
+      if (source === 'lichess-db') {
+        const picked = selectPuzzleForThemeLevel(
+          selectedTheme,
+          selectedLevel,
+          statsRef.current.rating,
+          seenIdsRef.current
+        );
+        loadPuzzle(picked.puzzle, true);
+      }
+    } finally {
+      if (fetchSeqRef.current === seq) setFetchingDb(false);
+    }
+  }, [selectedTheme, selectedLevel, loadPuzzle]);
 
   // Countdown timer for Rush 3m / 5m
   useEffect(() => {
@@ -531,19 +559,6 @@ export function PuzzleWorkspace({ prefs, onAnalyzeGame, onOpenSettings }: Puzzle
         setStatus('solved');
         void audioEngine.play('Confirmation');
         if (mode === 'rated') {
-          // Record progress toward the current theme + level
-          const activeLevelNum: PuzzleLevelNumber =
-            selectedLevel === 'auto' ? getLevelForRating(puzzle.rating).level : selectedLevel;
-          setThemeProgress((prev) => {
-            const beforeCount = prev[selectedTheme]?.[activeLevelNum] ?? 0;
-            const next = recordThemeLevelSolve(prev, selectedTheme, activeLevelNum);
-            const goal = PUZZLE_LEVELS.find((l) => l.level === activeLevelNum)?.goalCount ?? 5;
-            if (beforeCount < goal && beforeCount + 1 >= goal) {
-              setJustCompletedLevel(activeLevelNum);
-            }
-            return next;
-          });
-
           if (!failedCurrentPuzzle) {
             const { nextRating, delta } = updatePuzzleElo(statsRef.current.rating, puzzle.rating, true);
             setLastDelta(delta);
@@ -638,7 +653,7 @@ export function PuzzleWorkspace({ prefs, onAnalyzeGame, onOpenSettings }: Puzzle
     ]
   );
 
-  const handleHint = () => {
+  const handleHint = useCallback(() => {
     const nextUci = puzzle.moves[solutionIdx];
     if (!nextUci || nextUci.length < 4) return;
     setHintArrow({
@@ -646,30 +661,13 @@ export function PuzzleWorkspace({ prefs, onAnalyzeGame, onOpenSettings }: Puzzle
       dest: nextUci.slice(2, 4),
       brush: 'best',
     });
-  };
+  }, [puzzle.moves, solutionIdx]);
 
-  const handleShowSolution = () => {
+  const handleShowSolution = useCallback(() => {
     clearTimers();
-    let fen = currentFen;
-    let last: [string, string] | undefined = lastMove;
-    for (let i = solutionIdx; i < puzzle.moves.length; i++) {
-      const uci = puzzle.moves[i]!;
-      const res = applyMoveToFen(
-        fen,
-        uci.slice(0, 2),
-        uci.slice(2, 4),
-        uci[4] as PromotionPiece | undefined
-      );
-      if (!res) break;
-      fen = res.fen;
-      last = [uci.slice(0, 2), uci.slice(2, 4)];
-    }
-    setCurrentFen(fen);
-    setLastMove(last);
-    setSolutionIdx(puzzle.moves.length);
     setHintArrow(null);
     setStatus('solution-shown');
-    if (mode === 'rated' && !failedCurrentPuzzle) {
+    if ((mode === 'rated' || mode === 'daily') && !failedCurrentPuzzle) {
       setFailedCurrentPuzzle(true);
       persistStats((prev) => ({
         ...prev,
@@ -677,12 +675,132 @@ export function PuzzleWorkspace({ prefs, onAnalyzeGame, onOpenSettings }: Puzzle
         totalAttempted: prev.totalAttempted + 1,
       }));
     }
-  };
+
+    // Step-animate the remaining solution sequence so learners see the tactic unfold.
+    let simFen = currentFen;
+    const steps: Array<{ fen: string; last: [string, string]; idx: number; isCapture: boolean; isCheck: boolean; isCheckmate: boolean; isCastle: boolean; isPromotion: boolean }> = [];
+    for (let i = solutionIdx; i < puzzle.moves.length; i++) {
+      const uci = puzzle.moves[i]!;
+      const promo = uci[4] as PromotionPiece | undefined;
+      const res = applyMoveToFen(simFen, uci.slice(0, 2), uci.slice(2, 4), promo);
+      if (!res) break;
+      simFen = res.fen;
+      steps.push({
+        fen: res.fen,
+        last: [uci.slice(0, 2), uci.slice(2, 4)],
+        idx: i + 1,
+        isCapture: res.isCapture,
+        isCheck: res.isCheck,
+        isCheckmate: res.isCheckmate,
+        isCastle: res.san.startsWith('O-O'),
+        isPromotion: Boolean(promo) || res.san.includes('='),
+      });
+    }
+
+    if (steps.length === 0) {
+      setSolutionIdx(puzzle.moves.length);
+      return;
+    }
+
+    const reduceMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reduceMotion) {
+      const lastStep = steps[steps.length - 1]!;
+      setCurrentFen(lastStep.fen);
+      setLastMove(lastStep.last);
+      setSolutionIdx(puzzle.moves.length);
+      return;
+    }
+
+    steps.forEach((step, order) => {
+      const delay = order === 0 ? 60 : order * 540;
+      const tid = window.setTimeout(() => {
+        setCurrentFen(step.fen);
+        setLastMove(step.last);
+        setSolutionIdx(order === steps.length - 1 ? puzzle.moves.length : step.idx);
+        audioEngine.playMove({
+          isCapture: step.isCapture,
+          isCheck: step.isCheck,
+          isCheckmate: step.isCheckmate,
+          isCastle: step.isCastle,
+          isPromotion: step.isPromotion,
+        });
+      }, delay);
+      solutionTimersRef.current.push(tid);
+    });
+  }, [clearTimers, currentFen, failedCurrentPuzzle, mode, persistStats, puzzle.moves, solutionIdx]);
 
   const boardInteractive =
     !fetchingDb &&
     (mode === 'rated' || mode === 'daily' || runPhase === 'playing') &&
     (status === 'prompt' || status === 'wrong');
+
+  // Guarded keyboard shortcuts: H (hint), R (reveal), N / ArrowRight / Enter (next).
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (mobileSheetOpen || pendingPromo || fetchingDb) return;
+
+      const k = e.key.toLowerCase();
+      if (k === 'h' && boardInteractive) {
+        e.preventDefault();
+        handleHint();
+      } else if (
+        k === 'r' &&
+        status !== 'solved' &&
+        status !== 'solution-shown' &&
+        (!isTimedOrSurvival || runPhase === 'playing')
+      ) {
+        e.preventDefault();
+        handleShowSolution();
+      } else if (k === 'n' && (mode === 'rated' || mode === 'daily')) {
+        e.preventDefault();
+        if (mode === 'daily') {
+          void loadDailyPuzzle('chesscom-random', true);
+        } else {
+          handleNextRated();
+        }
+      } else if (
+        (e.key === 'ArrowRight' || (e.key === 'Enter' && target?.tagName !== 'BUTTON')) &&
+        isRevealed &&
+        (mode === 'rated' || mode === 'daily')
+      ) {
+        e.preventDefault();
+        if (mode === 'daily') {
+          void loadDailyPuzzle('chesscom-random', true);
+        } else {
+          handleNextRated();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    boardInteractive,
+    fetchingDb,
+    handleHint,
+    handleNextRated,
+    handleShowSolution,
+    isRevealed,
+    isTimedOrSurvival,
+    loadDailyPuzzle,
+    mobileSheetOpen,
+    mode,
+    pendingPromo,
+    runPhase,
+    status,
+  ]);
 
   const boardNode = (
     <div className="relative aspect-square w-full">
@@ -763,28 +881,34 @@ export function PuzzleWorkspace({ prefs, onAnalyzeGame, onOpenSettings }: Puzzle
         ? 'border-[#ca3431]/45 bg-[#3d2120] text-[#f7c0bd]'
         : 'border-white/10 bg-[#1f1e1c] text-ink';
 
-  const currentThemeCounts = themeProgress[selectedTheme] ?? {};
-  const masteredLevelsForTheme = PUZZLE_LEVELS.filter(
-    (l) => (currentThemeCounts[l.level] ?? 0) >= l.goalCount
-  ).length;
+  const revealResetsStreak =
+    !isRevealed &&
+    !failedCurrentPuzzle &&
+    (mode === 'rated' || mode === 'daily') &&
+    stats.streak > 0;
 
-  const nextLevelAfterComplete: PuzzleLevelNumber | null =
-    justCompletedLevel && justCompletedLevel < 5
-      ? ((justCompletedLevel + 1) as PuzzleLevelNumber)
-      : null;
+  const solvingSubtitle =
+    mode === 'rated' && selectedTheme !== 'all'
+      ? `${PUZZLE_THEME_LABELS[selectedTheme]} · Find the best move`
+      : 'Find the best move';
 
   const modeControls = (
     <div className="space-y-3">
       {/* Mode switcher */}
-      <div className="grid grid-cols-5 gap-1 rounded-[10px] bg-[#1b1a18] p-1">
+      <div
+        role="tablist"
+        aria-label="Puzzle mode"
+        className="grid grid-cols-5 gap-1 rounded-[10px] bg-[#1b1a18] p-1"
+      >
         {MODE_OPTIONS.map((opt) => {
           const active = mode === opt.id;
           return (
             <button
               key={opt.id}
               type="button"
+              role="tab"
+              aria-selected={active}
               onClick={() => handleSwitchMode(opt.id)}
-              aria-pressed={active}
               className={`pb-press rounded-[7px] px-1 py-2 text-[10.5px] font-extrabold transition-colors ${
                 active ? 'bg-[#3b3833] text-ink shadow-xs' : 'text-ink-muted hover:text-ink'
               }`}
@@ -802,7 +926,7 @@ export function PuzzleWorkspace({ prefs, onAnalyzeGame, onOpenSettings }: Puzzle
               <Calendar size={11} className="text-[#a9d874]" />
               <span>Daily Puzzle</span>
             </span>
-            <span className="rounded-full bg-white/[0.06] px-2 py-0.5 text-[10px] font-bold text-[#a9d874]">
+            <span className="rounded-full bg-white/[0.06] px-2 py-0.5 text-[10.5px] font-bold text-[#a9d874]">
               Online
             </span>
           </div>
@@ -834,8 +958,17 @@ export function PuzzleWorkspace({ prefs, onAnalyzeGame, onOpenSettings }: Puzzle
             })}
           </div>
           {dailyError && (
-            <div className="pb-shake-x rounded-[8px] border border-[#ca3431]/45 bg-[#3d2120] px-2.5 py-2 text-[11.5px] font-semibold text-[#f7c0bd]">
-              {dailyError}
+            <div className="pb-shake-x flex items-center justify-between gap-2 rounded-[8px] border border-[#ca3431]/45 bg-[#3d2120] px-2.5 py-2 text-[11.5px] font-semibold text-[#f7c0bd]">
+              <span className="min-w-0 flex-1">{dailyError}</span>
+              <button
+                type="button"
+                disabled={fetchingDb}
+                onClick={() => void loadDailyPuzzle(dailyProvider, true)}
+                className="pb-press inline-flex shrink-0 items-center gap-1 rounded-[6px] bg-white/10 px-2 py-1 text-[11px] font-extrabold text-white hover:bg-white/20 disabled:opacity-50"
+              >
+                <RotateCw size={11} />
+                <span>Retry</span>
+              </button>
             </div>
           )}
           <p className="text-[11px] leading-snug text-ink-muted">
@@ -852,14 +985,27 @@ export function PuzzleWorkspace({ prefs, onAnalyzeGame, onOpenSettings }: Puzzle
         <div className="space-y-3 rounded-[12px] border border-white/8 bg-[#1f1e1c] p-3">
           {/* Theme selector header */}
           <div className="flex items-center justify-between gap-2">
-              <span className="text-[11.5px] font-bold text-ink-dim">
-                Theme
-              </span>
-            <span className="inline-flex items-center gap-1 rounded-full bg-white/[0.06] px-2 py-0.5 text-[10px] font-bold text-ink-muted">
+            <span className="text-[11.5px] font-bold text-ink-dim">Theme</span>
+            <span className="inline-flex items-center gap-1 rounded-full bg-white/[0.06] px-2 py-0.5 text-[10.5px] font-bold text-ink-muted">
               <Database size={10} className={dbSource === 'lichess-db' ? 'text-[#a9d874]' : 'text-ink-dim'} />
               <span>{dbSource === 'lichess-db' ? 'Online' : 'Offline'}</span>
             </span>
           </div>
+
+          {onlineFetchFailed && dbSource === 'offline' && (
+            <div className="flex items-center justify-between gap-2 rounded-[8px] border border-[#f2c230]/30 bg-[#2d281a] px-2.5 py-1.5 text-[11px] font-semibold text-[#f3dca0]">
+              <span>Using offline catalog</span>
+              <button
+                type="button"
+                disabled={fetchingDb}
+                onClick={() => void handleRetryOnlineFetch()}
+                className="pb-press inline-flex shrink-0 items-center gap-1 rounded-[5px] bg-white/10 px-2 py-0.5 text-[10.5px] font-extrabold text-white hover:bg-white/20 disabled:opacity-50"
+              >
+                <RotateCw size={10} />
+                <span>Retry</span>
+              </button>
+            </div>
+          )}
 
           <select
             value={selectedTheme}
@@ -871,49 +1017,40 @@ export function PuzzleWorkspace({ prefs, onAnalyzeGame, onOpenSettings }: Puzzle
             aria-label="Select puzzle theme"
             className="pb-input w-full rounded-[9px] px-3 py-2 text-[13px] font-bold"
           >
-            <option value="all">All Themes ({PUZZLE_CATALOG.length} offline + online)</option>
-            {AVAILABLE_THEMES.map((t) => {
-              const c = themeProgress[t] ?? {};
-              const mastered = PUZZLE_LEVELS.filter((l) => (c[l.level] ?? 0) >= l.goalCount).length;
-              return (
-                <option key={t} value={t}>
-                  {PUZZLE_THEME_LABELS[t]}
-                  {mastered > 0 ? ` · ${mastered}/5 ★` : ''}
-                </option>
-              );
-            })}
+            <option value="all">All Themes</option>
+            {AVAILABLE_THEMES.map((t) => (
+              <option key={t} value={t}>
+                {PUZZLE_THEME_LABELS[t]}
+              </option>
+            ))}
           </select>
 
-          {/* Per-Theme 5-Level Progression Selector */}
+          {/* Per-Theme 5-Level Difficulty Selector */}
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[11.5px] font-bold text-ink-dim">
-                Levels · {masteredLevelsForTheme}/5 mastered
-              </span>
+              <span className="text-[11.5px] font-bold text-ink-dim">Difficulty</span>
               <button
                 type="button"
-                title="Adjusts difficulty to your puzzle rating"
+                title="Matches difficulty to your current puzzle rating"
                 onClick={() => {
                   setSelectedLevel('auto');
                   handleNextRated(selectedTheme, 'auto');
+                  if (mobileSheetOpen) setMobileSheetOpen(false);
                 }}
                 aria-pressed={selectedLevel === 'auto'}
-                className={`min-h-[32px] rounded-full px-3 py-1 text-[10.5px] font-extrabold transition-colors ${
+                className={`min-h-[32px] shrink-0 rounded-full px-3 py-1 text-[10.5px] font-extrabold transition-colors ${
                   selectedLevel === 'auto'
                     ? 'bg-[#364429] text-[#d9f0ba] ring-1 ring-[#7fbf45]/50'
                     : 'bg-white/[0.06] text-ink-muted hover:text-ink'
                 }`}
               >
-                Auto ({stats.rating})
+                Auto
               </button>
             </div>
 
             <div className="grid grid-cols-5 gap-1.5" role="radiogroup" aria-label="Puzzle difficulty level">
               {PUZZLE_LEVELS.map((lv) => {
                 const active = selectedLevel === lv.level;
-                const solvedInLevel = currentThemeCounts[lv.level] ?? 0;
-                const mastered = solvedInLevel >= lv.goalCount;
-                const pct = Math.min(100, Math.round((solvedInLevel / lv.goalCount) * 100));
 
                 return (
                   <button
@@ -924,34 +1061,20 @@ export function PuzzleWorkspace({ prefs, onAnalyzeGame, onOpenSettings }: Puzzle
                     onClick={() => {
                       setSelectedLevel(lv.level);
                       handleNextRated(selectedTheme, lv.level);
+                      if (mobileSheetOpen) setMobileSheetOpen(false);
                     }}
-                    title={`${lv.label} (${lv.minRating}–${lv.maxRating >= 3000 ? '2000+' : lv.maxRating} Elo) · ${solvedInLevel}/${lv.goalCount} solved`}
-                    className={`pb-card-lift relative flex flex-col items-center justify-between rounded-[9px] border px-1 py-2 text-center ${
+                    title={`${lv.label} (${lv.minRating}–${lv.maxRating >= 3000 ? '2000+' : lv.maxRating} Elo)`}
+                    className={`pb-card-lift relative flex flex-col items-center justify-center rounded-[9px] border px-1 py-2.5 text-center ${
                       active
                         ? 'border-[#7fbf45] bg-[#2a3522] text-white'
-                        : mastered
-                          ? 'border-[#f2c230]/35 bg-[#2a271f] text-ink hover:border-[#f2c230]/60'
-                          : 'border-white/8 bg-[#252421] text-ink-muted hover:border-white/18 hover:text-ink'
+                        : 'border-white/8 bg-[#252421] text-ink-muted hover:border-white/18 hover:text-ink'
                     }`}
                   >
-                    <span className="flex items-center gap-0.5 text-[11px] font-black leading-none">
-                      <span>{lv.shortLabel}</span>
-                      {mastered && (
-                        <Star size={10} fill="#f2c230" className="pb-star-pop text-[#f2c230]" />
-                      )}
-                    </span>
-                    <span className="mt-1 font-mono text-[9.5px] font-bold tabular-nums opacity-75">
-                      {Math.min(solvedInLevel, lv.goalCount)}/{lv.goalCount}
-                    </span>
-                    <span className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-black/35">
-                      <span
-                        className="pb-progress-fill block h-full w-full rounded-full"
-                        style={{
-                          transform: `scaleX(${pct / 100})`,
-                          backgroundColor: mastered ? '#f2c230' : lv.accent,
-                        }}
-                      />
-                    </span>
+                    <span className="text-[11.5px] font-black leading-none">{lv.shortLabel}</span>
+                    <span
+                      className="mt-2 h-1 w-full rounded-full opacity-85"
+                      style={{ backgroundColor: lv.accent }}
+                    />
                   </button>
                 );
               })}
@@ -1051,8 +1174,11 @@ export function PuzzleWorkspace({ prefs, onAnalyzeGame, onOpenSettings }: Puzzle
               >
                 {puzzleLevelDef.shortLabel} · {puzzleLevelDef.label}
               </span>
-              <span className="rounded-[5px] bg-white/[0.06] px-2.5 py-1 font-mono text-[11.5px] font-bold tabular-nums text-ink-muted">
-                {displayPuzzleId(puzzle.id)} · {puzzle.rating}
+              <span
+                title={`Puzzle ${displayPuzzleId(puzzle.id)}`}
+                className="rounded-[5px] bg-white/[0.06] px-2.5 py-1 font-mono text-[11.5px] font-bold tabular-nums text-ink-muted"
+              >
+                {puzzle.rating}
               </span>
             </div>
           </div>
@@ -1063,9 +1189,12 @@ export function PuzzleWorkspace({ prefs, onAnalyzeGame, onOpenSettings }: Puzzle
             <span className="text-[14px] font-bold text-ink">
               You ({solverColor === 'white' ? 'White' : 'Black'})
             </span>
-            <span className="font-mono text-[12.5px] font-bold tabular-nums text-[#a9d874]">
-              Rating {stats.rating}
-            </span>
+            {mode === 'rated' && (
+              <span className="text-[12px] font-bold text-ink-muted">
+                {selectedTheme === 'all' ? 'All Themes' : PUZZLE_THEME_LABELS[selectedTheme]}
+                {selectedLevel === 'auto' ? ' · Auto' : ` · Lv ${selectedLevel}`}
+              </span>
+            )}
           </div>
         }
         sidebar={
@@ -1078,12 +1207,14 @@ export function PuzzleWorkspace({ prefs, onAnalyzeGame, onOpenSettings }: Puzzle
               <div className="flex items-center gap-2">
                 <span
                   key={`rating-${stats.rating}`}
+                  title="Your puzzle rating"
                   className="pb-score-flip rounded-[6px] bg-white/[0.07] px-2 py-1 font-mono text-[12px] font-extrabold tabular-nums text-[#a9d874]"
                 >
                   {stats.rating}
                 </span>
                 <span
                   key={`streak-${stats.streak}`}
+                  title="Current streak"
                   className="pb-score-flip inline-flex items-center gap-1 rounded-[6px] bg-white/[0.07] px-2 py-1 font-mono text-[12px] font-bold tabular-nums text-[#f2c230]"
                 >
                   <Flame size={13} /> {stats.streak}
@@ -1099,50 +1230,15 @@ export function PuzzleWorkspace({ prefs, onAnalyzeGame, onOpenSettings }: Puzzle
               </div>
             </header>
 
-            <div className="pb-scroll flex flex-1 flex-col gap-3.5 overflow-y-auto p-4">
-              {modeControls}
-
-              {isTimedOrSurvival && runPhase === 'playing' && (
-                <div className="grid grid-cols-3 gap-2 rounded-[10px] border border-white/8 bg-[#1f1e1c] p-2.5 text-center">
-                  <div>
-                    <div className="text-[10px] font-bold uppercase text-ink-dim">Score</div>
-                    <div className="font-mono text-[20px] font-black tabular-nums text-[#a9d874]">{rushScore}</div>
-                  </div>
-                  <div>
-                    <div className="text-[10px] font-bold uppercase text-ink-dim">
-                      {mode === 'survival' ? 'Mode' : 'Clock'}
-                    </div>
-                    <div className="inline-flex items-center justify-center gap-1 font-mono text-[18px] font-black tabular-nums text-ink">
-                      {mode === 'survival' ? (
-                        '∞'
-                      ) : (
-                        <>
-                          <Timer size={14} className="text-ink-muted" />
-                          {formatTimer(rushSecondsLeft)}
-                        </>
-                      )}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-[10px] font-bold uppercase text-ink-dim">Strikes</div>
-                    <div className="mt-1 flex items-center justify-center gap-1">
-                      {[0, 1, 2].map((i) => (
-                        <span
-                          key={i}
-                          className={`inline-flex h-5 w-5 items-center justify-center rounded-[5px] text-[11px] font-black ${
-                            i < rushStrikes ? 'bg-[#ca3431] text-white' : 'bg-white/[0.08] text-ink-dim'
-                          }`}
-                        >
-                          ✕
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-              )}
+            <div className="pb-scroll flex flex-1 flex-col gap-3 overflow-y-auto p-4">
+              {/* Stable screen-reader live region outside keyed animation wrappers */}
+              <div role="status" aria-live="polite" aria-atomic="true" className="sr-only">
+                {statusText}
+              </div>
 
               {rushBody ?? (
                 <>
+                  {/* 1. Primary task status card directly below header */}
                   <div
                     key={`${puzzle.id}-${status}`}
                     className={`${
@@ -1154,7 +1250,7 @@ export function PuzzleWorkspace({ prefs, onAnalyzeGame, onOpenSettings }: Puzzle
                     } rounded-[12px] border px-3.5 py-3 transition-colors ${statusToneClass}`}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <div className="text-[14px] font-extrabold">{statusText}</div>
+                      <div className="text-[14.5px] font-extrabold">{statusText}</div>
                       {totalPlayerSteps > 1 && (
                         <div className="flex items-center gap-1" aria-label={`Move ${completedPlayerSteps} of ${totalPlayerSteps}`}>
                           {Array.from({ length: totalPlayerSteps }).map((_, i) => (
@@ -1168,56 +1264,114 @@ export function PuzzleWorkspace({ prefs, onAnalyzeGame, onOpenSettings }: Puzzle
                         </div>
                       )}
                     </div>
-                    <div className="mt-0.5 text-[12px] font-semibold opacity-80">{puzzle.title}</div>
-                    <div className="mt-2 flex flex-wrap gap-1.5">
-                      {puzzle.themes.slice(0, 4).map((t) => (
-                        <span
-                          key={t}
-                          className="rounded-full bg-black/25 px-2 py-0.5 text-[10.5px] font-bold"
-                        >
-                          {PUZZLE_THEME_LABELS[t]}
-                        </span>
-                      ))}
-                    </div>
-                    {justCompletedLevel && (
-                      <div className="pb-chip-pop mt-2.5 flex items-center justify-between gap-2 rounded-[8px] bg-black/25 px-2.5 py-2 text-[11.5px] font-extrabold text-[#f2c230]">
-                        <span className="inline-flex items-center gap-1.5">
-                          <Sparkles size={13} />
-                          <span>Level {justCompletedLevel} Mastered!</span>
-                        </span>
-                        {nextLevelAfterComplete && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setSelectedLevel(nextLevelAfterComplete);
-                              handleNextRated(selectedTheme, nextLevelAfterComplete);
-                            }}
-                            className="pb-press inline-flex items-center gap-1 rounded-[6px] bg-[#7fbf45] px-2 py-1 text-[11px] font-black text-white hover:bg-[#8ccb52]"
-                          >
-                            <span>Lv {nextLevelAfterComplete}</span>
-                            <ArrowRight size={11} />
-                          </button>
+
+                    {isRevealed ? (
+                      <>
+                        <div className="mt-0.5 text-[12px] font-semibold opacity-85">{puzzle.title}</div>
+                        <div className="mt-2 flex flex-wrap gap-1.5">
+                          {puzzle.themes.slice(0, 4).map((t) => (
+                            <span
+                              key={t}
+                              className="rounded-full bg-black/25 px-2 py-0.5 text-[10.5px] font-bold"
+                            >
+                              {PUZZLE_THEME_LABELS[t]}
+                            </span>
+                          ))}
+                        </div>
+                      </>
+                    ) : (
+                      <div className="mt-0.5 flex items-center justify-between gap-2 text-[12px] font-medium opacity-80">
+                        <span>{solvingSubtitle}</span>
+                        {revealResetsStreak && (
+                          <span className="shrink-0 text-[10.5px] font-semibold opacity-70">
+                            Reveal resets streak
+                          </span>
                         )}
                       </div>
                     )}
                   </div>
 
-                  <div className="grid grid-cols-3 gap-2">
-                    <div className="pb-subcard rounded-[10px] p-2.5 text-center">
-                      <div className="text-[10px] font-bold uppercase text-ink-dim">Solved</div>
-                      <div className="font-mono text-[16px] font-extrabold tabular-nums text-ink">{stats.totalSolved}</div>
+                  {isTimedOrSurvival && runPhase === 'playing' && (
+                    <div className="grid grid-cols-3 gap-2 rounded-[10px] border border-white/8 bg-[#1f1e1c] p-2.5 text-center">
+                      <div>
+                        <div className="text-[10.5px] font-bold uppercase text-ink-dim">Score</div>
+                        <div className="font-mono text-[20px] font-black tabular-nums text-[#a9d874]">{rushScore}</div>
+                      </div>
+                      <div>
+                        <div className="text-[10.5px] font-bold uppercase text-ink-dim">
+                          {mode === 'survival' ? 'Mode' : 'Clock'}
+                        </div>
+                        <div className="inline-flex items-center justify-center gap-1 font-mono text-[18px] font-black tabular-nums text-ink">
+                          {mode === 'survival' ? (
+                            '∞'
+                          ) : (
+                            <>
+                              <Timer size={14} className="text-ink-muted" />
+                              {formatTimer(rushSecondsLeft)}
+                            </>
+                          )}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[10.5px] font-bold uppercase text-ink-dim">Strikes</div>
+                        <div className="mt-1 flex items-center justify-center gap-1">
+                          {[0, 1, 2].map((i) => (
+                            <span
+                              key={i}
+                              className={`inline-flex h-5 w-5 items-center justify-center rounded-[5px] text-[11px] font-black ${
+                                i < rushStrikes ? 'bg-[#ca3431] text-white' : 'bg-white/[0.08] text-ink-dim'
+                              }`}
+                            >
+                              ✕
+                            </span>
+                          ))}
+                        </div>
+                      </div>
                     </div>
-                    <div className="pb-subcard rounded-[10px] p-2.5 text-center">
-                      <div className="text-[10px] font-bold uppercase text-ink-dim">Best Streak</div>
-                      <div className="font-mono text-[16px] font-extrabold tabular-nums text-[#f2c230]">{stats.bestStreak}</div>
-                    </div>
-                    <div className="pb-subcard rounded-[10px] p-2.5 text-center">
-                      <div className="text-[10px] font-bold uppercase text-ink-dim">Peak</div>
-                      <div className="font-mono text-[16px] font-extrabold tabular-nums text-[#a9d874]">{stats.peakRating}</div>
-                    </div>
-                  </div>
+                  )}
                 </>
               )}
+
+              {/* 2. Collapsible setup controls below the active prompt */}
+              <div className="space-y-2">
+                <button
+                  type="button"
+                  onClick={() => setSetupExpanded((v) => !v)}
+                  aria-expanded={setupExpanded}
+                  className="flex w-full items-center justify-between rounded-[9px] px-1 py-1 text-[11.5px] font-bold text-ink-dim transition-colors hover:text-ink"
+                >
+                  <span className="inline-flex items-center gap-1.5">
+                    <SlidersHorizontal size={12} />
+                    <span>
+                      {MODE_OPTIONS.find((m) => m.id === mode)?.label}
+                      {mode === 'rated'
+                        ? ` · ${selectedTheme === 'all' ? 'All Themes' : PUZZLE_THEME_LABELS[selectedTheme]} · ${selectedLevel === 'auto' ? 'Auto' : `Lv ${selectedLevel}`}`
+                        : ''}
+                    </span>
+                  </span>
+                  <ChevronDown
+                    size={14}
+                    className={`transition-transform duration-150 ${setupExpanded ? 'rotate-180' : ''}`}
+                  />
+                </button>
+                {setupExpanded && modeControls}
+              </div>
+
+              {/* 3. Compact stats strip */}
+              <div className="mt-auto grid grid-cols-3 gap-2 pt-1">
+                <div className="pb-subcard rounded-[10px] p-2.5 text-center">
+                  <div className="text-[10.5px] font-bold uppercase text-ink-dim">Solved</div>
+                  <div className="font-mono text-[16px] font-extrabold tabular-nums text-ink">{stats.totalSolved}</div>
+                </div>
+                <div className="pb-subcard rounded-[10px] p-2.5 text-center">
+                  <div className="text-[10.5px] font-bold uppercase text-ink-dim">Best Streak</div>
+                  <div className="font-mono text-[16px] font-extrabold tabular-nums text-[#f2c230]">{stats.bestStreak}</div>
+                </div>
+                <div className="pb-subcard rounded-[10px] p-2.5 text-center">
+                  <div className="text-[10.5px] font-bold uppercase text-ink-dim">Peak</div>
+                  <div className="font-mono text-[16px] font-extrabold tabular-nums text-[#a9d874]">{stats.peakRating}</div>
+                </div>
+              </div>
             </div>
 
             <div className="shrink-0 space-y-2 border-t border-white/8 bg-[#22211f] p-4">
@@ -1226,6 +1380,7 @@ export function PuzzleWorkspace({ prefs, onAnalyzeGame, onOpenSettings }: Puzzle
                   type="button"
                   disabled={!boardInteractive}
                   onClick={handleHint}
+                  title="Show hint (H)"
                   className="pb-btn-secondary inline-flex h-11 items-center justify-center gap-1.5 rounded-[9px] text-[13px] font-bold disabled:opacity-40"
                 >
                   <HintIcon size={18} />
@@ -1235,9 +1390,11 @@ export function PuzzleWorkspace({ prefs, onAnalyzeGame, onOpenSettings }: Puzzle
                   type="button"
                   disabled={status === 'solved' || status === 'solution-shown' || (isTimedOrSurvival && runPhase !== 'playing')}
                   onClick={handleShowSolution}
+                  title={revealResetsStreak ? 'Reveal solution (resets streak) (R)' : 'Reveal solution (R)'}
                   className="pb-btn-secondary inline-flex h-11 items-center justify-center gap-1.5 rounded-[9px] text-[13px] font-bold disabled:opacity-40"
                 >
-                  <span>Solution</span>
+                  <Eye size={16} />
+                  <span>Reveal</span>
                 </button>
                 <button
                   type="button"
@@ -1248,7 +1405,7 @@ export function PuzzleWorkspace({ prefs, onAnalyzeGame, onOpenSettings }: Puzzle
                   <span>Review</span>
                 </button>
               </div>
-              {(mode === 'rated' || (mode === 'daily' && dailyProvider === 'chesscom-random')) && (
+              {(mode === 'rated' || mode === 'daily') && (
                 <button
                   type="button"
                   disabled={fetchingDb}
@@ -1257,11 +1414,22 @@ export function PuzzleWorkspace({ prefs, onAnalyzeGame, onOpenSettings }: Puzzle
                       ? void loadDailyPuzzle('chesscom-random', true)
                       : handleNextRated()
                   }
-                  className="pb-btn-primary inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-[10px] px-4 py-2.5 text-[15.5px] font-black disabled:opacity-60"
+                  title={isRevealed ? 'Next puzzle (N)' : 'Skip to another puzzle (N)'}
+                  className={`${
+                    isRevealed ? 'pb-btn-primary' : 'pb-btn-secondary'
+                  } inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-[10px] px-4 py-2.5 text-[15.5px] font-black disabled:opacity-60`}
                 >
-                  {mode === 'daily' ? <Shuffle size={17} /> : null}
-                  <span>{mode === 'daily' ? 'Another Random Puzzle' : 'Next Puzzle'}</span>
-                  {mode === 'rated' ? <ArrowRight size={17} /> : null}
+                  {mode === 'daily' ? (
+                    <>
+                      <Shuffle size={17} />
+                      <span>Random Puzzle</span>
+                    </>
+                  ) : (
+                    <>
+                      <span>{isRevealed ? 'Next Puzzle' : 'Skip'}</span>
+                      <ArrowRight size={17} />
+                    </>
+                  )}
                 </button>
               )}
             </div>
@@ -1271,6 +1439,11 @@ export function PuzzleWorkspace({ prefs, onAnalyzeGame, onOpenSettings }: Puzzle
 
       {/* ── Mobile (<768px) Zero-Scroll Native Layout ── */}
       <div className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-[#262421] md:hidden">
+        {/* Stable screen-reader live region */}
+        <div role="status" aria-live="polite" aria-atomic="true" className="sr-only">
+          {statusText}
+        </div>
+
         {/* Compact status strip */}
         <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-white/8 px-3">
           <div className="flex min-w-0 items-center gap-1.5">
@@ -1322,15 +1495,43 @@ export function PuzzleWorkspace({ prefs, onAnalyzeGame, onOpenSettings }: Puzzle
           </button>
         </div>
 
-        <div className="flex min-h-0 flex-1 flex-col justify-center overflow-hidden">
+        <div className="flex min-h-0 flex-1 flex-col justify-center gap-2 overflow-hidden py-2">
+          {mode === 'daily' && dailyError && (
+            <div className="px-3">
+              <div className="pb-shake-x flex items-center justify-between gap-2 rounded-[10px] border border-[#ca3431]/45 bg-[#3d2120] px-3 py-2 text-[12px] font-semibold text-[#f7c0bd]">
+                <span className="min-w-0 flex-1">{dailyError}</span>
+                <button
+                  type="button"
+                  disabled={fetchingDb}
+                  onClick={() => void loadDailyPuzzle(dailyProvider, true)}
+                  className="pb-press inline-flex shrink-0 items-center gap-1 rounded-[6px] bg-white/10 px-2.5 py-1 text-[11px] font-extrabold text-white hover:bg-white/20 disabled:opacity-50"
+                >
+                  <RotateCw size={11} />
+                  <span>Retry</span>
+                </button>
+              </div>
+            </div>
+          )}
+
           {rushBody ? (
             <div className="px-4">{rushBody}</div>
           ) : (
             <>
-              <div className="mx-auto w-full max-w-[min(100vw,calc(100dvh-212px-env(safe-area-inset-top)-env(safe-area-inset-bottom)))]">
+              <div className="flex shrink-0 items-center justify-between px-3 text-[11.5px]">
+                <span className="font-bold text-ink-muted">
+                  {solverColor === 'white' ? 'Black' : 'White'} · Opponent
+                </span>
+                <span
+                  title={`Puzzle ${displayPuzzleId(puzzle.id)}`}
+                  className="rounded-[5px] bg-white/[0.06] px-2 py-0.5 font-mono text-[11px] font-bold tabular-nums text-ink-muted"
+                >
+                  {puzzle.rating}
+                </span>
+              </div>
+              <div className="mx-auto w-full max-w-[min(100vw,calc(100dvh-236px-env(safe-area-inset-top)-env(safe-area-inset-bottom)))]">
                 <div className="pb-play-stage aspect-square w-full">{boardNode}</div>
               </div>
-              <div className="shrink-0 px-3 pt-2.5">
+              <div className="shrink-0 px-3 pt-0.5">
                 <div
                   key={`m-${puzzle.id}-${status}`}
                   className={`${
@@ -1344,7 +1545,11 @@ export function PuzzleWorkspace({ prefs, onAnalyzeGame, onOpenSettings }: Puzzle
                   <div className="min-w-0">
                     <div className="truncate text-[13px] font-extrabold">{statusText}</div>
                     <div className="truncate text-[11px] font-semibold opacity-75">
-                      {puzzle.title} · {displayPuzzleId(puzzle.id)} · {puzzle.rating}
+                      {isRevealed
+                        ? `${puzzle.title} · ${puzzle.rating}`
+                        : revealResetsStreak
+                          ? `${solvingSubtitle} · Reveal resets streak`
+                          : solvingSubtitle}
                     </div>
                   </div>
                   {totalPlayerSteps > 1 && (
@@ -1382,8 +1587,8 @@ export function PuzzleWorkspace({ prefs, onAnalyzeGame, onOpenSettings }: Puzzle
             onClick={handleShowSolution}
             className="pb-m3-state flex h-12 flex-col items-center justify-center gap-0.5 rounded-[10px] text-[10.5px] font-semibold text-ink-muted disabled:opacity-35"
           >
-            <Check size={18} />
-            <span>Solve</span>
+            <Eye size={18} />
+            <span>Reveal</span>
           </button>
           <button
             type="button"
@@ -1400,20 +1605,30 @@ export function PuzzleWorkspace({ prefs, onAnalyzeGame, onOpenSettings }: Puzzle
               mode === 'rated'
                 ? handleNextRated()
                 : mode === 'daily'
-                  ? void loadDailyPuzzle(dailyProvider === 'chesscom-random' ? 'chesscom-random' : dailyProvider, true)
+                  ? void loadDailyPuzzle('chesscom-random', true)
                   : void handleStartRush(mode)
             }
-            className="pb-btn-primary pb-cta-green flex h-[46px] items-center justify-center rounded-[10px] px-2 text-[13.5px] font-extrabold text-white disabled:opacity-60"
+            className={`${
+              mode === 'rated' && !isRevealed
+                ? 'pb-btn-secondary text-ink'
+                : 'pb-btn-primary pb-cta-green text-white'
+            } flex h-[46px] items-center justify-center gap-1.5 rounded-[10px] px-2 text-[13.5px] font-extrabold disabled:opacity-60`}
           >
-            {mode === 'rated'
-              ? 'Next'
-              : mode === 'daily'
-                ? dailyProvider === 'chesscom-random'
-                  ? 'Random'
-                  : 'Reload'
-                : runPhase === 'playing'
-                  ? 'Restart'
-                  : 'Start'}
+            {mode === 'rated' ? (
+              <>
+                <span>{isRevealed ? 'Next' : 'Skip'}</span>
+                <ArrowRight size={15} />
+              </>
+            ) : mode === 'daily' ? (
+              <>
+                <Shuffle size={15} />
+                <span>Random</span>
+              </>
+            ) : runPhase === 'playing' ? (
+              'Restart'
+            ) : (
+              'Start'
+            )}
           </button>
         </div>
 
@@ -1427,18 +1642,39 @@ export function PuzzleWorkspace({ prefs, onAnalyzeGame, onOpenSettings }: Puzzle
             {modeControls}
             <div className="grid grid-cols-3 gap-2">
               <div className="pb-subcard rounded-[10px] p-2.5 text-center">
-                <div className="text-[10px] font-bold uppercase text-ink-dim">Best 3m</div>
+                <div className="text-[10.5px] font-bold uppercase text-ink-dim">Solved</div>
+                <div className="font-mono text-[16px] font-extrabold tabular-nums text-ink">{stats.totalSolved}</div>
+              </div>
+              <div className="pb-subcard rounded-[10px] p-2.5 text-center">
+                <div className="text-[10.5px] font-bold uppercase text-ink-dim">Best Streak</div>
+                <div className="font-mono text-[16px] font-extrabold tabular-nums text-[#f2c230]">{stats.bestStreak}</div>
+              </div>
+              <div className="pb-subcard rounded-[10px] p-2.5 text-center">
+                <div className="text-[10.5px] font-bold uppercase text-ink-dim">Peak</div>
+                <div className="font-mono text-[16px] font-extrabold tabular-nums text-[#a9d874]">{stats.peakRating}</div>
+              </div>
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              <div className="pb-subcard rounded-[10px] p-2.5 text-center">
+                <div className="text-[10.5px] font-bold uppercase text-ink-dim">Best 3m</div>
                 <div className="font-mono text-[16px] font-extrabold tabular-nums text-ink">{stats.bestRush3m}</div>
               </div>
               <div className="pb-subcard rounded-[10px] p-2.5 text-center">
-                <div className="text-[10px] font-bold uppercase text-ink-dim">Best 5m</div>
+                <div className="text-[10.5px] font-bold uppercase text-ink-dim">Best 5m</div>
                 <div className="font-mono text-[16px] font-extrabold tabular-nums text-ink">{stats.bestRush5m}</div>
               </div>
               <div className="pb-subcard rounded-[10px] p-2.5 text-center">
-                <div className="text-[10px] font-bold uppercase text-ink-dim">Survival</div>
+                <div className="text-[10.5px] font-bold uppercase text-ink-dim">Survival</div>
                 <div className="font-mono text-[16px] font-extrabold tabular-nums text-[#f2c230]">{stats.bestSurvival}</div>
               </div>
             </div>
+            <button
+              type="button"
+              onClick={() => setMobileSheetOpen(false)}
+              className="pb-btn-primary inline-flex min-h-[46px] w-full items-center justify-center rounded-[10px] text-[15px] font-black"
+            >
+              Done
+            </button>
           </div>
         </MobileFullPage>
       </div>

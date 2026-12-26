@@ -8,7 +8,10 @@ import { renderResized, updateBounds } from 'chessground/render';
 import type { Key } from 'chessground/types';
 import {
   BOARD_THEME_MAP,
+  DEFAULT_HIGHLIGHT_OPACITY,
+  HIGHLIGHT_RED_HEX,
   getPieceAssetUrl,
+  highlightAlphaForOpacity,
   type BoardThemeId,
   type Color,
   type MoveClassification,
@@ -16,6 +19,18 @@ import {
 } from '@project-brilliant/chess-core';
 import { BoardArrowOverlay, type CustomBoardArrow } from './BoardArrowOverlay';
 import { ClassificationBadge } from './ClassificationBadge';
+import {
+  BRILLIANT_CALLOUT_HOLD_MS,
+  BrilliantMoveOverlay,
+} from './BrilliantMoveOverlay';
+import {
+  CHECKMATE_CALLOUT_HOLD_MS,
+  CHECKMATE_SEQUENCE_TOTAL_MS,
+  MateResultOverlay,
+  WinnerGlyphSvg,
+} from './MateResultOverlay';
+
+export { CHECKMATE_SEQUENCE_TOTAL_MS };
 import { usePrefersReducedMotion } from '@/lib/use-reduced-motion';
 
 export type BoardArrow = CustomBoardArrow;
@@ -86,6 +101,8 @@ interface ChessBoardStageProps {
   badge?: { square: string; classification: MoveClassification };
   /** End-of-game medallions rendered on top-right of the king squares. */
   kingBadges?: BoardKingBadge[];
+  /** True when the current game-over badges represent a checkmate (plays Checkmate/Winner sequence). */
+  isCheckmate?: boolean;
   /** Piece slide animation duration in ms (0 disables; automatically 0 under prefers-reduced-motion). */
   animationDurationMs?: number;
   arrows?: CustomBoardArrow[];
@@ -114,6 +131,14 @@ interface ChessBoardStageProps {
 /** Wait for the opponent's 170ms move animation to settle before playing a queued premove. */
 const PREMOVE_PLAY_DELAY_MS = 190;
 
+function hexWithAlpha(hex: string, alpha: number): string {
+  const clean = hex.replace('#', '');
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
 const ROLE_TO_PIECE_CODE: Record<string, string> = {
   pawn: 'P',
   knight: 'N',
@@ -122,17 +147,6 @@ const ROLE_TO_PIECE_CODE: Record<string, string> = {
   queen: 'Q',
   king: 'K',
 };
-
-const BRILLIANT_SPARKS = [
-  { dx: 0, dy: -56, delay: 0, size: 11, color: '#56e3dc', star: true },
-  { dx: 42, dy: -42, delay: 25, size: 9, color: '#ffffff', star: false },
-  { dx: 58, dy: 0, delay: 10, size: 10, color: '#1baca6', star: true },
-  { dx: 40, dy: 42, delay: 40, size: 8, color: '#56e3dc', star: false },
-  { dx: 0, dy: 56, delay: 15, size: 10, color: '#ffffff', star: true },
-  { dx: -42, dy: 40, delay: 45, size: 8, color: '#1baca6', star: false },
-  { dx: -58, dy: 0, delay: 20, size: 11, color: '#56e3dc', star: true },
-  { dx: -40, dy: -42, delay: 35, size: 9, color: '#ffffff', star: false },
-] as const;
 
 interface PeekDragState {
   pointerId: number;
@@ -196,11 +210,12 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
   checkColor = false,
   badge,
   kingBadges = [],
+  isCheckmate = false,
   animationDurationMs = 170,
   arrows = [],
   arrowHue,
   arrowOpacity,
-  highlightOpacity,
+  highlightOpacity = DEFAULT_HIGHLIGHT_OPACITY,
   interactive = false,
   movableColor,
   dests,
@@ -273,6 +288,10 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
       ['--board-last-light' as string]: theme.lastMoveLight,
       ['--board-last-dark' as string]: theme.lastMoveDark,
       ['--board-selected' as string]: theme.selected,
+      ['--board-rc-color' as string]: hexWithAlpha(
+        HIGHLIGHT_RED_HEX,
+        highlightAlphaForOpacity(highlightOpacity)
+      ),
       ['--coord-light' as string]: useCustomBoardColors ? dark : theme.coordLight,
       ['--coord-dark' as string]: useCustomBoardColors ? light : theme.coordDark,
       ['--piece-wp' as string]: `url('${getPieceAssetUrl(pieceSetId, 'wP')}')`,
@@ -289,7 +308,7 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
       ['--piece-bk' as string]: `url('${getPieceAssetUrl(pieceSetId, 'bK')}')`,
       borderColor: theme.border,
     };
-  }, [theme, useCustomBoardColors, customLightHex, customDarkHex, pieceSetId]);
+  }, [theme, useCustomBoardColors, customLightHex, customDarkHex, pieceSetId, highlightOpacity]);
 
   useEffect(() => {
     if (!hostRef.current) return;
@@ -472,6 +491,145 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
   const lastMoveFrom = lastMove?.[0];
   const lastMoveTo = lastMove?.[1];
   const canPremove = premovable && interactive;
+  const renderedHighlights = annotations.highlights;
+
+  // Checkmate & Winner sequence: Stage 1 ("Checkmate" / "Winner" callout on squares)
+  // holds, then morphs into Stage 2 (corner king medallions, check tile cleared).
+  const winBadge = kingBadges.find((kb) => kb.kind === 'win');
+  const lossBadge = kingBadges.find((kb) => kb.kind === 'loss');
+  const isMateSequence = Boolean(isCheckmate && winBadge && lossBadge);
+  const matePositionKey =
+    isMateSequence && winBadge && lossBadge
+      ? `${fen.split(' ').slice(0, 4).join(' ')}:${winBadge.square}:${lossBadge.square}`
+      : '';
+  const introPlayedRef = useRef<Set<string>>(new Set());
+  const [mateSequence, setMateSequence] = useState<{
+    key: string;
+    phase: 'intro' | 'settled';
+    showPills: boolean;
+  }>({ key: '', phase: 'settled', showPills: false });
+
+  useEffect(() => {
+    if (!isMateSequence || !matePositionKey) return;
+    const alreadyPlayed = introPlayedRef.current.has(matePositionKey);
+    if (alreadyPlayed || reducedMotion) {
+      introPlayedRef.current.add(matePositionKey);
+      setMateSequence((prev) =>
+        prev.key === matePositionKey && prev.phase === 'settled' && !prev.showPills
+          ? prev
+          : { key: matePositionKey, phase: 'settled', showPills: false }
+      );
+      return;
+    }
+
+    setMateSequence({ key: matePositionKey, phase: 'intro', showPills: true });
+    const holdTimer = window.setTimeout(() => {
+      introPlayedRef.current.add(matePositionKey);
+      setMateSequence((prev) =>
+        prev.key === matePositionKey ? { ...prev, phase: 'settled', showPills: true } : prev
+      );
+    }, CHECKMATE_CALLOUT_HOLD_MS);
+    const removePillsTimer = window.setTimeout(() => {
+      setMateSequence((prev) =>
+        prev.key === matePositionKey ? { ...prev, showPills: false } : prev
+      );
+    }, CHECKMATE_CALLOUT_HOLD_MS + 380);
+
+    return () => {
+      window.clearTimeout(holdTimer);
+      window.clearTimeout(removePillsTimer);
+    };
+  }, [matePositionKey, isMateSequence, reducedMotion]);
+
+  const effectiveMatePhase: 'intro' | 'settled' = !isMateSequence
+    ? 'settled'
+    : mateSequence.key === matePositionKey
+      ? mateSequence.phase
+      : introPlayedRef.current.has(matePositionKey) || reducedMotion
+        ? 'settled'
+        : 'intro';
+  const matePillsMounted = Boolean(
+    isMateSequence &&
+      mateSequence.key === matePositionKey &&
+      mateSequence.showPills &&
+      !reducedMotion
+  );
+  const settledMate = isMateSequence && effectiveMatePhase === 'settled';
+  const effectiveCheckColor: Color | false = settledMate ? false : checkColor;
+
+  // Brilliant move sequence: matches the Checkmate / Winner two-stage morph
+  // (teal square wash + popping "!!" glyph + "Brilliant" pill -> corner medallion).
+  const isBrilliantBadge = badge?.classification === 'brilliant';
+  const collidesWithMateKing = Boolean(
+    isMateSequence &&
+      badge &&
+      (badge.square === winBadge?.square || badge.square === lossBadge?.square)
+  );
+  const isBrilliantSequence = Boolean(isBrilliantBadge && badge && !collidesWithMateKing);
+  const brilliantPositionKey =
+    isBrilliantSequence && badge
+      ? `${fen.split(' ').slice(0, 4).join(' ')}:${badge.square}`
+      : '';
+  const brilliantPlayedRef = useRef<Set<string>>(new Set());
+  const [brilliantSequence, setBrilliantSequence] = useState<{
+    key: string;
+    phase: 'intro' | 'settled';
+    showPill: boolean;
+  }>({ key: '', phase: 'settled', showPill: false });
+
+  useEffect(() => {
+    if (!isBrilliantSequence || !brilliantPositionKey) {
+      brilliantPlayedRef.current.clear();
+      setBrilliantSequence((prev) =>
+        prev.key === '' && prev.phase === 'settled' && !prev.showPill
+          ? prev
+          : { key: '', phase: 'settled', showPill: false }
+      );
+      return;
+    }
+    const alreadyPlayed = brilliantPlayedRef.current.has(brilliantPositionKey);
+    if (alreadyPlayed || reducedMotion) {
+      brilliantPlayedRef.current.add(brilliantPositionKey);
+      setBrilliantSequence((prev) =>
+        prev.key === brilliantPositionKey && prev.phase === 'settled' && !prev.showPill
+          ? prev
+          : { key: brilliantPositionKey, phase: 'settled', showPill: false }
+      );
+      return;
+    }
+
+    setBrilliantSequence({ key: brilliantPositionKey, phase: 'intro', showPill: true });
+    const holdTimer = window.setTimeout(() => {
+      brilliantPlayedRef.current.add(brilliantPositionKey);
+      setBrilliantSequence((prev) =>
+        prev.key === brilliantPositionKey ? { ...prev, phase: 'settled', showPill: true } : prev
+      );
+    }, BRILLIANT_CALLOUT_HOLD_MS);
+    const removePillTimer = window.setTimeout(() => {
+      setBrilliantSequence((prev) =>
+        prev.key === brilliantPositionKey ? { ...prev, showPill: false } : prev
+      );
+    }, BRILLIANT_CALLOUT_HOLD_MS + 380);
+
+    return () => {
+      window.clearTimeout(holdTimer);
+      window.clearTimeout(removePillTimer);
+    };
+  }, [brilliantPositionKey, isBrilliantSequence, reducedMotion]);
+
+  const effectiveBrilliantPhase: 'intro' | 'settled' = !isBrilliantSequence
+    ? 'settled'
+    : brilliantSequence.key === brilliantPositionKey
+      ? brilliantSequence.phase
+      : brilliantPlayedRef.current.has(brilliantPositionKey) || reducedMotion
+        ? 'settled'
+        : 'intro';
+  const brilliantPillMounted = Boolean(
+    isBrilliantSequence &&
+      brilliantSequence.key === brilliantPositionKey &&
+      brilliantSequence.showPill &&
+      !reducedMotion
+  );
 
   useEffect(() => {
     const api = apiRef.current;
@@ -483,12 +641,17 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
     const turnColor: Color = fen.split(' ')[1] === 'b' ? 'black' : 'white';
     const destsMap: Map<Key, Key[]> =
       interactive && dests ? (dests as Map<Key, Key[]>) : new Map();
+    // Right-click red tiles are native Chessground <square> highlights so they sit
+    // on the exact square geometry underneath pieces (never tinting the piece).
+    const customSquares = new Map<Key, string>();
+    for (const sq of renderedHighlights) customSquares.set(sq as Key, 'rc-highlight');
     const config: Config = {
       fen,
       orientation,
       turnColor,
       lastMove: lastMoveFrom && lastMoveTo ? ([lastMoveFrom, lastMoveTo] as Key[]) : undefined,
-      check: checkColor || false,
+      check: effectiveCheckColor || false,
+      highlight: { lastMove: true, check: true, custom: customSquares },
       animation: { enabled: effectiveAnimMs > 0, duration: effectiveAnimMs },
       movable: {
         free: false,
@@ -536,7 +699,8 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
     orientation,
     lastMoveFrom,
     lastMoveTo,
-    checkColor,
+    effectiveCheckColor,
+    renderedHighlights,
     interactive,
     movableColor,
     dests,
@@ -870,8 +1034,8 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
   }, [arrows, annotations.arrows, draftAnnotation]);
 
   // Right-click drag previews an arrow only — the origin tile must not flash red while
-  // dragging. A plain right-click (no drag) toggles the red tile on release.
-  const renderedHighlights = useMemo<string[]>(() => annotations.highlights, [annotations.highlights]);
+  // dragging. A plain right-click (no drag) toggles the red tile on release
+  // (applied via Chessground's native highlight.custom squares above).
 
   const badgePos = badge ? squareToPercentPosition(badge.square, orientation) : null;
   // Board medallion scales proportionally with the square (~40% of square width,
@@ -924,8 +1088,6 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
             orientation={orientation}
             arrowHue={arrowHue}
             arrowOpacity={arrowOpacity}
-            highlights={renderedHighlights}
-            highlightOpacity={highlightOpacity}
             dropTarget={dropHoverSquare}
           />
 
@@ -948,145 +1110,54 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
             />
           )}
 
-          {badge && badgePos && (() => {
-            const isBrilliant = badge.classification === 'brilliant';
-            const bFile = badge.square.charCodeAt(0) - 97;
-            const bRank = Number(badge.square[1]) - 1;
-            const bCol = orientation === 'white' ? bFile : 7 - bFile;
-            const bRow = orientation === 'white' ? 7 - bRank : bRank;
-            return (
-              <>
-                {isBrilliant && (
-                  <>
-                    {/* Crisp flat cyan tile flash directly over the destination square */}
-                    <div
-                      key={`flash-${badge.square}-${orientation}`}
-                      aria-hidden="true"
-                      style={{
-                        left: `${bCol * 12.5}%`,
-                        top: `${bRow * 12.5}%`,
-                        width: '12.5%',
-                        height: '12.5%',
-                      }}
-                      className="pb-brilliant-flash pointer-events-none absolute z-[18]"
-                    />
-                    {/* Twin staggered cyan shockwave rings */}
-                    <div
-                      key={`ring1-${badge.square}-${orientation}`}
-                      aria-hidden="true"
-                      style={{
-                        left: `${(bCol + 0.5) * 12.5}%`,
-                        top: `${(bRow + 0.5) * 12.5}%`,
-                        width: '12.5%',
-                        height: '12.5%',
-                      }}
-                      className="pb-brilliant-ring pointer-events-none absolute z-[19] rounded-full border-[3px] border-[#1baca6]"
-                    />
-                    <div
-                      key={`ring2-${badge.square}-${orientation}`}
-                      aria-hidden="true"
-                      style={{
-                        left: `${(bCol + 0.5) * 12.5}%`,
-                        top: `${(bRow + 0.5) * 12.5}%`,
-                        width: '12.5%',
-                        height: '12.5%',
-                      }}
-                      className="pb-brilliant-ring-2 pointer-events-none absolute z-[19] rounded-full border-[2px] border-[#56e3dc]"
-                    />
-                    {/* 8-ray flat-2D geometric starburst particles */}
-                    <div
-                      key={`burst-${badge.square}-${orientation}`}
-                      aria-hidden="true"
-                      style={{
-                        left: `${(bCol + 0.5) * 12.5}%`,
-                        top: `${(bRow + 0.5) * 12.5}%`,
-                      }}
-                      className="pointer-events-none absolute z-[21]"
-                    >
-                      {BRILLIANT_SPARKS.map((sp, i) => (
-                        <svg
-                          key={i}
-                          width={sp.size}
-                          height={sp.size}
-                          viewBox="0 0 12 12"
-                          fill="none"
-                          aria-hidden="true"
-                          style={
-                            {
-                              '--pb-sx': `${Math.round((sp.dx / 100) * Math.max(40, squarePx))}px`,
-                              '--pb-sy': `${Math.round((sp.dy / 100) * Math.max(40, squarePx))}px`,
-                              '--pb-sdelay': `${sp.delay}ms`,
-                              marginLeft: -sp.size / 2,
-                              marginTop: -sp.size / 2,
-                            } as React.CSSProperties
-                          }
-                          className="pb-brilliant-spark absolute left-0 top-0"
-                        >
-                          {sp.star ? (
-                            <path
-                              d="M6 0.5L7.4 4.6L11.5 6L7.4 7.4L6 11.5L4.6 7.4L0.5 6L4.6 4.6Z"
-                              fill={sp.color}
-                            />
-                          ) : (
-                            <path d="M6 1.2L10.8 6L6 10.8L1.2 6Z" fill={sp.color} />
-                          )}
-                        </svg>
-                      ))}
-                    </div>
-                  </>
-                )}
-                <div
-                  key={`${badge.square}-${badge.classification}-${orientation}`}
-                  data-move-badge="true"
-                  style={{
-                    left: badgePos.left,
-                    top: badgePos.top,
-                    transform: `translate(${badgePos.translateX}, ${badgePos.translateY})`,
-                  }}
-                  className="pointer-events-none absolute z-20 leading-none"
-                >
-                  <div className={isBrilliant ? 'pb-brilliant-badge-pop relative flex' : 'pb-badge-pop flex'}>
-                    <ClassificationBadge classification={badge.classification} sizePx={badgeSizePx} onBoard />
-                    {isBrilliant && (
-                      <>
-                        <svg
-                          width="12"
-                          height="12"
-                          viewBox="0 0 12 12"
-                          fill="none"
-                          aria-hidden="true"
-                          style={{ '--pb-sdelay': '120ms' } as React.CSSProperties}
-                          className="pb-brilliant-twinkle pointer-events-none absolute -right-1.5 -top-1.5"
-                        >
-                          <path d="M6 0.5L7.4 4.6L11.5 6L7.4 7.4L6 11.5L4.6 7.4L0.5 6L4.6 4.6Z" fill="#ffffff" />
-                        </svg>
-                        <svg
-                          width="9"
-                          height="9"
-                          viewBox="0 0 12 12"
-                          fill="none"
-                          aria-hidden="true"
-                          style={{ '--pb-sdelay': '260ms' } as React.CSSProperties}
-                          className="pb-brilliant-twinkle pointer-events-none absolute -bottom-1 -left-1"
-                        >
-                          <path d="M6 0.5L7.4 4.6L11.5 6L7.4 7.4L6 11.5L4.6 7.4L0.5 6L4.6 4.6Z" fill="#56e3dc" />
-                        </svg>
-                      </>
-                    )}
-                  </div>
+          {badge && badgePos && (
+            isBrilliantSequence ? (
+              <BrilliantMoveOverlay
+                key={`brilliant-${brilliantPositionKey}`}
+                square={badge.square}
+                orientation={orientation}
+                phase={effectiveBrilliantPhase}
+                pillMounted={brilliantPillMounted}
+                squarePx={squarePx}
+                badgeSizePx={badgeSizePx}
+                reducedMotion={reducedMotion}
+              />
+            ) : (
+              <div
+                key={`${badge.square}-${badge.classification}-${orientation}`}
+                data-move-badge="true"
+                style={{
+                  left: badgePos.left,
+                  top: badgePos.top,
+                  transform: `translate(${badgePos.translateX}, ${badgePos.translateY})`,
+                }}
+                className="pointer-events-none absolute z-20 leading-none"
+              >
+                <div className="pb-badge-pop flex">
+                  <ClassificationBadge classification={badge.classification} sizePx={badgeSizePx} onBoard />
                 </div>
-              </>
-            );
-          })()}
+              </div>
+            )
+          )}
 
-          {kingBadges.map((kb) => {
+          {isMateSequence && winBadge && lossBadge ? (
+            <MateResultOverlay
+              winSquare={winBadge.square}
+              lossSquare={lossBadge.square}
+              orientation={orientation}
+              phase={effectiveMatePhase}
+              pillsMounted={matePillsMounted}
+              squarePx={squarePx}
+              badgeSizePx={badgeSizePx}
+              reducedMotion={reducedMotion}
+            />
+          ) : (
+            kingBadges.map((kb) => {
             const kbPos = squareToPercentPosition(kb.square, orientation);
             if (!kbPos) return null;
             const bg = kb.kind === 'win' ? '#81b64c' : kb.kind === 'loss' ? '#ca3431' : '#6b6862';
             const symbol = kb.kind === 'win' ? (
-              <svg viewBox="0 0 24 24" className="h-[62%] w-[62%]" fill="#ffffff" aria-hidden="true">
-                <path d="M4 17.5L5.8 7.8L9.9 11.4L12 6.2L14.1 11.4L18.2 7.8L20 17.5H4ZM5 19H19V20.8H5V19Z" />
-              </svg>
+              <WinnerGlyphSvg className="h-[68%] w-[68%]" />
             ) : kb.kind === 'loss' ? (
               <span className="font-mono font-black leading-none text-white" style={{ fontSize: Math.max(11, Math.round(badgeSizePx * 0.58)) }}>
                 #
@@ -1116,7 +1187,8 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
                 </div>
               </div>
             );
-          })}
+            })
+          )}
         </div>
       )}
     </div>

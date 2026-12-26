@@ -1,12 +1,81 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   evalToBarPercent,
   formatScore,
   type Color,
   type EngineScore,
 } from '@project-brilliant/chess-core';
+import { usePrefersReducedMotion } from '@/lib/use-reduced-motion';
+
+/**
+ * Time constant (ms) for exponential smoothing of the eval bar fill.
+ * ~63% of a change completes in 250ms and ~95% in ~750ms. Because smoothing is
+ * frame-rate independent and never resets velocity when a new Stockfish line
+ * arrives, bursts of depth updates blend into one continuous glide instead of
+ * snapping from value to value like a front-loaded ease-out transition.
+ */
+const EVAL_SMOOTHING_TAU_MS = 250;
+const EVAL_SETTLE_EPSILON = 0.015;
+
+function useSmoothEvalPercent(targetPct: number): number {
+  const reducedMotion = usePrefersReducedMotion();
+  const clampedTarget = Number.isFinite(targetPct) ? Math.max(0, Math.min(100, targetPct)) : 50;
+  const [displayPct, setDisplayPct] = useState(clampedTarget);
+  const currentRef = useRef(clampedTarget);
+  const targetRef = useRef(clampedTarget);
+  const rafRef = useRef<number | null>(null);
+
+  targetRef.current = clampedTarget;
+
+  useEffect(() => {
+    const stop = () => {
+      if (rafRef.current !== null) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+    };
+
+    if (reducedMotion) {
+      stop();
+      currentRef.current = targetRef.current;
+      setDisplayPct(targetRef.current);
+      return undefined;
+    }
+
+    stop();
+    if (Math.abs(targetRef.current - currentRef.current) < EVAL_SETTLE_EPSILON) {
+      currentRef.current = targetRef.current;
+      setDisplayPct(targetRef.current);
+      return undefined;
+    }
+
+    let lastTime: number | null = null;
+    const step = (now: number) => {
+      const dt = lastTime === null ? 16.67 : Math.min(64, Math.max(0, now - lastTime));
+      lastTime = now;
+      const target = targetRef.current;
+      const diff = target - currentRef.current;
+      if (Math.abs(diff) < EVAL_SETTLE_EPSILON) {
+        currentRef.current = target;
+        setDisplayPct(target);
+        rafRef.current = null;
+        return;
+      }
+      const alpha = 1 - Math.exp(-dt / EVAL_SMOOTHING_TAU_MS);
+      const next = currentRef.current + diff * alpha;
+      currentRef.current = next;
+      setDisplayPct(next);
+      rafRef.current = requestAnimationFrame(step);
+    };
+
+    rafRef.current = requestAnimationFrame(step);
+    return stop;
+  }, [clampedTarget, reducedMotion]);
+
+  return displayPct;
+}
 
 interface EvalBarProps {
   score: EngineScore;
@@ -30,11 +99,12 @@ export const EvalBar = React.memo(function EvalBar({
 }: EvalBarProps) {
   const rawPct = hasEval ? evalToBarPercent(score) : 50;
   const whitePct = Number.isFinite(rawPct) ? Math.max(0, Math.min(100, rawPct)) : 50;
+  const smoothPct = useSmoothEvalPercent(whitePct);
   const label = hasEval ? formatScore(score) : '—';
   const whiteAhead = hasEval ? (score.type === 'mate' ? score.value > 0 : score.value >= 0) : true;
 
   // When oriented as White, White fill scales from the bottom; when flipped as Black, from the top.
-  const scaleY = whitePct / 100;
+  const scaleY = smoothPct / 100;
   const whiteStyle: React.CSSProperties =
     orientation === 'white'
       ? { bottom: 0, height: '100%', transformOrigin: 'bottom', transform: `scaleY(${scaleY})` }
@@ -58,6 +128,7 @@ export const EvalBar = React.memo(function EvalBar({
       >
         <div
           key={orientation}
+          data-eval-fill="white"
           className="pb-eval-fill absolute inset-x-0 bg-[#f0eee9]"
           style={whiteStyle}
         />
@@ -82,6 +153,7 @@ export const EvalBar = React.memo(function EvalBar({
       {/* Crisp white side fill — zero cyan seam */}
       <div
         key={orientation}
+        data-eval-fill="white"
         className="pb-eval-fill absolute inset-x-0 bg-[#f0eee9]"
         style={whiteStyle}
       />
@@ -122,6 +194,7 @@ export const HorizontalEvalBar = React.memo(function HorizontalEvalBar({
 }: HorizontalEvalBarProps) {
   const rawPct = hasEval ? evalToBarPercent(score) : 50;
   const whitePct = Number.isFinite(rawPct) ? Math.max(0, Math.min(100, rawPct)) : 50;
+  const smoothPct = useSmoothEvalPercent(whitePct);
   const label = hasEval ? formatScore(score) : '—';
   const whiteAhead = hasEval ? (score.type === 'mate' ? score.value > 0 : score.value >= 0) : true;
 
@@ -139,8 +212,9 @@ export const HorizontalEvalBar = React.memo(function HorizontalEvalBar({
       >
         {/* Crisp white fill anchored right (dark left / white right matching Chess.com Analysis) */}
         <div
-          className="absolute inset-0 origin-right bg-[#f0eee9] transition-transform duration-[380ms] ease-[cubic-bezier(0.22,1,0.36,1)] will-change-transform"
-          style={{ transform: `scaleX(${whitePct / 100})` }}
+          data-eval-fill="white"
+          className="pb-eval-fill absolute inset-0 origin-right bg-[#f0eee9]"
+          style={{ transform: `scaleX(${smoothPct / 100})` }}
         />
         <span
           key={`${whiteAhead ? 'w' : 'b'}-${score.type}`}
@@ -178,8 +252,9 @@ export const HorizontalEvalBar = React.memo(function HorizontalEvalBar({
       </div>
       <div className="relative h-2.5 w-full overflow-hidden rounded-full border border-white/10 bg-[#403d39]">
         <div
-          className="absolute inset-0 origin-right bg-[#f0eee9] transition-transform duration-[380ms] ease-[cubic-bezier(0.22,1,0.36,1)] will-change-transform"
-          style={{ transform: `scaleX(${whitePct / 100})` }}
+          data-eval-fill="white"
+          className="pb-eval-fill absolute inset-0 origin-right bg-[#f0eee9]"
+          style={{ transform: `scaleX(${smoothPct / 100})` }}
         />
       </div>
     </div>

@@ -132,7 +132,7 @@ export function NewBotIcon({ size = 16, className = '' }: IconProps) {
 export function RematchIcon({ size = 16, className = '' }: IconProps) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" shapeRendering="geometricPrecision" aria-hidden="true" className={`shrink-0 ${className}`}>
-      <path d="M 5.65 16.45 A 7.75 7.75 0 1 0 5.65 7.55 L 4.38 6.66 L 4.67 11.14 L 8.97 9.88 L 7.70 8.99 A 5.25 5.25 0 1 1 7.70 15.01 A 1.25 1.25 0 0 0 5.65 16.45 Z" />
+      <path d="M 5.04 17.05 A 8.6 8.6 0 1 0 5.81 6.03 L 4.91 5.16 Q 4.27 4.53 4.09 5.42 L 3.14 10.18 Q 2.97 11.06 3.84 10.85 L 8.57 9.74 Q 9.45 9.53 8.80 8.91 L 7.90 8.04 A 5.7 5.7 0 1 1 7.39 15.35 A 1.45 1.45 0 1 0 5.04 17.05 Z" />
     </svg>
   );
 }

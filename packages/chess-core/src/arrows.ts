@@ -44,11 +44,25 @@ export function normalizeArrowHue(hue: number): number {
   return ((Math.round(hue) % 360) + 360) % 360;
 }
 
+/** Flat red used for right-click tile highlights (matches the check tile family). */
+export const HIGHLIGHT_RED_HEX = '#e5483d';
+
 /** Clamp a highlight opacity to 0.10–0.90, rounded to two decimals. */
 export function normalizeHighlightOpacity(opacity: number): number {
   if (!Number.isFinite(opacity)) return DEFAULT_HIGHLIGHT_OPACITY;
   const clamped = Math.min(MAX_HIGHLIGHT_OPACITY, Math.max(MIN_HIGHLIGHT_OPACITY, opacity));
   return Math.round(clamped * 100) / 100;
+}
+
+/**
+ * Map the user's 0.10–0.90 red-tile intensity slider onto an actual fill alpha of
+ * 0.72–1.00. Low alpha red blended over green squares turns muddy brown; keeping
+ * alpha at 0.72+ ensures the highlighted tile always reads clearly red.
+ */
+export function highlightAlphaForOpacity(opacity: number): number {
+  const norm = normalizeHighlightOpacity(opacity);
+  const t = (norm - MIN_HIGHLIGHT_OPACITY) / (MAX_HIGHLIGHT_OPACITY - MIN_HIGHLIGHT_OPACITY);
+  return Math.round((0.72 + t * 0.28) * 100) / 100;
 }
 
 /** Clamp an arrow opacity to 0.20–1.00, rounded to two decimals. */

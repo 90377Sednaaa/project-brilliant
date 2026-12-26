@@ -58,7 +58,7 @@ interface GameOverOverlayProps {
 }
 
 /** Staggered lock-in timestamps (ms) for each of the 3 stat cards. */
-const LOCK_IN_DELAYS_MS = [560, 840, 1120] as const;
+const LOCK_IN_DELAYS_MS = [520, 800, 1080] as const;
 /** Cadence of the badge reel during the evaluating phase (~5.5 frames/sec, calmer than 115ms). */
 const EVAL_SHUFFLE_MS = 180;
 
@@ -144,23 +144,34 @@ const PRIMARY_PILLS: ReadonlySet<MoveClassification> = new Set([
 ]);
 
 const CONFETTI_PIECES = [
-  { dx: -145, dy: 96, rot: -220, delay: 30, dur: 1120, color: '#FBBF24', w: 9, h: 5 },
-  { dx: -102, dy: 128, rot: 190, delay: 80, dur: 1240, color: '#7FBF45', w: 7, h: 7 },
-  { dx: -56, dy: 110, rot: -150, delay: 15, dur: 1050, color: '#56E3DC', w: 10, h: 5 },
-  { dx: -18, dy: 138, rot: 260, delay: 105, dur: 1300, color: '#F1EFE9', w: 6, h: 6 },
-  { dx: 24, dy: 112, rot: -240, delay: 55, dur: 1150, color: '#FBBF24', w: 8, h: 5 },
-  { dx: 66, dy: 134, rot: 210, delay: 120, dur: 1260, color: '#A9D874', w: 7, h: 7 },
-  { dx: 110, dy: 102, rot: -180, delay: 45, dur: 1090, color: '#56E3DC', w: 9, h: 5 },
-  { dx: 146, dy: 122, rot: 290, delay: 95, dur: 1210, color: '#F1EFE9', w: 6, h: 6 },
-  { dx: -124, dy: 72, rot: 140, delay: 140, dur: 980, color: '#A9D874', w: 8, h: 4 },
-  { dx: 124, dy: 78, rot: -140, delay: 155, dur: 980, color: '#FDE68A', w: 8, h: 4 },
+  { dx: -150, dy: 96, rot: -230, delay: 30, dur: 1120, color: '#FBBF24', w: 9, h: 5 },
+  { dx: -112, dy: 132, rot: 200, delay: 75, dur: 1240, color: '#7FBF45', w: 7, h: 7 },
+  { dx: -68, dy: 110, rot: -160, delay: 15, dur: 1050, color: '#56E3DC', w: 10, h: 5 },
+  { dx: -24, dy: 142, rot: 260, delay: 100, dur: 1300, color: '#F1EFE9', w: 6, h: 6 },
+  { dx: 24, dy: 116, rot: -240, delay: 50, dur: 1150, color: '#FBBF24', w: 8, h: 5 },
+  { dx: 68, dy: 136, rot: 220, delay: 115, dur: 1260, color: '#A9D874', w: 7, h: 7 },
+  { dx: 112, dy: 104, rot: -190, delay: 40, dur: 1090, color: '#56E3DC', w: 9, h: 5 },
+  { dx: 150, dy: 124, rot: 290, delay: 90, dur: 1210, color: '#F1EFE9', w: 6, h: 6 },
+  { dx: -128, dy: 70, rot: 140, delay: 135, dur: 980, color: '#A9D874', w: 8, h: 4 },
+  { dx: 128, dy: 76, rot: -140, delay: 150, dur: 980, color: '#FDE68A', w: 8, h: 4 },
+  { dx: -86, dy: 44, rot: -120, delay: 60, dur: 940, color: '#FDE68A', w: 6, h: 6 },
+  { dx: 86, dy: 48, rot: 130, delay: 70, dur: 960, color: '#FBBF24', w: 6, h: 6 },
+] as const;
+
+const LOSS_EMBERS = [
+  { ex: -34, ey: 44, rot: -45, delay: 220, dur: 1080, color: '#CA3431', s: 5 },
+  { ex: -18, ey: 54, rot: 60, delay: 290, dur: 1180, color: '#F27977', s: 4 },
+  { ex: -4, ey: 40, rot: -30, delay: 340, dur: 1020, color: '#8F2321', s: 5 },
+  { ex: 14, ey: 50, rot: 55, delay: 250, dur: 1140, color: '#CA3431', s: 4 },
+  { ex: 30, ey: 42, rot: -65, delay: 310, dur: 1100, color: '#F27977', s: 5 },
+  { ex: 40, ey: 34, rot: 40, delay: 370, dur: 980, color: '#8F2321', s: 4 },
 ] as const;
 
 function WinConfetti() {
   return (
     <div
       aria-hidden="true"
-      className="pointer-events-none absolute inset-x-0 top-0 h-[190px] overflow-hidden rounded-t-[16px]"
+      className="pointer-events-none absolute inset-x-0 top-0 h-[190px] overflow-hidden rounded-t-[24px]"
     >
       {CONFETTI_PIECES.map((p, i) => (
         <span
@@ -176,6 +187,34 @@ function WinConfetti() {
               '--pb-rot': `${p.rot}deg`,
               '--pb-delay': `${p.delay}ms`,
               '--pb-dur': `${p.dur}ms`,
+            } as React.CSSProperties
+          }
+        />
+      ))}
+    </div>
+  );
+}
+
+function LossEmbers() {
+  return (
+    <div
+      aria-hidden="true"
+      className="pointer-events-none absolute inset-x-0 top-0 h-[130px] overflow-hidden rounded-t-[24px]"
+    >
+      {LOSS_EMBERS.map((e, i) => (
+        <span
+          key={i}
+          className="pb-loss-ember rounded-[1.5px]"
+          style={
+            {
+              width: e.s,
+              height: e.s,
+              backgroundColor: e.color,
+              '--pb-ex': `${e.ex}px`,
+              '--pb-ey': `${e.ey}px`,
+              '--pb-erot': `${e.rot}deg`,
+              '--pb-edelay': `${e.delay}ms`,
+              '--pb-edur': `${e.dur}ms`,
             } as React.CSSProperties
           }
         />
@@ -362,15 +401,21 @@ export function GameOverOverlay({
   }, [requestDismiss]);
 
   const isResign = /resign/i.test(summary.reason);
+  const ringBorderColor =
+    summary.tone === 'win'
+      ? 'rgba(251, 191, 36, 0.72)'
+      : summary.tone === 'draw'
+        ? 'rgba(86, 227, 220, 0.58)'
+        : 'rgba(202, 52, 49, 0.68)';
   const outcomeEmblem =
     summary.tone === 'win' ? (
       <TrophyEmblemIcon size={38} className="pb-emblem-pop shrink-0" />
     ) : summary.tone === 'draw' ? (
-      <DrawHandshakeIcon size={36} className="pb-emblem-pop shrink-0" />
+      <DrawHandshakeIcon size={36} className="pb-draw-shake shrink-0" />
     ) : isResign ? (
-      <WhiteFlagEmblemIcon size={36} className="pb-emblem-pop shrink-0" />
+      <WhiteFlagEmblemIcon size={36} className="pb-emblem-pop pb-flag-wave shrink-0" />
     ) : (
-      <DefeatCrownIcon size={36} className="pb-emblem-pop shrink-0" />
+      <DefeatCrownIcon size={36} className="pb-crown-defeat shrink-0" />
     );
 
   const handleShare = async () => {
@@ -407,6 +452,7 @@ export function GameOverOverlay({
         className={`${closing ? 'pb-dialog-exit' : 'pb-dialog-enter'} relative max-h-full w-full max-w-[392px] overflow-y-auto rounded-[24px] border border-white/10 bg-[#262421] shadow-[0_24px_60px_rgba(0,0,0,0.65)]`}
       >
         {summary.tone === 'win' && !skipEvalAnimation && <WinConfetti />}
+        {summary.tone === 'loss' && !isResign && !skipEvalAnimation && <LossEmbers />}
 
         {/* Top utility bar: Share on left, Close X on right */}
         <div className="relative flex items-center justify-between px-3.5 pt-3">
@@ -436,15 +482,24 @@ export function GameOverOverlay({
 
         {/* Full-width centered emblem + title + subtitle */}
         <div className="relative -mt-2 flex flex-col items-center px-5 text-center">
-          <div className="flex items-center justify-center">{outcomeEmblem}</div>
-          <h2 className="mt-1.5 w-full text-center text-[25px] font-black leading-[1.12] tracking-[-0.02em] text-white">
+          <div className="relative flex items-center justify-center">
+            {!skipEvalAnimation && (
+              <span
+                aria-hidden="true"
+                className="pb-outcome-ring"
+                style={{ border: `2.5px solid ${ringBorderColor}` }}
+              />
+            )}
+            <div className="relative z-10 flex items-center justify-center">{outcomeEmblem}</div>
+          </div>
+          <h2 className="pb-result-title-in mt-1.5 w-full text-center text-[25px] font-black leading-[1.12] tracking-[-0.02em] text-white">
             {summary.title}
           </h2>
-          <p className="mt-1.5 w-full text-center text-[13.5px] font-bold leading-none text-ink-muted">
+          <p className="pb-result-sub-in mt-1.5 w-full text-center text-[13.5px] font-bold leading-none text-ink-muted">
             {summary.reason}
           </p>
           {showStars && (
-            <div className="mt-2 flex w-full justify-center">
+            <div className="pb-result-sub-in mt-2 flex w-full justify-center">
               <BotStars stars={stars} size={16} />
             </div>
           )}
@@ -454,7 +509,7 @@ export function GameOverOverlay({
         <div className="relative px-5 pb-5 pt-5">
           {/* 64px Avatar + crisp white speech bubble */}
           <div className="flex items-end gap-3.5 text-left">
-            <div className="shrink-0">{avatar ?? <CoachAvatar gender={coachGender} size={64} />}</div>
+            <div className="pb-avatar-pop shrink-0">{avatar ?? <CoachAvatar gender={coachGender} size={64} />}</div>
             <ModalSpeechBubble>
               <p className="relative text-[14px] font-semibold leading-[1.35] text-[#262421]">
                 {summary.tip}
@@ -513,7 +568,10 @@ export function GameOverOverlay({
                       key={idx}
                       style={
                         !skipEvalAnimation
-                          ? ({ '--pb-glow': `${meta.color}88` } as React.CSSProperties)
+                          ? ({
+                              '--pb-card-color': `${meta.color}cc`,
+                              '--pb-card-tint': `${meta.color}22`,
+                            } as React.CSSProperties)
                           : undefined
                       }
                       className={`${
@@ -560,12 +618,23 @@ export function GameOverOverlay({
               disabled={!canReview}
               data-autofocus={canReview ? 'true' : undefined}
               onClick={onReview}
-              className="pb-btn-primary inline-flex min-h-[54px] w-full items-center justify-center gap-2.5 rounded-[10px] px-5 py-3.5 text-center text-[18px] font-black leading-none tracking-[-0.015em] disabled:opacity-45"
+              style={
+                {
+                  '--pb-cta-delay': '320ms',
+                  '--pb-sheen-delay': hasStats && !skipEvalAnimation ? '1280ms' : '620ms',
+                } as React.CSSProperties
+              }
+              className={`pb-btn-primary pb-cta-in ${
+                canReview && !skipEvalAnimation ? 'pb-cta-sheen relative overflow-hidden' : ''
+              } inline-flex min-h-[54px] w-full items-center justify-center gap-2.5 rounded-[10px] px-5 py-3.5 text-center text-[18px] font-black leading-none tracking-[-0.015em] disabled:opacity-45`}
             >
               <GameReviewCtaIcon size={24} />
               <span>Game Review</span>
             </button>
-            <div className="grid w-full grid-cols-2 gap-2.5">
+            <div
+              style={{ '--pb-cta-delay': '390ms' } as React.CSSProperties}
+              className="pb-cta-in grid w-full grid-cols-2 gap-2.5"
+            >
               {isBotMatch ? (
                 <>
                   {onChangeBot && (

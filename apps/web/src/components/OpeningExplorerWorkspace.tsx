@@ -132,6 +132,7 @@ export function OpeningExplorerWorkspace({
     evalAbortRef.current?.abort();
     evalAbortRef.current = ctrl;
     setEvalLoading(true);
+    let lastEvalProgressAt = 0;
 
     const timer = window.setTimeout(() => {
       if (ctrl.signal.aborted) return;
@@ -144,7 +145,12 @@ export function OpeningExplorerWorkspace({
             multiPv: 1,
             signal: ctrl.signal,
             onProgress: (line) => {
-              if (!ctrl.signal.aborted) setEvalScore(line.score);
+              if (ctrl.signal.aborted || line.multipv !== 1) return;
+              if (line.depth < 3 && line.score.type !== 'mate') return;
+              const now = performance.now();
+              if (now - lastEvalProgressAt < 120 && line.score.type !== 'mate') return;
+              lastEvalProgressAt = now;
+              setEvalScore(line.score);
             },
           });
           if (!ctrl.signal.aborted && res.lines[0]) {

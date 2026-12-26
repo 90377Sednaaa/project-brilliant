@@ -5,10 +5,11 @@ import {
   DEFAULT_ARROW_HUE,
   DEFAULT_ARROW_OPACITY,
   DEFAULT_HIGHLIGHT_OPACITY,
+  HIGHLIGHT_RED_HEX,
   arrowColorForHue,
   buildBoardArrowGeometry,
+  highlightAlphaForOpacity,
   normalizeArrowOpacity,
-  normalizeHighlightOpacity,
   squareToBoardPoint,
   type BoardArrowGeometry,
   type BoardArrowInput,
@@ -32,7 +33,7 @@ interface BoardArrowOverlayProps {
   dropTarget?: string | null;
 }
 
-const HIGHLIGHT_COLOR = '#ef4444';
+const HIGHLIGHT_COLOR = HIGHLIGHT_RED_HEX;
 
 /**
  * Clean, flat 2D board annotations:
@@ -49,7 +50,7 @@ export const BoardArrowOverlay = React.memo(function BoardArrowOverlay({
   dropTarget = null,
 }: BoardArrowOverlayProps) {
   const resolvedArrowOpacity = normalizeArrowOpacity(arrowOpacity);
-  const resolvedHighlightOpacity = normalizeHighlightOpacity(highlightOpacity);
+  const resolvedHighlightOpacity = highlightAlphaForOpacity(highlightOpacity);
   const geometries = React.useMemo(
     () =>
       arrows

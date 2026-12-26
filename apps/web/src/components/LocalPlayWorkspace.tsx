@@ -10,6 +10,7 @@ import {
   evalToWinProbability,
   formatScore,
   getBotProfile,
+  getCheckColorForFen,
   getLegalDests,
   getPieceAssetUrl,
   getStartingFen,
@@ -54,7 +55,7 @@ import { DEFAULT_TIME_CONTROL, TIME_CONTROL_PRESETS, TimeControlIcon, type TimeC
 import { TimeControlPicker } from './TimeControlPicker';
 import { BotStars } from './BotStars';
 import { BrilliantLogo } from './BrilliantLogo';
-import { ChessBoardStage, findKingSquare, moveSpeedToDurationMs, type BoardKingBadge } from './ChessBoardStage';
+import { ChessBoardStage, CHECKMATE_SEQUENCE_TOTAL_MS, findKingSquare, moveSpeedToDurationMs, type BoardKingBadge } from './ChessBoardStage';
 import { ClassificationBadge } from './ClassificationBadge';
 import { CoachAvatar } from './CoachAvatar';
 import { osTts, resolveCoachGender } from '@/lib/tts-engine';
@@ -950,6 +951,7 @@ export function LocalPlayWorkspace({
     evalAbortRef.current = ctrl;
     setEvalLoading(true);
     const ply = snap.moves.length;
+    let lastEvalProgressAt = 0;
 
     void (async () => {
       try {
@@ -963,6 +965,12 @@ export function LocalPlayWorkspace({
           signal: ctrl.signal,
           onProgress: (line) => {
             if (ctrl.signal.aborted || line.multipv !== 1) return;
+            // Skip ultra-shallow guesses and throttle bursts so the bar glides smoothly
+            // toward stable depth lines instead of darting on every UCI info line.
+            if (line.depth < 3 && line.score.type !== 'mate') return;
+            const now = performance.now();
+            if (now - lastEvalProgressAt < 120 && line.score.type !== 'mate') return;
+            lastEvalProgressAt = now;
             setEvalScore(line.score);
           },
         });
@@ -1464,10 +1472,15 @@ export function LocalPlayWorkspace({
     }
     setResultReady(false);
     setResultAnimPlayed(false);
-    const delay = reducedMotion ? 0 : RESULT_CARD_DELAY_MS;
+    const isMateEnd = snap.status === 'checkmate';
+    const delay = reducedMotion
+      ? 0
+      : isMateEnd
+        ? CHECKMATE_SEQUENCE_TOTAL_MS
+        : RESULT_CARD_DELAY_MS;
     const timer = window.setTimeout(() => setResultReady(true), delay);
     return () => window.clearTimeout(timer);
-  }, [gameOverKey, reducedMotion]);
+  }, [gameOverKey, snap.status, reducedMotion]);
 
   const gameOverStats = gameOverSummary
     ? estimateGameStats(
@@ -1829,16 +1842,13 @@ export function LocalPlayWorkspace({
                 arrowHue={prefs.arrowHue}
                 arrowOpacity={prefs.arrowOpacity}
                 highlightOpacity={prefs.highlightOpacity}
-                checkColor={
-                  viewedMove && (viewedMove.san.includes('+') || viewedMove.san.includes('#'))
-                    ? viewedTurn
-                    : false
-                }
+                checkColor={isBotSelect ? false : getCheckColorForFen(viewedFen)}
                 interactive={viewPly === null && isBoardInteractive}
                 movableColor={isBotPlaying ? humanColor : viewedTurn}
                 dests={viewedDests}
                 onMove={stableHandleMove}
                 kingBadges={kingBadges}
+                isCheckmate={snap.status === 'checkmate'}
                 animationDurationMs={moveAnimMs}
                 premovable={isBotPlaying && viewPly === null && snap.status === 'active'}
                 premoveResetKey={premoveResetKey}
@@ -2214,16 +2224,13 @@ export function LocalPlayWorkspace({
             arrowHue={prefs.arrowHue}
             arrowOpacity={prefs.arrowOpacity}
             highlightOpacity={prefs.highlightOpacity}
-            checkColor={
-              !isBotSelect && (lastMoveObj?.san.includes('+') || lastMoveObj?.san.includes('#'))
-                ? snap.turn
-                : false
-            }
+            checkColor={isBotSelect ? false : getCheckColorForFen(snap.fen)}
             interactive={isBoardInteractive}
             movableColor={boardMovableColor}
             dests={boardDests}
             onMove={stableHandleMove}
             kingBadges={isBotSelect ? [] : kingBadges}
+            isCheckmate={snap.status === 'checkmate'}
             animationDurationMs={moveAnimMs}
             premovable={isBotPlaying && snap.status === 'active'}
             premoveResetKey={premoveResetKey}

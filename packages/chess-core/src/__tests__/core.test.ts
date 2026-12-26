@@ -32,7 +32,9 @@ import {
   evalToBarPercent,
   evalToWinProbability,
   formatScore,
+  getCheckColorForFen,
   getLegalDests,
+  highlightAlphaForOpacity,
   matchOpening,
   normalizeArrowOpacity,
   normalizeHighlightOpacity,
@@ -311,12 +313,33 @@ describe('Board arrow geometry and hue', () => {
     expect(squareToBoardPoint('z9', 'white')).toBeNull();
   });
 
+  it('derives the checked king color directly from the FEN position', () => {
+    expect(getCheckColorForFen(getStartingFen())).toBe(false);
+    // Black queen delivers checkmate to White king on e1 -> highlight White's tile only.
+    expect(getCheckColorForFen('rnb1kbnr/pppp1ppp/8/4p3/7q/5P2/PPPPP2P/RNBQKBNR w KQkq - 1 2')).toBe('white');
+    // Scholar's mate checks Black king on e8 -> highlight Black's tile only.
+    const scholarsMate = parsePgnGame('1. e4 e5 2. Bc4 Nc6 3. Qh5 Nf6 4. Qxf7# *');
+    expect(getCheckColorForFen(scholarsMate.moves[6]!.fenAfter)).toBe('black');
+    // Rook giving check on the seventh rank to White king, not checkmate.
+    expect(getCheckColorForFen('4k3/8/8/8/8/8/4r3/4K3 w - - 0 1')).toBe('white');
+    // Invalid FEN never throws or lights a king.
+    expect(getCheckColorForFen('not-a-fen')).toBe(false);
+  });
+
   it('clamps right-click highlight opacity to the 10–90% slider range', () => {
     expect(normalizeHighlightOpacity(DEFAULT_HIGHLIGHT_OPACITY)).toBe(0.42);
     expect(normalizeHighlightOpacity(0)).toBe(0.1);
     expect(normalizeHighlightOpacity(2)).toBe(0.9);
     expect(normalizeHighlightOpacity(0.637)).toBe(0.64);
     expect(normalizeHighlightOpacity(Number.NaN)).toBe(0.42);
+  });
+
+  it('maps red-tile intensity to high-alpha red that never turns brown on green squares', () => {
+    expect(highlightAlphaForOpacity(0.1)).toBe(0.72);
+    expect(highlightAlphaForOpacity(0.9)).toBe(1);
+    expect(highlightAlphaForOpacity(DEFAULT_HIGHLIGHT_OPACITY)).toBe(0.83);
+    expect(highlightAlphaForOpacity(0)).toBe(0.72);
+    expect(highlightAlphaForOpacity(2)).toBe(1);
   });
 
   it('clamps arrow opacity to the 20–100% slider range', () => {

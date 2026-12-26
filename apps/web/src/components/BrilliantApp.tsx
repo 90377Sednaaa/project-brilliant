@@ -9,6 +9,7 @@ import {
   computeMaterialFromFen,
   evalToWinProbability,
   formatScore,
+  getCheckColorForFen,
   getLegalDests,
   parsePgnGame,
   uciLineToSan,
@@ -124,6 +125,7 @@ import {
   PlayIcon,
   PrevIcon,
   PuzzleIcon,
+  RematchIcon,
   ReviewIcon,
   SettingsIcon,
   ThemesIcon,
@@ -1289,24 +1291,6 @@ export function BrilliantApp() {
             ? { square: currentAnalyzed.to, classification: currentAnalyzed.classification }
             : undefined;
 
-  const activeCheckColor: Color | false = retrySolvedMove
-    ? retrySolvedMove.isCheck || retrySolvedMove.isCheckmate
-      ? retrySolvedMove.color === 'white'
-        ? 'black'
-        : 'white'
-      : false
-    : currentVarMove
-      ? currentVarMove.isCheck || currentVarMove.isCheckmate
-        ? currentVarMove.color === 'white'
-          ? 'black'
-          : 'white'
-        : false
-      : currentMove?.isCheck || currentMove?.isCheckmate
-        ? currentMove.color === 'white'
-          ? 'black'
-          : 'white'
-        : false;
-
   // While Game Review runs, the board plays through the game from the start.
   const displayPly = reviewing ? animPly : currentPly;
   const displayMove = displayPly > 0 ? gameMoves[displayPly - 1] : undefined;
@@ -1318,13 +1302,9 @@ export function BrilliantApp() {
       ? [displayMove.from, displayMove.to]
       : undefined
     : lastMovePair;
-  const boardCheckColor: Color | false = reviewing
-    ? displayMove?.isCheck || displayMove?.isCheckmate
-      ? displayMove.color === 'white'
-        ? 'black'
-        : 'white'
-      : false
-    : activeCheckColor;
+  // Derive check straight from the position on the board so retries, variations
+  // and history browsing always highlight the king that is actually in check.
+  const boardCheckColor: Color | false = useMemo(() => getCheckColorForFen(boardFen), [boardFen]);
   const boardTurnColor: Color = reviewing
     ? boardFen.split(' ')[1] === 'b'
       ? 'black'
@@ -1635,6 +1615,7 @@ export function BrilliantApp() {
         checkColor={boardCheckColor}
         badge={reviewing ? undefined : badge}
         kingBadges={kingBadges}
+        isCheckmate={Boolean(gameMoves[gameMoves.length - 1]?.isCheckmate)}
         animationDurationMs={moveAnimMs}
         arrows={reviewing ? [] : arrows}
         arrowHue={prefs.arrowHue}
@@ -1657,7 +1638,7 @@ export function BrilliantApp() {
             onClick={exitVariation}
             className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#364429] px-2 py-0.5 text-[10.5px] font-extrabold text-[#d9f0ba] hover:bg-[#445634]"
           >
-            <RotateCcw size={10} />
+            <RematchIcon size={12} />
             <span>Resume</span>
           </button>
         </div>
@@ -2224,7 +2205,7 @@ export function BrilliantApp() {
                       onClick={exitVariation}
                       className="pb-btn-primary inline-flex h-[46px] w-full items-center justify-center gap-2 rounded-[10px] px-4 text-[16px] font-extrabold tracking-[-0.015em]"
                     >
-                      <RotateCcw size={18} />
+                      <RematchIcon size={21} />
                       <span>Resume</span>
                     </button>
                   ) : isRetryActive ? (

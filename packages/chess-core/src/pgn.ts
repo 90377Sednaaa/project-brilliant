@@ -234,6 +234,20 @@ export function getLegalDests(fen: string): Map<string, string[]> {
 }
 
 /**
+ * Returns the color of the king currently in check in the given FEN, or `false`
+ * when neither king is in check. Derived from the position itself rather than
+ * the last move's SAN suffix so history, retries and custom FENs never light the
+ * wrong king.
+ */
+export function getCheckColorForFen(fen: string): Color | false {
+  const setupRes = parseFen(fen);
+  if (!setupRes.isOk) return false;
+  const posRes = Chess.fromSetup(setupRes.value);
+  if (!posRes.isOk) return false;
+  return posRes.value.isCheck() ? posRes.value.turn : false;
+}
+
+/**
  * Converts a sequence of UCI moves from a starting FEN into SAN strings.
  */
 export function uciLineToSan(fen: string, uciMoves: string[], maxMoves = 6): string[] {
