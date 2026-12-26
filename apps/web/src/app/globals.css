@@ -1219,6 +1219,22 @@ body {
   animation: pb-bot-tile 180ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
 
+/* Compact 5-column bot grid on short phones; 4 larger columns on taller screens. */
+.pb-mobile-bot-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  column-gap: 0.5rem;
+  row-gap: 0.625rem;
+}
+
+@media (min-height: 760px) {
+  .pb-mobile-bot-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    column-gap: 0.625rem;
+    row-gap: 0.875rem;
+  }
+}
+
 @keyframes pb-hero-swap {
   from {
     opacity: 0;

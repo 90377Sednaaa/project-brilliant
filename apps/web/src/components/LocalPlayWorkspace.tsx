@@ -1668,6 +1668,7 @@ export function LocalPlayWorkspace({
           </header>
           )}
           <BotPickerPanel
+            variant="mobile"
             playMode={playMode}
             onChangePlayMode={handleChangePlayMode}
             selectedBot={selectedBot}
