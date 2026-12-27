@@ -452,6 +452,24 @@ body {
   background-size: 25% 25%;
   background-position: 0 0;
   border-radius: 7px;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Keep touchstart/touchend targets pinned to cg-board so Chessground never
+   drops a valid touch drag that lands on a destination square overlay. */
+.pb-board-wrap cg-board square.move-dest {
+  pointer-events: none;
+}
+
+/* Chess.com-style instant lift feedback while dragging a piece. Expands the
+   box evenly around its center (instead of `scale`, which would multiply
+   Chessground's `transform: translate(...)` and drift off the cursor). */
+.pb-board-wrap cg-board piece.dragging {
+  cursor: grabbing !important;
+  width: 13.5%;
+  height: 13.5%;
+  margin: -0.5% 0 0 -0.5%;
 }
 
 .pb-board-wrap .cg-wrap.manipulable cg-board {
@@ -1895,6 +1913,11 @@ a,
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .pb-board-wrap cg-board piece.dragging {
+    width: 12.5%;
+    height: 12.5%;
+    margin: 0;
+  }
   .pb-options-section,
   .pb-options-section[data-open='false'],
   .pb-options-section[data-open='true'] {

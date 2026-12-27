@@ -322,7 +322,10 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
       // No faded "ghost" copy of the grabbed piece on its origin square —
       // the dragged piece itself follows the pointer and the target tile is
       // highlighted by BoardArrowOverlay instead.
-      draggable: { enabled: true, showGhost: false },
+      // `distance: 0` + `autoDistance: false` grabs immediately on touch/click
+      // like Chess.com (zero deadzone where only the tile highlights).
+      blockTouchScroll: true,
+      draggable: { enabled: true, showGhost: false, distance: 0, autoDistance: false },
       movable: {
         free: false,
         color: undefined,
