@@ -172,6 +172,7 @@ export const EvalBar = React.memo(function EvalBar({
 
 interface HorizontalEvalBarProps {
   score: EngineScore;
+  orientation?: Color;
   isAnalyzing?: boolean;
   hasEval?: boolean;
   /**
@@ -188,6 +189,7 @@ interface HorizontalEvalBarProps {
  */
 export const HorizontalEvalBar = React.memo(function HorizontalEvalBar({
   score,
+  orientation = 'white',
   isAnalyzing = false,
   hasEval = true,
   variant = 'default',
@@ -197,6 +199,8 @@ export const HorizontalEvalBar = React.memo(function HorizontalEvalBar({
   const smoothPct = useSmoothEvalPercent(whitePct);
   const label = hasEval ? formatScore(score) : '—';
   const whiteAhead = hasEval ? (score.type === 'mate' ? score.value > 0 : score.value >= 0) : true;
+  const fillOrigin = orientation === 'black' ? 'origin-left' : 'origin-right';
+  const labelOnRight = (orientation === 'white' && whiteAhead) || (orientation === 'black' && !whiteAhead);
 
   if (variant === 'embedded') {
     return (
@@ -210,17 +214,18 @@ export const HorizontalEvalBar = React.memo(function HorizontalEvalBar({
         aria-busy={isAnalyzing || undefined}
         className="relative h-[22px] w-full select-none overflow-hidden rounded-[4px] bg-[#403d39]"
       >
-        {/* Crisp white fill anchored right (dark left / white right matching Chess.com Analysis) */}
+        {/* Crisp white fill anchored right for White orientation, left when flipped to Black */}
         <div
+          key={orientation}
           data-eval-fill="white"
-          className="pb-eval-fill absolute inset-0 origin-right bg-[#f0eee9]"
+          className={`pb-eval-fill absolute inset-0 ${fillOrigin} bg-[#f0eee9]`}
           style={{ transform: `scaleX(${smoothPct / 100})` }}
         />
         <span
-          key={`${whiteAhead ? 'w' : 'b'}-${score.type}`}
+          key={`${orientation}-${whiteAhead ? 'w' : 'b'}-${score.type}`}
           className={`pb-score-flip pointer-events-none absolute top-1/2 z-10 -translate-y-1/2 font-mono text-[11px] font-extrabold leading-none tabular-nums tracking-[-0.02em] ${
-            whiteAhead ? 'right-2 text-[#1f1e1c]' : 'left-2 text-[#f0eee9]'
-          }`}
+            labelOnRight ? 'right-2' : 'left-2'
+          } ${whiteAhead ? 'text-[#1f1e1c]' : 'text-[#f0eee9]'}`}
         >
           {label}
         </span>
@@ -252,8 +257,9 @@ export const HorizontalEvalBar = React.memo(function HorizontalEvalBar({
       </div>
       <div className="relative h-2.5 w-full overflow-hidden rounded-full border border-white/10 bg-[#403d39]">
         <div
+          key={orientation}
           data-eval-fill="white"
-          className="pb-eval-fill absolute inset-0 origin-right bg-[#f0eee9]"
+          className={`pb-eval-fill absolute inset-0 ${fillOrigin} bg-[#f0eee9]`}
           style={{ transform: `scaleX(${smoothPct / 100})` }}
         />
       </div>

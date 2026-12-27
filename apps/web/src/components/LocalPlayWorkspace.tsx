@@ -1983,6 +1983,19 @@ export function LocalPlayWorkspace({
             </div>
           )}
 
+          {/* Stockfish evaluation — slim embedded bar hugging the top edge of the board, mirroring the mobile Analysis screen (hidden in Challenge mode) */}
+          {showEvalBar && (
+            <div className="w-full shrink-0 px-3 pb-1.5">
+              <HorizontalEvalBar
+                score={evalScore ?? NEUTRAL_SCORE}
+                orientation={orientation}
+                isAnalyzing={evalLoading}
+                hasEval={evalScore !== null}
+                variant="embedded"
+              />
+            </div>
+          )}
+
           <div className="pb-play-stage w-full">
             <div className="relative mx-auto aspect-square w-full max-w-[min(100%,calc(100dvh-280px-env(safe-area-inset-top)-env(safe-area-inset-bottom)))]">
               <ChessBoardStage
@@ -2099,17 +2112,6 @@ export function LocalPlayWorkspace({
               )
             )}
           </div>
-
-          {/* Stockfish eval bar (hidden in Challenge mode) */}
-          {showEvalBar && (
-            <div className="px-3 pb-1">
-              <HorizontalEvalBar
-                score={evalScore ?? NEUTRAL_SCORE}
-                isAnalyzing={evalLoading}
-                hasEval={evalScore !== null}
-              />
-            </div>
-          )}
 
           {/* Move navigation strip */}
           <div className="flex h-12 shrink-0 items-center gap-1 border-y border-white/8 bg-[#1f1e1c] px-1.5">

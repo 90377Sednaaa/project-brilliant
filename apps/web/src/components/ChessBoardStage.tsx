@@ -898,6 +898,13 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
       if (api && rect && rect.width > 0) {
         const orig = squareFromPoint(e.clientX, e.clientY);
         if (orig) {
+          // Tapping the premoved piece takes the premove back. This is the cancel
+          // gesture on touch screens, where the floating "Premove …" chip is hidden.
+          const armedPremove = premoveRef.current;
+          if (armedPremove && orig === armedPremove.dest) {
+            api.cancelPremove();
+            return;
+          }
           const piece = api.state.pieces.get(orig as Key);
           if (piece) {
             const sel = api.state.selected;

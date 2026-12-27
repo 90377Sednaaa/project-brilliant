@@ -1896,6 +1896,351 @@ body {
 }
 
 /* ------------------------------------------------------------------ */
+/*  Workspace loading stage — knight's loop on a Classic Green board   */
+/* ------------------------------------------------------------------ */
+
+.pb-loader {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  width: 100%;
+  height: 100%;
+  min-height: 380px;
+  flex: 1 1 auto;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(20px, 3.6vh, 30px);
+  overflow: hidden;
+  padding: 28px 20px;
+  background: #2f2d2a;
+  animation: pb-loader-in 240ms ease-out both;
+}
+
+@keyframes pb-loader-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@media (min-width: 768px) {
+  .pb-loader {
+    min-height: 100dvh;
+  }
+}
+
+
+/* Oversized ghost board behind the stage — flat, fading out toward the edges */
+.pb-loader::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-image:
+    linear-gradient(45deg, rgba(255, 255, 255, 0.026) 25%, transparent 25% 75%, rgba(255, 255, 255, 0.026) 75%),
+    linear-gradient(45deg, rgba(255, 255, 255, 0.026) 25%, transparent 25% 75%, rgba(255, 255, 255, 0.026) 75%);
+  background-position: 0 0, 80px 80px;
+  background-size: 160px 160px;
+  -webkit-mask-image: radial-gradient(ellipse 60% 62% at 50% 46%, #000 0%, transparent 80%);
+  mask-image: radial-gradient(ellipse 60% 62% at 50% 46%, #000 0%, transparent 80%);
+}
+
+.pb-loader-board {
+  position: relative;
+  flex: none;
+  width: clamp(248px, 45vmin, 392px);
+  padding: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.085);
+  border-radius: 18px;
+  background: #24221f;
+  box-shadow: 0 5px 0 #171614, 0 24px 44px rgba(0, 0, 0, 0.42);
+}
+
+.pb-loader-grid {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  aspect-ratio: 1 / 1;
+  overflow: hidden;
+  border-radius: 11px;
+}
+
+.pb-loader-sq {
+  position: relative;
+  aspect-ratio: 1 / 1;
+}
+
+.pb-loader-sq-light {
+  background: #ebecd0;
+}
+
+.pb-loader-sq-dark {
+  background: #739552;
+}
+
+/* Fading Brilliant-cyan trail left behind the knight */
+.pb-loader-trail {
+  position: absolute;
+  inset: 0;
+  background: rgb(39, 198, 187);
+  transition: opacity 500ms linear;
+}
+
+/* Last-move highlight, using the board's own highlight colours */
+.pb-loader-last {
+  position: absolute;
+  inset: 0;
+  animation: pb-loader-last-in 170ms ease-out both;
+}
+
+.pb-loader-last.is-light {
+  background: rgba(246, 246, 105, 0.62);
+}
+
+.pb-loader-last.is-dark {
+  background: rgba(186, 202, 43, 0.62);
+}
+
+@keyframes pb-loader-last-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* Landing ripple stamped on the square the piece touches down on.
+   Base opacity is 0 so the inline animation-delay hides it until the piece arrives. */
+.pb-loader-land {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  opacity: 0;
+  border: 2px solid rgba(255, 255, 255, 0.9);
+  animation: pb-loader-land 420ms cubic-bezier(0.2, 0.8, 0.2, 1) forwards;
+}
+
+@keyframes pb-loader-land {
+  0% {
+    opacity: 0.95;
+    transform: scale(0.88);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.45);
+  }
+}
+
+/* Moving piece: the outer span glides between square centres, the inner span
+   adds the piece's own motion (jump for the knight, a short step for the king,
+   pure glide for sliders) and the image pops in on each hand-off. */
+.pb-loader-piece {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 2;
+  width: 12.5%;
+  height: 12.5%;
+  pointer-events: none;
+  transition: transform 310ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  will-change: transform;
+}
+
+.pb-loader-piece-move {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  align-items: center;
+  justify-content: center;
+}
+
+.pb-loader-piece[data-motion="jump"] .pb-loader-piece-move {
+  animation: pb-loader-hop 310ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.pb-loader-piece[data-motion="step"] .pb-loader-piece-move {
+  animation: pb-loader-step 240ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.pb-loader-piece-img {
+  display: block;
+  width: 112%;
+  height: 112%;
+  object-fit: contain;
+  filter: drop-shadow(0 2px 1.5px rgba(18, 16, 13, 0.4));
+  user-select: none;
+}
+
+.pb-loader-piece-img.is-enter {
+  animation: pb-loader-piece-in 220ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+@keyframes pb-loader-hop {
+  0% {
+    transform: translateY(0) scale(0.94);
+  }
+  45% {
+    transform: translateY(-16%) scale(1.07);
+  }
+  100% {
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes pb-loader-step {
+  0% {
+    transform: translateY(0) scale(0.97);
+  }
+  45% {
+    transform: translateY(-7%) scale(1.03);
+  }
+  100% {
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes pb-loader-piece-in {
+  from {
+    opacity: 0;
+    transform: scale(0.72);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.pb-loader-copy {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  text-align: center;
+}
+
+.pb-loader-title {
+  display: inline-flex;
+  align-items: baseline;
+  font-size: 16.5px;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+  color: #f3f0e9;
+}
+
+.pb-loader-dots {
+  display: inline-flex;
+  width: 1.15em;
+  margin-left: 1px;
+}
+
+.pb-loader-dots i {
+  font-style: normal;
+  opacity: 0.28;
+  animation: pb-loader-dot 1.25s ease-in-out infinite;
+}
+
+.pb-loader-dots i:nth-child(2) {
+  animation-delay: 160ms;
+}
+
+.pb-loader-dots i:nth-child(3) {
+  animation-delay: 320ms;
+}
+
+@keyframes pb-loader-dot {
+  0%,
+  60%,
+  100% {
+    opacity: 0.28;
+  }
+  30% {
+    opacity: 1;
+  }
+}
+
+.pb-loader-readout {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0.17em;
+  text-transform: uppercase;
+  font-variant-numeric: tabular-nums;
+  color: #a19b90;
+}
+
+.pb-loader-coords {
+  color: #cbc5ba;
+  letter-spacing: 0.12em;
+}
+
+.pb-loader-sep {
+  width: 3px;
+  height: 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.24);
+}
+
+.pb-loader-step {
+  white-space: nowrap;
+}
+
+/* Short landscape viewports (phones on their side): shrink the stage to fit */
+@media (max-height: 520px) {
+  .pb-loader {
+    gap: 14px;
+    padding: 14px 20px;
+  }
+
+  .pb-loader-board {
+    width: clamp(168px, 44vmin, 260px);
+    padding: 5px;
+    border-radius: 14px;
+  }
+
+  .pb-loader-copy {
+    gap: 6px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pb-loader {
+    animation: none;
+  }
+
+  .pb-loader-land {
+    display: none;
+  }
+
+  .pb-loader-dots i {
+    animation: none;
+    opacity: 0.7;
+  }
+
+  .pb-loader-piece,
+  .pb-loader-trail,
+  .pb-loader-last {
+    transition: none;
+    animation: none;
+  }
+
+  .pb-loader-piece-move,
+  .pb-loader-piece-img.is-enter {
+    animation: none;
+  }
+}
+
+/* ------------------------------------------------------------------ */
 /*  Misc & Reduced Motion                                              */
 /* ------------------------------------------------------------------ */
 

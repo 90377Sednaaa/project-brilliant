@@ -74,53 +74,39 @@ import { MobileReviewPlayer } from './MobileReviewPlayer';
 import { MobileReviewSummary } from './MobileReviewSummary';
 import { MobileTabBar, type MobileTabId } from './MobileTabBar';
 import { MoveList } from './MoveList';
-
-function WorkspaceLoadingFallback() {
-  return (
-    <div
-      role="status"
-      aria-live="polite"
-      className="flex min-h-[60dvh] w-full items-center justify-center bg-[#2f2d2a] text-[13px] font-semibold text-ink-muted"
-    >
-      <span className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-[#262421] px-4 py-2">
-        <Loader2 size={15} className="animate-spin text-[#a9d874]" />
-        <span>Loading workspace…</span>
-      </span>
-    </div>
-  );
-}
+import { WorkspaceLoadingScreen } from './WorkspaceLoadingScreen';
 
 const HistoryPage = dynamic(() => import('./HistoryPage').then((m) => m.HistoryPage), {
   ssr: false,
-  loading: () => <WorkspaceLoadingFallback />,
+  loading: () => <WorkspaceLoadingScreen />,
 });
 const ImportHub = dynamic(() => import('./ImportHub').then((m) => m.ImportHub), {
   ssr: false,
-  loading: () => <WorkspaceLoadingFallback />,
+  loading: () => <WorkspaceLoadingScreen />,
 });
 const LessonsWorkspace = dynamic(() => import('./LessonsWorkspace').then((m) => m.LessonsWorkspace), {
   ssr: false,
-  loading: () => <WorkspaceLoadingFallback />,
+  loading: () => <WorkspaceLoadingScreen />,
 });
 const LocalPlayWorkspace = dynamic(() => import('./LocalPlayWorkspace').then((m) => m.LocalPlayWorkspace), {
   ssr: false,
-  loading: () => <WorkspaceLoadingFallback />,
+  loading: () => <WorkspaceLoadingScreen />,
 });
 const OpeningExplorerWorkspace = dynamic(
   () => import('./OpeningExplorerWorkspace').then((m) => m.OpeningExplorerWorkspace),
-  { ssr: false, loading: () => <WorkspaceLoadingFallback /> }
+  { ssr: false, loading: () => <WorkspaceLoadingScreen /> }
 );
 const PuzzleWorkspace = dynamic(() => import('./PuzzleWorkspace').then((m) => m.PuzzleWorkspace), {
   ssr: false,
-  loading: () => <WorkspaceLoadingFallback />,
+  loading: () => <WorkspaceLoadingScreen />,
 });
 const SettingsPanel = dynamic(() => import('./SettingsPanel').then((m) => m.SettingsPanel), {
   ssr: false,
-  loading: () => <WorkspaceLoadingFallback />,
+  loading: () => <WorkspaceLoadingScreen />,
 });
 const ThemeCustomizer = dynamic(() => import('./ThemeCustomizer').then((m) => m.ThemeCustomizer), {
   ssr: false,
-  loading: () => <WorkspaceLoadingFallback />,
+  loading: () => <WorkspaceLoadingScreen />,
 });
 import {
   BotGlyphIcon,
