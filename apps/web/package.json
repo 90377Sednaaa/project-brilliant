@@ -14,6 +14,7 @@
     "chessground": "^9.2.1",
     "lucide-react": "^1.94.0",
     "next": "^16.5.3",
+    "peerjs": "^1.5.5",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "stockfish": "^19.0.2"

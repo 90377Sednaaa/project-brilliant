@@ -1,5 +1,7 @@
 export const CURRENT_APP_VERSION = (process.env.NEXT_PUBLIC_APP_VERSION || '0.3.0').replace(/^v/, '');
 
+export const REPO_URL = 'https://github.com/90377Sednaaa/project-brilliant';
+
 export const RELEASES_PAGE_URL =
   'https://github.com/90377Sednaaa/project-brilliant/releases/latest';
 

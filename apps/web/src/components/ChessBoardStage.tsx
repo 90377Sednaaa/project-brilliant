@@ -427,6 +427,7 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
         width: rect.width,
         height: rect.height,
       };
+      apiRef.current?.state.dom.bounds.clear();
       setBoardBox((prev) =>
         prev &&
         Math.abs(prev.left - next.left) < 0.01 &&
@@ -463,6 +464,18 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
     const t2 = window.setTimeout(schedule, 220);
     const t3 = window.setTimeout(schedule, 420);
 
+    // Clear Chessground's cached bounding rect right before any touch/mouse
+    // interaction (capture phase). ResizeObserver does not fire when the board
+    // shifts vertically without changing size (e.g. mobile header hiding, coach
+    // bubble height changing, or browser address bar collapsing), which would
+    // otherwise offset every hit target by up to a full square.
+    const clearCgBounds = () => {
+      apiRef.current?.state.dom.bounds.clear();
+    };
+    wrap.addEventListener('touchstart', clearCgBounds, { capture: true, passive: true });
+    wrap.addEventListener('mousedown', clearCgBounds, { capture: true });
+    wrap.addEventListener('pointerdown', clearCgBounds, { capture: true, passive: true });
+
     if (typeof ResizeObserver !== 'undefined') {
       ro = new ResizeObserver(schedule);
       ro.observe(wrap);
@@ -480,6 +493,9 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
       window.clearTimeout(t1);
       window.clearTimeout(t2);
       window.clearTimeout(t3);
+      wrap.removeEventListener('touchstart', clearCgBounds, true);
+      wrap.removeEventListener('mousedown', clearCgBounds, true);
+      wrap.removeEventListener('pointerdown', clearCgBounds, true);
       ro?.disconnect();
       window.removeEventListener('resize', schedule);
       window.removeEventListener('orientationchange', schedule);

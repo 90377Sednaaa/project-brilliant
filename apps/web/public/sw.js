@@ -1,7 +1,9 @@
 /* Project Brilliant offline shell. Cache-first for immutable hashed/engine assets,
  * stale-while-revalidate for unhashed static assets (icons, badges, pieces, avatars, sounds),
  * network-first for HTML navigations, never cache cross-origin API/dataset calls. */
-const CACHE = 'pb-shell-v2';
+const CACHE = 'pb-shell-v3';
+const IS_LOCAL_HOST =
+  self.location.hostname === 'localhost' || self.location.hostname === '127.0.0.1';
 
 const CORE = [
   '/',
@@ -49,8 +51,32 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Hashed Next.js chunks and lazy-cached Stockfish engine binaries: cache-first.
-  if (url.pathname.startsWith('/_next/static/') || url.pathname.startsWith('/engine/')) {
+  // Next.js chunks: network-first on localhost so dev edits never hydrate against stale
+  // Turbopack bundles; cache-first in production where chunk filenames are content-hashed.
+  if (url.pathname.startsWith('/_next/static/')) {
+    if (IS_LOCAL_HOST) {
+      event.respondWith(
+        fetch(req).catch(() => caches.match(req))
+      );
+      return;
+    }
+    event.respondWith(
+      caches.match(req).then((cached) => {
+        if (cached) return cached;
+        return fetch(req).then((res) => {
+          if (res.ok && res.type === 'basic') {
+            const copy = res.clone();
+            caches.open(CACHE).then((c) => c.put(req, copy));
+          }
+          return res;
+        });
+      })
+    );
+    return;
+  }
+
+  // Lazy-cached Stockfish engine binaries: cache-first.
+  if (url.pathname.startsWith('/engine/')) {
     event.respondWith(
       caches.match(req).then((cached) => {
         if (cached) return cached;

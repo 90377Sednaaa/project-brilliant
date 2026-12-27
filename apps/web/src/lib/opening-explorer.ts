@@ -9,6 +9,7 @@ import {
 export interface OpeningExplorerResult extends ExplorerResponse {
   source: ExplorerDatabase;
   fallbackNotice?: string;
+  fallbackKind?: 'auth' | 'offline';
 }
 
 const MAX_CACHE_ENTRIES = 150;
@@ -162,8 +163,8 @@ export async function fetchOpeningExplorer(
         return {
           ...cachedMasters,
           source: 'masters',
-          fallbackNotice:
-            'Lichess community stats now require a Lichess token — showing live Masters database.',
+          fallbackKind: 'auth',
+          fallbackNotice: 'Lichess community requires a token — showing Masters.',
         };
       }
       const mastersRes = await fetchExplorerEndpoint(mastersUrl, timeoutCtrl.signal);
@@ -173,23 +174,29 @@ export async function fetchOpeningExplorer(
         return {
           ...parsedMasters,
           source: 'masters',
-          fallbackNotice:
-            'Lichess community stats now require a Lichess token — showing live Masters database.',
+          fallbackKind: 'auth',
+          fallbackNotice: 'Lichess community requires a token — showing Masters.',
         };
       }
-      return buildOfflineResult(
-        sanMoves,
-        fen,
-        'Lichess community database requires a token (401) — showing offline ECO book.'
-      );
+      return {
+        ...buildOfflineResult(
+          sanMoves,
+          fen,
+          'Lichess community requires a token — showing offline ECO book.'
+        ),
+        fallbackKind: 'auth',
+      };
     }
 
     if (!res.ok) {
-      return buildOfflineResult(
-        sanMoves,
-        fen,
-        `Live ${database === 'masters' ? 'Masters' : 'Lichess'} database unavailable (${res.status}) — showing offline ECO book.`
-      );
+      return {
+        ...buildOfflineResult(
+          sanMoves,
+          fen,
+          `Live ${database === 'masters' ? 'Masters' : 'Lichess'} database unavailable — showing offline ECO book.`
+        ),
+        fallbackKind: 'offline',
+      };
     }
 
     const raw = (await res.json()) as LichessExplorerRawResponse;
@@ -200,11 +207,14 @@ export async function fetchOpeningExplorer(
     if (signal?.aborted) {
       throw err;
     }
-    return buildOfflineResult(
-      sanMoves,
-      fen,
-      'Offline or network timeout — showing built-in ECO opening book.'
-    );
+    return {
+      ...buildOfflineResult(
+        sanMoves,
+        fen,
+        'Offline or timed out — showing built-in ECO opening book.'
+      ),
+      fallbackKind: 'offline',
+    };
   } finally {
     window.clearTimeout(timeoutId);
     signal?.removeEventListener('abort', onParentAbort);

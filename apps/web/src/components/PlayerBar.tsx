@@ -147,12 +147,12 @@ export const PlayerBar = React.memo(function PlayerBar({
   }
 
   return (
-    <div data-player-bar="true" className={`flex h-[58px] shrink-0 items-center justify-between gap-3${mirrored ? ' rotate-180' : ''}`}>
-      <div className="flex items-center gap-3 min-w-0">
+    <div data-player-bar="true" className={`flex h-[50px] shrink-0 items-center justify-between gap-3${mirrored ? ' rotate-180' : ''}`}>
+      <div className="flex items-center gap-2.5 min-w-0">
         {/* Flat portrait or initials tile */}
         {avatar ? (
           <div
-            className={`h-10 w-10 shrink-0 overflow-hidden rounded-[8px] border-2 transition-colors ${
+            className={`h-9 w-9 shrink-0 overflow-hidden rounded-[7px] border-2 transition-colors ${
               isActive ? 'border-[#81b64c]' : 'border-white/10'
             }`}
           >
@@ -160,7 +160,7 @@ export const PlayerBar = React.memo(function PlayerBar({
           </div>
         ) : (
           <div
-            className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-[8px] border-2 text-[13.5px] font-extrabold tracking-tight transition-colors ${
+            className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-[7px] border-2 text-[13px] font-extrabold tracking-tight transition-colors ${
               isActive
                 ? 'border-[#81b64c] ' +
                   (color === 'white'

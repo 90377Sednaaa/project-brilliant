@@ -50,9 +50,9 @@ export function DesktopBoardShell({
       {modals}
 
       {/* Locked Board Column */}
-      <div className="flex min-w-0 flex-1 flex-col items-center justify-center px-3 py-3 sm:px-6 sm:py-4 lg:px-6">
-        <div className="flex w-full max-w-[min(748px,calc(100dvh-152px))] flex-col">
-          <div className="flex h-[58px] shrink-0 items-center lg:pl-[46px]">
+      <div className="flex min-w-0 flex-1 flex-col items-center justify-center px-3 py-2 sm:px-4 sm:py-2 lg:px-2 lg:py-1.5">
+        <div className="flex w-full max-w-[min(960px,calc(100dvh-74px))] flex-col">
+          <div className="flex h-[50px] shrink-0 items-center lg:pl-[46px]">
             <div className="w-full">{topBar}</div>
           </div>
 
@@ -65,9 +65,9 @@ export function DesktopBoardShell({
             <div className="relative aspect-square w-full">{board}</div>
           </div>
 
-          <div className="flex h-[58px] shrink-0 items-center lg:pl-[46px]">
+          <div className="flex h-[50px] shrink-0 items-center lg:pl-[46px]">
             <div className="w-full">
-              {bottomBar ?? <div className="h-[58px]" aria-hidden="true" />}
+              {bottomBar ?? <div className="h-[50px]" aria-hidden="true" />}
             </div>
           </div>
 
@@ -78,7 +78,7 @@ export function DesktopBoardShell({
       {/* Fixed-Width Docked Right Studio Sidebar */}
       <SidebarTag
         aria-label={sidebarAriaLabel}
-        className="flex w-full max-lg:max-h-[75dvh] flex-col overflow-hidden border-t border-white/8 bg-[#262421] lg:h-dvh lg:min-h-[560px] lg:w-[396px] lg:shrink-0 lg:border-l lg:border-t-0 xl:w-[444px]"
+        className="flex w-full max-lg:max-h-[75dvh] flex-col overflow-hidden border-t border-white/8 bg-[#262421] lg:h-dvh lg:min-h-[560px] lg:w-[390px] lg:shrink-0 lg:border-l lg:border-t-0 xl:w-[416px]"
       >
         {sidebar}
       </SidebarTag>

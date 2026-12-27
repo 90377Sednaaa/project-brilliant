@@ -57,9 +57,11 @@ interface LessonsWorkspaceProps {
   onOpenSettings: () => void;
   onSpeakText?: (text: string) => void;
   onStopSpeak?: () => void;
+  /** Reports whether an interactive lesson is currently open (lets mobile hide duplicate chrome). */
+  onImmersiveChange?: (immersive: boolean) => void;
 }
 
-type StepFeedback = 'idle' | 'wrong' | 'replying' | 'solved' | 'revealed';
+type StepFeedback = 'setup' | 'idle' | 'wrong' | 'replying' | 'solved' | 'revealed';
 
 function colorFromFen(fen: string): Color {
   return fen.split(/\s+/)[1] === 'b' ? 'black' : 'white';
@@ -70,6 +72,7 @@ export function LessonsWorkspace({
   onOpenSettings,
   onSpeakText,
   onStopSpeak,
+  onImmersiveChange,
 }: LessonsWorkspaceProps) {
   const [progress, setProgress] = useState<LessonProgressMap>(() => loadLessonProgress());
   const [hubTab, setHubTab] = useState<'guide' | 'library'>('guide');
@@ -111,6 +114,15 @@ export function LessonsWorkspace({
 
   useEffect(() => () => clearTimer(), [clearTimer]);
 
+  // Tell the mobile shell to hide duplicate app bar & tab bar while a lesson is active.
+  useEffect(() => {
+    onImmersiveChange?.(Boolean(activeLesson));
+  }, [activeLesson, onImmersiveChange]);
+
+  useEffect(() => () => {
+    onImmersiveChange?.(false);
+  }, [onImmersiveChange]);
+
   // Reload persisted progress and fetch official Lichess CC0 theme metadata on mount
   useEffect(() => {
     setProgress(loadLessonProgress());
@@ -140,7 +152,6 @@ export function LessonsWorkspace({
       setSolutionIdx(0);
       setLastMove(undefined);
       setStepBadge(undefined);
-      setFeedback('idle');
       setHintTier(0);
       setPendingPromo(null);
 
@@ -149,6 +160,7 @@ export function LessonsWorkspace({
       }
 
       if (step.setupMove && step.setupMove.length >= 4) {
+        setFeedback('setup');
         const uci = step.setupMove;
         timerRef.current = window.setTimeout(() => {
           const from = uci.slice(0, 2);
@@ -168,7 +180,10 @@ export function LessonsWorkspace({
               });
             }
           }
+          setFeedback('idle');
         }, 320);
+      } else {
+        setFeedback('idle');
       }
     },
     [clearTimer, onStopSpeak, onSpeakText, prefs.ttsAutoRead, prefs.ttsEnabled]
@@ -364,6 +379,9 @@ export function LessonsWorkspace({
             isCastle: replyRes.san.startsWith('O-O'),
             isPromotion: Boolean(rPromo) || replyRes.san.includes('='),
           });
+        } else {
+          // Never leave the board permanently locked on 'replying' if a reply UCI fails.
+          setFeedback('solved');
         }
       }, 340);
     },
@@ -524,17 +542,17 @@ export function LessonsWorkspace({
         </div>
 
         {/* Segmented Hub Switcher: Curated Guide vs Live Lichess API Library */}
-        <div className="mt-5 inline-flex rounded-[11px] border border-white/8 bg-[#1b1a18] p-1" role="tablist" aria-label="Lesson source">
+        <div className="mt-5 flex w-full rounded-[11px] border border-white/8 bg-[#1b1a18] p-1 sm:inline-flex sm:w-auto" role="tablist" aria-label="Lesson source">
           <button
             type="button"
             role="tab"
             aria-selected={hubTab === 'guide'}
             onClick={() => setHubTab('guide')}
-            className={`pb-press inline-flex items-center gap-2 rounded-[8px] px-4 py-2 text-[12.5px] font-extrabold transition-colors ${
+            className={`pb-press inline-flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-[8px] px-3 py-2 text-[12px] font-extrabold transition-colors sm:flex-none sm:gap-2 sm:px-4 sm:text-[12.5px] ${
               hubTab === 'guide' ? 'bg-[#364429] text-[#d9f0ba]' : 'text-ink-muted hover:text-ink'
             }`}
           >
-            <BookOpen size={14} />
+            <BookOpen size={14} className="shrink-0" />
             <span>Curated Guide ({LESSON_CATALOG.length})</span>
           </button>
           <button
@@ -542,11 +560,11 @@ export function LessonsWorkspace({
             role="tab"
             aria-selected={hubTab === 'library'}
             onClick={() => setHubTab('library')}
-            className={`pb-press inline-flex items-center gap-2 rounded-[8px] px-4 py-2 text-[12.5px] font-extrabold transition-colors ${
+            className={`pb-press inline-flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-[8px] px-3 py-2 text-[12px] font-extrabold transition-colors sm:flex-none sm:gap-2 sm:px-4 sm:text-[12.5px] ${
               hubTab === 'library' ? 'bg-[#364429] text-[#d9f0ba]' : 'text-ink-muted hover:text-ink'
             }`}
           >
-            <Database size={14} />
+            <Database size={14} className="shrink-0" />
             <span>Topic Library ({liveTopics.length})</span>
           </button>
         </div>
@@ -994,75 +1012,94 @@ export function LessonsWorkspace({
     </div>
   );
 
-  const coachCard = currentStep && (
-    <div
-      key={`${activeLesson.id}-${stepIdx}-${feedback}`}
-      className={`${
-        feedback === 'wrong'
-          ? 'pb-shake-x'
-          : feedback === 'solved'
-            ? 'pb-status-pop'
-            : 'pb-fade-slide-in'
-      } flex items-start gap-3`}
-    >
-      <CoachAvatar gender={coachGender} size={68} className="shrink-0 pt-0.5" />
+  const renderCoachCard = (compact = false) =>
+    currentStep && (
       <div
-        className={`relative min-w-0 flex-1 rounded-[13px] px-3.5 py-3 shadow-sm ${
-          feedback === 'solved'
-            ? 'bg-[#e6f3d8] text-[#1d310b]'
-            : feedback === 'wrong'
-              ? 'bg-[#fce8e7] text-[#5e1414]'
-              : 'bg-white text-[#1f1e1c]'
-        }`}
+        key={`${activeLesson.id}-${stepIdx}-${feedback}`}
+        className={`${
+          feedback === 'wrong'
+            ? 'pb-shake-x'
+            : feedback === 'solved'
+              ? 'pb-status-pop'
+              : 'pb-fade-slide-in'
+        } flex items-start ${compact ? 'gap-2.5' : 'gap-3'}`}
       >
-        <span
-          aria-hidden="true"
-          className={`absolute -left-[6px] top-6 h-3.5 w-3.5 rotate-45 rounded-[2px] ${
-            feedback === 'solved'
-              ? 'bg-[#e6f3d8]'
-              : feedback === 'wrong'
-                ? 'bg-[#fce8e7]'
-                : 'bg-white'
-          }`}
+        <CoachAvatar
+          gender={coachGender}
+          size={compact ? 48 : 68}
+          className="shrink-0 pt-0.5"
         />
-        <div className="relative mb-1 flex flex-wrap items-center gap-1.5">
+        <div
+          className={`relative min-w-0 flex-1 rounded-[13px] shadow-sm ${
+            compact ? 'px-3 py-2.5' : 'px-3.5 py-3'
+          } ${
+            feedback === 'solved'
+              ? 'bg-[#e6f3d8] text-[#1d310b]'
+              : feedback === 'wrong'
+                ? 'bg-[#fce8e7] text-[#5e1414]'
+                : 'bg-white text-[#1f1e1c]'
+          }`}
+        >
           <span
-            className={`rounded-[4px] px-1.5 py-[2px] font-mono text-[9.5px] font-extrabold uppercase tracking-[0.06em] ${
-              currentStep.kind === 'challenge'
-                ? feedback === 'solved'
-                  ? 'bg-[#365314] text-white'
-                  : 'bg-[#1f1e1c] text-white'
-                : 'bg-[#e8e5de] text-[#3a3833]'
+            aria-hidden="true"
+            className={`absolute -left-[5px] h-3 w-3 rotate-45 rounded-[2px] ${
+              compact ? 'top-4' : 'top-6 h-3.5 w-3.5 -left-[6px]'
+            } ${
+              feedback === 'solved'
+                ? 'bg-[#e6f3d8]'
+                : feedback === 'wrong'
+                  ? 'bg-[#fce8e7]'
+                  : 'bg-white'
             }`}
-          >
-            {currentStep.kind === 'challenge'
-              ? feedback === 'solved'
-                ? 'Solved!'
-                : 'Challenge'
-              : 'Explanation'}
-          </span>
-          <span className="font-mono text-[10.5px] font-bold text-black/55">
-            Step {stepIdx + 1} of {activeLesson.steps.length}
-          </span>
-        </div>
-
-        <h3 className="relative text-[14.5px] font-extrabold leading-snug tracking-[-0.015em]">
-          {currentStep.title}
-        </h3>
-        <p className="relative mt-1 text-[13px] leading-[1.45] opacity-90">{coachMessage}</p>
-
-        {hintTier >= 1 && currentStep.hint && !stepSolved && (
-          <div className="pb-chip-pop relative mt-2.5 flex items-start gap-2 rounded-[8px] bg-[#fff8dc] px-2.5 py-2 text-[12px] font-semibold text-[#5a4300]">
-            <Lightbulb size={14} className="mt-0.5 shrink-0 text-[#c98b00]" />
-            <span>
-              {currentStep.hint}
-              {hintTier === 1 ? ' (Tap Hint again for an arrow)' : ''}
+          />
+          <div className="relative mb-1 flex flex-wrap items-center gap-1.5">
+            <span
+              className={`rounded-[4px] px-1.5 py-[2px] font-mono text-[9.5px] font-extrabold uppercase tracking-[0.06em] ${
+                currentStep.kind === 'challenge'
+                  ? feedback === 'solved'
+                    ? 'bg-[#365314] text-white'
+                    : 'bg-[#1f1e1c] text-white'
+                  : 'bg-[#e8e5de] text-[#3a3833]'
+              }`}
+            >
+              {currentStep.kind === 'challenge'
+                ? feedback === 'solved'
+                  ? 'Solved!'
+                  : 'Challenge'
+                : 'Explanation'}
+            </span>
+            <span className="font-mono text-[10.5px] font-bold text-black/55">
+              Step {stepIdx + 1} of {activeLesson.steps.length}
             </span>
           </div>
-        )}
+
+          <h3
+            className={`relative font-extrabold leading-snug tracking-[-0.015em] ${
+              compact ? 'text-[13.5px]' : 'text-[14.5px]'
+            }`}
+          >
+            {currentStep.title}
+          </h3>
+          <p
+            className={`relative mt-1 opacity-90 ${
+              compact ? 'text-[12.5px] leading-[1.38]' : 'text-[13px] leading-[1.45]'
+            }`}
+          >
+            {coachMessage}
+          </p>
+
+          {hintTier >= 1 && currentStep.hint && !stepSolved && (
+            <div className="pb-chip-pop relative mt-2 flex items-start gap-2 rounded-[8px] bg-[#fff8dc] px-2.5 py-1.5 text-[11.5px] font-semibold text-[#5a4300]">
+              <Lightbulb size={13} className="mt-0.5 shrink-0 text-[#c98b00]" />
+              <span>
+                {currentStep.hint}
+                {hintTier === 1 ? ' (Tap Hint again for an arrow)' : ''}
+              </span>
+            </div>
+          )}
+        </div>
       </div>
-    </div>
-  );
+    );
 
   const segmentedProgress = (
     <div className="flex items-center gap-1.5" aria-label={`Lesson progress: step ${stepIdx + 1} of ${activeLesson.steps.length}`}>
@@ -1153,7 +1190,7 @@ export function LessonsWorkspace({
 
             <div className="pb-scroll flex flex-1 flex-col gap-4 overflow-y-auto p-4">
               {segmentedProgress}
-              {lessonComplete ? completionCard : coachCard}
+              {lessonComplete ? completionCard : renderCoachCard(false)}
             </div>
 
             {!lessonComplete && (
@@ -1224,39 +1261,43 @@ export function LessonsWorkspace({
         }
       />
 
-      {/* ── Mobile (<768px) Zero-Scroll Interactive Lesson Player ── */}
+      {/* ── Mobile (<768px) Responsive Interactive Lesson Player ── */}
       <div className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-[#262421] md:hidden">
-        <div className="shrink-0 space-y-2 border-b border-white/8 px-3 py-2">
+        <div className="shrink-0 space-y-1.5 border-b border-white/8 px-3 pb-2 pt-[max(0.5rem,env(safe-area-inset-top))]">
           <div className="flex items-center justify-between gap-2">
             <button
               type="button"
               onClick={exitLesson}
-              className="inline-flex items-center gap-1 text-[12px] font-bold text-ink-muted"
+              className="inline-flex min-h-[36px] shrink-0 items-center gap-1 rounded-[8px] pr-2 text-[13px] font-bold text-ink-muted transition-colors active:text-ink"
             >
-              <ArrowLeft size={15} />
+              <ArrowLeft size={16} />
               <span>Lessons</span>
             </button>
-            <span className="truncate text-[12.5px] font-extrabold text-ink">
+            <span className="min-w-0 flex-1 truncate text-center text-[13px] font-extrabold text-ink">
               {activeLesson.title}
             </span>
-            <span className="shrink-0 font-mono text-[11px] font-bold text-ink-dim">
+            <span className="shrink-0 font-mono text-[11px] font-bold tabular-nums text-ink-dim">
               {stepIdx + 1}/{activeLesson.steps.length}
             </span>
           </div>
           {segmentedProgress}
         </div>
 
-        <div className="pb-scroll flex min-h-0 flex-1 flex-col justify-center gap-2.5 overflow-y-auto px-3 py-2">
-          {lessonComplete ? (
-            completionCard
-          ) : (
-            <>
-              <div className="mx-auto w-full max-w-[min(100vw-16px,calc(100dvh-310px-env(safe-area-inset-top)-env(safe-area-inset-bottom)))]">
-                <div className="pb-play-stage aspect-square w-full">{boardNode}</div>
-              </div>
-              {coachCard}
-            </>
-          )}
+        {/* Never use justify-center directly on overflow-y-auto (clips top rows on short viewports).
+            Use my-auto on the inner stack so content centers safely when tall and scrolls from rank 8 when short. */}
+        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-3 py-2">
+          <div className="my-auto flex w-full shrink-0 flex-col gap-2.5">
+            {lessonComplete ? (
+              completionCard
+            ) : (
+              <>
+                <div className="mx-auto w-full shrink-0 max-w-[min(100%,max(220px,calc(100dvh-305px-env(safe-area-inset-top)-env(safe-area-inset-bottom))))]">
+                  <div className="pb-play-stage aspect-square w-full">{boardNode}</div>
+                </div>
+                <div className="w-full shrink-0">{renderCoachCard(true)}</div>
+              </>
+            )}
+          </div>
         </div>
 
         {!lessonComplete && (

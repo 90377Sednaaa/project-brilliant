@@ -88,6 +88,30 @@ export function PuzzleIcon({ size = 24, className = '' }: IconProps) {
   return <AssetNavIcon src="/icons/puzzle.webp" size={size} className={className} />;
 }
 
+export function DailyPuzzleIcon({ size = 24, className = '' }: IconProps) {
+  return <AssetNavIcon src="/icons/daily-puzzle.webp" size={size} className={className} />;
+}
+
+export function PuzzleRushIcon({ size = 24, className = '' }: IconProps) {
+  return <AssetNavIcon src="/icons/puzzle-rush.webp" size={size} className={className} />;
+}
+
+export function CustomPuzzlesIcon({ size = 24, className = '' }: IconProps) {
+  return <AssetNavIcon src="/icons/custom-puzzles.webp" size={size} className={className} />;
+}
+
+export function SurvivalIcon({ size = 24, className = '' }: IconProps) {
+  return <AssetNavIcon src="/icons/survival.webp" size={size} className={className} />;
+}
+
+export function PassPlayIcon({ size = 24, className = '' }: IconProps) {
+  return <AssetNavIcon src="/icons/pass-play.webp" size={size} className={className} />;
+}
+
+export function PlayFriendIcon({ size = 24, className = '' }: IconProps) {
+  return <AssetNavIcon src="/icons/play-friend.webp" size={size} className={className} />;
+}
+
 export function LearnIcon({ size = 24, className = '' }: IconProps) {
   return <AssetNavIcon src="/icons/learn.webp" size={size} className={className} />;
 }

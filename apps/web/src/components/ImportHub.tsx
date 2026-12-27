@@ -341,38 +341,53 @@ export function ImportHub({
       <div
         role="tablist"
         aria-label="Import source"
-        className="mb-4 grid grid-cols-3 gap-1 rounded-[12px] border border-white/8 bg-[#1f1e1c] p-1"
+        className="relative mb-4 grid grid-cols-3 gap-1 rounded-[12px] border border-white/8 bg-[#1f1e1c] p-1"
       >
-        {(
-          [
+        {(() => {
+          const items = [
             { id: 'chesscom', label: 'Chess.com', mobileLabel: 'Chess.com', icon: <Link2 size={15} /> },
             { id: 'lichess', label: 'Lichess', mobileLabel: 'Lichess', icon: <Globe size={15} /> },
             { id: 'pgn', label: 'Paste PGN / FEN', mobileLabel: 'PGN / FEN', icon: <FileText size={15} /> },
-          ] as const
-        ).map((item) => {
-          const active = tab === item.id;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              onClick={() => {
-                setTab(item.id);
-                setError(null);
-              }}
-              className={`flex min-h-[44px] items-center justify-center gap-1.5 whitespace-nowrap rounded-[9px] px-2 text-[13px] font-bold transition-all sm:gap-2 sm:px-4 ${
-                active
-                  ? 'border border-white/10 bg-[#3b3833] text-ink shadow-[0_2px_0_rgba(0,0,0,0.35)]'
-                  : 'text-ink-muted hover:bg-white/[0.04] hover:text-ink'
-              }`}
-            >
-              {item.icon}
-              <span className="hidden sm:inline">{item.label}</span>
-              <span className="sm:hidden">{item.mobileLabel}</span>
-            </button>
+          ] as const;
+          const activeIndex = Math.max(
+            0,
+            items.findIndex((item) => item.id === tab)
           );
-        })}
+          return (
+            <>
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-y-1 left-1 rounded-[9px] bg-[#3b3833] shadow-[0_2px_0_rgba(0,0,0,0.32),inset_0_0_0_1px_rgba(255,255,255,0.09)] transition-transform duration-[280ms] ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none"
+                style={{
+                  width: 'calc((100% - 16px) / 3)',
+                  transform: `translateX(calc(${activeIndex * 100}% + ${activeIndex * 4}px))`,
+                }}
+              />
+              {items.map((item) => {
+                const active = tab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => {
+                      setTab(item.id);
+                      setError(null);
+                    }}
+                    className={`relative z-10 flex min-h-[44px] items-center justify-center gap-1.5 whitespace-nowrap rounded-[9px] px-2 text-[13px] font-bold transition-[color,scale] duration-200 active:scale-[0.98] motion-reduce:transition-none sm:gap-2 sm:px-4 ${
+                      active ? 'text-ink' : 'text-ink-muted hover:text-ink'
+                    }`}
+                  >
+                    {item.icon}
+                    <span className="hidden sm:inline">{item.label}</span>
+                    <span className="sm:hidden">{item.mobileLabel}</span>
+                  </button>
+                );
+              })}
+            </>
+          );
+        })()}
       </div>
 
       {/* Board Perspective Selector */}

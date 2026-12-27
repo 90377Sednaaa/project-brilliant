@@ -23,7 +23,19 @@ import {
   type MoveClassification,
   type PromotionPiece,
 } from '@project-brilliant/chess-core';
-import { BarChart3, Crosshair, Cpu, GitBranch, Keyboard, Loader2, RotateCcw, Search } from 'lucide-react';
+import {
+  BarChart3,
+  ChevronDown,
+  Cpu,
+  Crosshair,
+  Download,
+  GitBranch,
+  Keyboard,
+  Loader2,
+  RotateCcw,
+  Search,
+} from 'lucide-react';
+import { RELEASES_PAGE_URL, REPO_URL } from '@/lib/app-update';
 import { audioEngine } from '@/lib/audio-engine';
 import {
   StockfishWasmEngine,
@@ -110,7 +122,10 @@ const ThemeCustomizer = dynamic(() => import('./ThemeCustomizer').then((m) => m.
   loading: () => <WorkspaceLoadingFallback />,
 });
 import {
+  BotGlyphIcon,
   CloseIcon,
+  CustomPuzzlesIcon,
+  DailyPuzzleIcon,
   FirstIcon,
   FlipBoardIcon,
   GameReviewCtaIcon,
@@ -120,14 +135,18 @@ import {
   LearnIcon,
   NextIcon,
   OpeningsIcon,
+  PassPlayIcon,
   PauseGlyphIcon,
+  PlayFriendIcon,
   PlayGlyphIcon,
   PlayIcon,
   PrevIcon,
   PuzzleIcon,
+  PuzzleRushIcon,
   RematchIcon,
   ReviewIcon,
   SettingsIcon,
+  SurvivalIcon,
   ThemesIcon,
 } from './NavIcons';
 import { PlayerBar } from './PlayerBar';
@@ -151,9 +170,11 @@ const VIEW_IDS: ReadonlySet<ViewId> = new Set<ViewId>([
   'settings',
 ]);
 
+import { readRoomCodeFromLocation } from '@/lib/friend-room';
+
 function viewFromLocation(): ViewId {
   if (typeof window === 'undefined') return 'review';
-  const raw = window.location.hash.replace(/^#\/?/, '').trim();
+  const raw = window.location.hash.replace(/^#\/?/, '').trim().split('?')[0] ?? '';
   return VIEW_IDS.has(raw as ViewId) ? (raw as ViewId) : 'review';
 }
 
@@ -274,6 +295,54 @@ export function BrilliantApp() {
   const [moreReturnView, setMoreReturnView] = useState<ViewId>('more');
   /** True while Play is showing an active match (hides the bottom tab bar). */
   const [playImmersive, setPlayImmersive] = useState(false);
+  /** True while Lessons is running an active interactive lesson (hides mobile chrome). */
+  const [lessonImmersive, setLessonImmersive] = useState(false);
+  /** Desktop left rail hover flyout state + deep-link triggers for Play/Puzzles sub-items. */
+  const [openFlyout, setOpenFlyout] = useState<'play' | 'puzzles' | 'learn' | 'more' | null>(null);
+  const flyoutCloseTimerRef = useRef<number | null>(null);
+  const [requestedPlayMode, setRequestedPlayMode] = useState<{ mode: 'bots' | 'local' | 'friend'; nonce: number } | null>(null);
+  const [initialRoomCode, setInitialRoomCode] = useState<string | null>(null);
+  const [requestedPuzzleNav, setRequestedPuzzleNav] = useState<{
+    mode: 'rated' | 'daily' | 'rush-3m' | 'rush-5m' | 'survival';
+    openFilters?: boolean;
+    nonce: number;
+  } | null>(null);
+  const flyoutNonceRef = useRef(0);
+
+  const openSidebarFlyout = useCallback((id: 'play' | 'puzzles' | 'learn' | 'more') => {
+    if (flyoutCloseTimerRef.current !== null) {
+      window.clearTimeout(flyoutCloseTimerRef.current);
+      flyoutCloseTimerRef.current = null;
+    }
+    setOpenFlyout(id);
+  }, []);
+
+  const scheduleCloseSidebarFlyout = useCallback(() => {
+    if (flyoutCloseTimerRef.current !== null) {
+      window.clearTimeout(flyoutCloseTimerRef.current);
+    }
+    flyoutCloseTimerRef.current = window.setTimeout(() => {
+      setOpenFlyout(null);
+      flyoutCloseTimerRef.current = null;
+    }, 130);
+  }, []);
+
+  useEffect(() => {
+    if (!openFlyout) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenFlyout(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [openFlyout]);
+
+  useEffect(() => {
+    return () => {
+      if (flyoutCloseTimerRef.current !== null) {
+        window.clearTimeout(flyoutCloseTimerRef.current);
+      }
+    };
+  }, []);
   const [summaryExpanded, setSummaryExpanded] = useState(false);
   const [shareCopied, setShareCopied] = useState(false);
   /** Mobile Explain expands the coach bubble text (always visible feedback, even without TTS). */
@@ -425,14 +494,38 @@ export function BrilliantApp() {
   useEffect(() => {
     if (typeof window === 'undefined') return;
     if (!window.location.hash) {
-      window.history.replaceState({ view: 'review' }, '', '#review');
+      const urlRoom = readRoomCodeFromLocation();
+      if (urlRoom) {
+        setInitialRoomCode(urlRoom);
+        flyoutNonceRef.current += 1;
+        setRequestedPlayMode({ mode: 'friend', nonce: flyoutNonceRef.current });
+        setView('play');
+      } else {
+        window.history.replaceState({ view: 'review' }, '', '#review');
+      }
     } else {
       const initial = viewFromLocation();
-      if (initial !== 'review') setView(initial);
+      const urlRoom = readRoomCodeFromLocation();
+      if (urlRoom) {
+        setInitialRoomCode(urlRoom);
+        flyoutNonceRef.current += 1;
+        setRequestedPlayMode({ mode: 'friend', nonce: flyoutNonceRef.current });
+        setView('play');
+      } else if (initial !== 'review') {
+        setView(initial);
+      }
     }
     const syncFromHistory = () => {
       setIsPlayingAuto(false);
       setPendingPromotion(null);
+      const urlRoom = readRoomCodeFromLocation();
+      if (urlRoom) {
+        setInitialRoomCode(urlRoom);
+        flyoutNonceRef.current += 1;
+        setRequestedPlayMode({ mode: 'friend', nonce: flyoutNonceRef.current });
+        setView('play');
+        return;
+      }
       setView(viewFromLocation());
     };
     window.addEventListener('popstate', syncFromHistory);
@@ -443,9 +536,25 @@ export function BrilliantApp() {
     };
   }, []);
 
-  // Register the offline service worker on web (skip inside Capacitor native shell).
+  // Register the offline service worker in production builds only (skip dev so
+  // Turbopack's unhashed /_next/static/ chunks are never served stale from cache).
   useEffect(() => {
     if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
+    if (process.env.NODE_ENV !== 'production') {
+      navigator.serviceWorker
+        .getRegistrations()
+        .then((regs) => Promise.all(regs.map((r) => r.unregister())))
+        .catch(() => undefined);
+      if ('caches' in window) {
+        caches
+          .keys()
+          .then((keys) =>
+            Promise.all(keys.filter((k) => k.startsWith('pb-shell-')).map((k) => caches.delete(k)))
+          )
+          .catch(() => undefined);
+      }
+      return;
+    }
     if (window.location.protocol !== 'https:' && window.location.hostname !== 'localhost') return;
     const timer = window.setTimeout(() => {
       navigator.serviceWorker.register('/sw.js').catch(() => undefined);
@@ -1423,7 +1532,8 @@ export function BrilliantApp() {
 
   // Mobile bottom tab bar: four primary destinations + "More" hub.
   const isMoreView = MORE_VIEWS.has(view);
-  const showMobileTabBar = view === 'play' ? !playImmersive : true;
+  const showMobileTabBar =
+    view === 'play' ? !playImmersive : view === 'lessons' ? !lessonImmersive : true;
   const activeMobileTab: MobileTabId = isMoreView ? 'more' : (view as MobileTabId);
 
   const handleLoadSampleGame = useCallback(() => {
@@ -1670,77 +1780,414 @@ export function BrilliantApp() {
             : 'min-h-dvh'
       }`}
     >
-      {/* Desktop Left Navigation Rail (Chess.com-style primary top, utilities bottom) */}
-      <aside className="hidden md:sticky md:top-0 md:flex md:h-dvh md:w-[78px] md:shrink-0 md:self-start xl:w-[228px] flex-col overflow-y-auto border-r border-white/8 bg-[#22211f] px-2 py-4 xl:px-3">
+      {/* Minimalist Desktop Left Navigation Rail with Chess.com-style hover flyouts */}
+      <aside className="relative z-40 hidden md:sticky md:top-0 md:flex md:h-dvh md:w-[76px] md:shrink-0 md:self-start xl:w-[196px] flex-col overflow-visible border-r border-white/8 bg-[#22211f] px-2 py-4 xl:px-2.5">
         <button
           type="button"
-          onClick={() => navigateTo('review')}
+          onClick={() => {
+            setOpenFlyout(null);
+            navigateTo('review');
+          }}
           aria-label="Project Brilliant home"
           className="mb-5 flex items-center justify-center rounded-[12px] px-0.5 py-1.5 text-left transition-colors hover:bg-white/[0.045] xl:justify-start xl:px-1.5"
         >
           <span className="xl:hidden">
-            <BrilliantLogo size={46} compact />
+            <BrilliantLogo size={42} compact />
           </span>
           <span className="hidden xl:inline-flex">
-            <BrilliantLogo size={40} />
+            <BrilliantLogo size={35} />
           </span>
         </button>
 
-        <nav aria-label="Primary navigation" className="flex flex-1 flex-col justify-between gap-4">
-          <div className="space-y-1.5">
-            {navItems.slice(0, 7).map((item) => {
-              const active = view === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => navigateTo(item.id)}
-                  title={item.label}
-                  aria-current={active ? 'page' : undefined}
-                  className={`pb-press group relative flex w-full items-center justify-center gap-3 rounded-[9px] px-2 py-2.5 text-[15.5px] font-bold transition-colors xl:justify-start xl:px-3 ${
-                    active
-                      ? 'bg-[#37342f] text-ink ring-1 ring-white/10'
-                      : 'text-ink-muted hover:bg-[#2c2a27] hover:text-ink'
-                  }`}
-                >
-                  <span className={`flex h-9 w-9 shrink-0 items-center justify-center ${active ? '' : 'opacity-85 group-hover:opacity-100'}`}>
-                    {item.icon}
-                  </span>
-                  <span className="hidden tracking-[-0.01em] xl:inline">{item.label}</span>
-                </button>
-              );
-            })}
-          </div>
+        {(() => {
+          type FlyoutEntry =
+            | { kind: 'divider'; key: string }
+            | {
+                kind: 'action';
+                key: string;
+                label: string;
+                icon: React.ReactNode;
+                active?: boolean;
+                onSelect: () => void;
+              }
+            | {
+                kind: 'link';
+                key: string;
+                label: string;
+                icon: React.ReactNode;
+                href: string;
+              };
 
-          <div className="space-y-1.5 border-t border-white/8 pt-3">
-            {navItems.slice(7).map((item) => {
-              const active = view === item.id;
-              return (
+          const goPlay = (nextMode: 'bots' | 'local' | 'friend') => {
+            flyoutNonceRef.current += 1;
+            setRequestedPlayMode({ mode: nextMode, nonce: flyoutNonceRef.current });
+            setOpenFlyout(null);
+            navigateTo('play');
+          };
+
+          const goPuzzles = (
+            nextMode: 'rated' | 'daily' | 'rush-3m' | 'rush-5m' | 'survival',
+            openFilters = false
+          ) => {
+            flyoutNonceRef.current += 1;
+            setRequestedPuzzleNav({ mode: nextMode, openFilters, nonce: flyoutNonceRef.current });
+            setOpenFlyout(null);
+            navigateTo('puzzles');
+          };
+
+          const groups: Array<{
+            id: 'play' | 'puzzles' | 'learn' | 'more';
+            label: string;
+            icon: React.ReactNode;
+            active: boolean;
+            onClick: () => void;
+            entries: FlyoutEntry[];
+          }> = [
+            {
+              id: 'play',
+              label: 'Play',
+              icon: <PlayIcon size={30} />,
+              active: view === 'play' || view === 'review' || view === 'import' || view === 'history',
+              onClick: () => goPlay('bots'),
+              entries: [
+                {
+                  kind: 'action',
+                  key: 'play-bots',
+                  label: 'Play Bots',
+                  icon: <BotGlyphIcon size={24} />,
+                  active: view === 'play',
+                  onSelect: () => goPlay('bots'),
+                },
+                {
+                  kind: 'action',
+                  key: 'play-friend',
+                  label: 'Play a Friend',
+                  icon: <PlayFriendIcon size={24} />,
+                  onSelect: () => goPlay('friend'),
+                },
+                {
+                  kind: 'action',
+                  key: 'pass-play',
+                  label: 'Pass & Play',
+                  icon: <PassPlayIcon size={24} />,
+                  onSelect: () => goPlay('local'),
+                },
+                { kind: 'divider', key: 'div-play' },
+                {
+                  kind: 'action',
+                  key: 'review',
+                  label: 'Game Review',
+                  icon: <ReviewIcon size={24} />,
+                  active: view === 'review',
+                  onSelect: () => {
+                    setOpenFlyout(null);
+                    navigateTo('review');
+                  },
+                },
+                {
+                  kind: 'action',
+                  key: 'import',
+                  label: 'Import Game',
+                  icon: <ImportIcon size={23} />,
+                  active: view === 'import',
+                  onSelect: () => {
+                    setOpenFlyout(null);
+                    navigateTo('import');
+                  },
+                },
+                {
+                  kind: 'action',
+                  key: 'history',
+                  label: 'Game History',
+                  icon: <HistoryIcon size={24} />,
+                  active: view === 'history',
+                  onSelect: () => {
+                    setOpenFlyout(null);
+                    navigateTo('history');
+                  },
+                },
+              ],
+            },
+            {
+              id: 'puzzles',
+              label: 'Puzzles',
+              icon: <PuzzleIcon size={28} />,
+              active: view === 'puzzles',
+              onClick: () => goPuzzles('rated', false),
+              entries: [
+                {
+                  kind: 'action',
+                  key: 'puzzles-home',
+                  label: 'Puzzles',
+                  icon: <PuzzleIcon size={24} />,
+                  onSelect: () => goPuzzles('rated', false),
+                },
+                {
+                  kind: 'action',
+                  key: 'daily-puzzle',
+                  label: 'Daily Puzzle',
+                  icon: <DailyPuzzleIcon size={24} />,
+                  onSelect: () => goPuzzles('daily', false),
+                },
+                {
+                  kind: 'action',
+                  key: 'puzzle-rush',
+                  label: 'Puzzle Rush',
+                  icon: <PuzzleRushIcon size={24} />,
+                  onSelect: () => goPuzzles('rush-5m', false),
+                },
+                {
+                  kind: 'action',
+                  key: 'survival',
+                  label: 'Survival',
+                  icon: <SurvivalIcon size={24} />,
+                  onSelect: () => goPuzzles('survival', false),
+                },
+                {
+                  kind: 'action',
+                  key: 'custom-puzzles',
+                  label: 'Custom Puzzles',
+                  icon: <CustomPuzzlesIcon size={24} />,
+                  onSelect: () => goPuzzles('rated', true),
+                },
+              ],
+            },
+            {
+              id: 'learn',
+              label: 'Learn',
+              icon: <LearnIcon size={28} />,
+              active: view === 'lessons' || view === 'openings',
+              onClick: () => {
+                setOpenFlyout(null);
+                navigateTo('lessons');
+              },
+              entries: [
+                {
+                  kind: 'action',
+                  key: 'lessons',
+                  label: 'Lessons',
+                  icon: <LearnIcon size={24} />,
+                  active: view === 'lessons',
+                  onSelect: () => {
+                    setOpenFlyout(null);
+                    navigateTo('lessons');
+                  },
+                },
+                {
+                  kind: 'action',
+                  key: 'openings',
+                  label: 'Openings',
+                  icon: <OpeningsIcon size={24} />,
+                  active: view === 'openings',
+                  onSelect: () => {
+                    setOpenFlyout(null);
+                    navigateTo('openings');
+                  },
+                },
+              ],
+            },
+            {
+              id: 'more',
+              label: 'More',
+              icon: (
+                <ChevronDown
+                  size={20}
+                  className={`text-ink-muted transition-transform duration-[260ms] ease-[cubic-bezier(0.16,1,0.3,1)] ${
+                    openFlyout === 'more' ? '-rotate-90 text-ink' : ''
+                  }`}
+                />
+              ),
+              active: view === 'themes' || view === 'settings',
+              onClick: () =>
+                setOpenFlyout((cur) => (cur === 'more' ? null : 'more')),
+              entries: [
+                {
+                  kind: 'action',
+                  key: 'themes',
+                  label: 'Themes',
+                  icon: <ThemesIcon size={23} />,
+                  active: view === 'themes',
+                  onSelect: () => {
+                    setOpenFlyout(null);
+                    navigateTo('themes');
+                  },
+                },
+                {
+                  kind: 'action',
+                  key: 'settings',
+                  label: 'Settings',
+                  icon: <SettingsIcon size={23} />,
+                  active: view === 'settings',
+                  onSelect: () => {
+                    setOpenFlyout(null);
+                    navigateTo('settings');
+                  },
+                },
+                { kind: 'divider', key: 'div-more' },
+                {
+                  kind: 'link',
+                  key: 'apk',
+                  label: 'Android APK',
+                  icon: <Download size={19} className="text-[#a9d874]" />,
+                  href: RELEASES_PAGE_URL,
+                },
+                {
+                  kind: 'link',
+                  key: 'github',
+                  label: 'GitHub',
+                  icon: (
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" className="text-ink-muted">
+                      <path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844a9.59 9.59 0 0 1 2.504.337c1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0 0 22 12.017C22 6.484 17.522 2 12 2Z" />
+                    </svg>
+                  ),
+                  href: REPO_URL,
+                },
+              ],
+            },
+          ];
+
+          return (
+            <nav aria-label="Primary navigation" className="flex flex-1 flex-col justify-between gap-4">
+              <div className="space-y-1.5">
+                {groups.map((group) => {
+                  const isOpen = openFlyout === group.id;
+                  return (
+                    <div
+                      key={group.id}
+                      className="relative"
+                      onMouseEnter={() => openSidebarFlyout(group.id)}
+                      onMouseLeave={scheduleCloseSidebarFlyout}
+                    >
+                      <button
+                        type="button"
+                        onClick={group.onClick}
+                        onFocus={() => openSidebarFlyout(group.id)}
+                        title={group.label}
+                        aria-current={group.active ? 'page' : undefined}
+                        aria-expanded={isOpen}
+                        aria-haspopup="menu"
+                        className={`pb-press group relative flex w-full items-center justify-center gap-3 rounded-[9px] px-2 py-2 text-[15px] font-bold transition-[background-color,color] duration-200 xl:justify-start xl:px-3 ${
+                          group.active || isOpen
+                            ? 'bg-[#33302c] text-ink'
+                            : 'text-ink-muted hover:bg-[#2c2a27] hover:text-ink'
+                        }`}
+                      >
+                        <span className={`flex h-8 w-8 shrink-0 items-center justify-center ${group.active || isOpen ? '' : 'opacity-85 group-hover:opacity-100'}`}>
+                          {group.icon}
+                        </span>
+                        <span className="hidden tracking-[-0.01em] xl:inline">{group.label}</span>
+                      </button>
+
+                      {/* Floating hover flyout with invisible hover bridge */}
+                      <div
+                        role="menu"
+                        aria-label={`${group.label} menu`}
+                        style={{
+                          transform: isOpen
+                            ? 'translate3d(0, 0, 0) scale(1)'
+                            : 'translate3d(-8px, 0, 0) scale(0.975)',
+                        }}
+                        className={`absolute left-full top-0 z-50 pl-2 transition-[opacity,transform] duration-[220ms] ease-[cubic-bezier(0.16,1,0.3,1)] ${
+                          isOpen
+                            ? 'pointer-events-auto opacity-100'
+                            : 'pointer-events-none opacity-0'
+                        }`}
+                      >
+                        <div className="min-w-[216px] rounded-[12px] border border-white/10 bg-[#1f1e1b] p-1.5 shadow-[0_18px_44px_rgba(0,0,0,0.52)]">
+                          {group.entries.map((entry) => {
+                            if (entry.kind === 'divider') {
+                              return <div key={entry.key} className="my-1.5 border-t border-white/8" />;
+                            }
+                            if (entry.kind === 'link') {
+                              return (
+                                <a
+                                  key={entry.key}
+                                  href={entry.href}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  role="menuitem"
+                                  onClick={() => setOpenFlyout(null)}
+                                  className="flex items-center gap-3 rounded-[9px] px-3 py-2 text-[14px] font-bold text-ink-muted transition-colors duration-150 hover:bg-white/[0.06] hover:text-ink"
+                                >
+                                  <span className="flex h-6 w-6 shrink-0 items-center justify-center">
+                                    {entry.icon}
+                                  </span>
+                                  <span className="whitespace-nowrap">{entry.label}</span>
+                                </a>
+                              );
+                            }
+                            return (
+                              <button
+                                key={entry.key}
+                                type="button"
+                                role="menuitem"
+                                onClick={entry.onSelect}
+                                className={`flex w-full items-center gap-3 rounded-[9px] px-3 py-2 text-left text-[14px] font-bold transition-colors duration-150 ${
+                                  entry.active
+                                    ? 'bg-white/[0.08] text-ink'
+                                    : 'text-[#dedad2] hover:bg-white/[0.06] hover:text-white'
+                                }`}
+                              >
+                                <span className="flex h-6 w-6 shrink-0 items-center justify-center">
+                                  {entry.icon}
+                                </span>
+                                <span className="whitespace-nowrap">{entry.label}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Minimal bottom utility anchor */}
+              <div className="flex items-center justify-center gap-1 pt-2 xl:justify-start xl:px-2">
                 <button
-                  key={item.id}
                   type="button"
-                  onClick={() => navigateTo(item.id)}
-                  title={item.label}
-                  aria-current={active ? 'page' : undefined}
-                  className={`pb-press group relative flex w-full items-center justify-center gap-3 rounded-[9px] px-2 py-2.5 text-[15.5px] font-bold transition-colors xl:justify-start xl:px-3 ${
-                    active
-                      ? 'bg-[#37342f] text-ink ring-1 ring-white/10'
-                      : 'text-ink-muted hover:bg-[#2c2a27] hover:text-ink'
+                  onClick={() => {
+                    setOpenFlyout(null);
+                    navigateTo('settings');
+                  }}
+                  title="Settings"
+                  aria-label="Settings"
+                  className={`flex h-9 w-9 items-center justify-center rounded-[9px] transition-colors hover:bg-white/[0.06] ${
+                    view === 'settings' ? 'bg-white/[0.08] text-ink' : 'opacity-70 hover:opacity-100'
                   }`}
                 >
-                  <span className={`flex h-9 w-9 shrink-0 items-center justify-center ${active ? '' : 'opacity-85 group-hover:opacity-100'}`}>
-                    {item.icon}
-                  </span>
-                  <span className="hidden tracking-[-0.01em] xl:inline">{item.label}</span>
+                  <SettingsIcon size={21} />
                 </button>
-              );
-            })}
-          </div>
-        </nav>
+                <a
+                  href={RELEASES_PAGE_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title="Download Android APK"
+                  aria-label="Download Android APK"
+                  className="hidden h-9 w-9 items-center justify-center rounded-[9px] text-ink-dim transition-colors hover:bg-[#2a3324] hover:text-[#a9d874] xl:inline-flex"
+                >
+                  <Download size={17} strokeWidth={2.2} />
+                </a>
+                <a
+                  href={REPO_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title="GitHub Repository"
+                  aria-label="GitHub Repository"
+                  className="hidden h-9 w-9 items-center justify-center rounded-[9px] text-ink-dim transition-colors hover:bg-white/[0.06] hover:text-ink xl:inline-flex"
+                >
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844a9.59 9.59 0 0 1 2.504.337c1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0 0 22 12.017C22 6.484 17.522 2 12 2Z" />
+                  </svg>
+                </a>
+              </div>
+            </nav>
+          );
+        })()}
       </aside>
 
       {/* Mobile App Bar — brand + left-aligned title on tabs, back chevron on pushed pages */}
-      {(view !== 'play' || !playImmersive) && (
+      {(view !== 'play' || !playImmersive) && (view !== 'lessons' || !lessonImmersive) && (
         <MobileAppHeader
           titleAs={
             view === 'import' || view === 'history' || view === 'themes' || view === 'lessons'
@@ -2480,6 +2927,9 @@ export function BrilliantApp() {
             onExit={() => navigateTo('review')}
             onOpenSettings={() => openMorePage('settings')}
             onImmersiveChange={setPlayImmersive}
+            requestedPlayMode={requestedPlayMode}
+            initialRoomCode={initialRoomCode}
+            onClearInitialRoomCode={() => setInitialRoomCode(null)}
             hideMobileHeader
           />
         )}
@@ -2489,6 +2939,7 @@ export function BrilliantApp() {
             prefs={prefs}
             onAnalyzeGame={(g) => handleLoadGame(g, true)}
             onOpenSettings={() => openMorePage('settings')}
+            requestedNav={requestedPuzzleNav}
           />
         )}
 
@@ -2498,6 +2949,7 @@ export function BrilliantApp() {
             onOpenSettings={() => openMorePage('settings')}
             onSpeakText={(t) => speakText(t)}
             onStopSpeak={stopSpeak}
+            onImmersiveChange={setLessonImmersive}
           />
         )}
 

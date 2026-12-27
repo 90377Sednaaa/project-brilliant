@@ -53,13 +53,24 @@ import { loadPuzzleStats, savePuzzleStats, type UserPreferences } from '@/lib/st
 import { ChessBoardStage, moveSpeedToDurationMs, type BoardArrow } from './ChessBoardStage';
 import { DesktopBoardShell } from './DesktopBoardShell';
 import { MobileFullPage } from './MobileFullPage';
-import { GameReviewIcon, HintIcon, PuzzleIcon, SettingsIcon } from './NavIcons';
+import {
+  CustomPuzzlesIcon,
+  DailyPuzzleIcon,
+  GameReviewIcon,
+  HintIcon,
+  PuzzleIcon,
+  PuzzleRushIcon,
+  SettingsIcon,
+  SurvivalIcon,
+} from './NavIcons';
 import { PromotionPicker } from './PromotionPicker';
 
 interface PuzzleWorkspaceProps {
   prefs: UserPreferences;
   onAnalyzeGame: (game: ImportedGame) => void;
   onOpenSettings: () => void;
+  /** Optional deep-link request from the desktop left sidebar hover flyout. */
+  requestedNav?: { mode: 'rated' | 'daily' | 'rush-3m' | 'rush-5m' | 'survival'; openFilters?: boolean; nonce: number } | null;
 }
 
 type UiPuzzleMode = PuzzleMode | 'daily';
@@ -106,9 +117,14 @@ function displayPuzzleId(id: string): string {
   return id.startsWith('lc-') ? `#${id.slice(3)}` : `#${id}`;
 }
 
-export function PuzzleWorkspace({ prefs, onAnalyzeGame, onOpenSettings }: PuzzleWorkspaceProps) {
+export function PuzzleWorkspace({
+  prefs,
+  onAnalyzeGame,
+  onOpenSettings,
+  requestedNav = null,
+}: PuzzleWorkspaceProps) {
   const [stats, setStats] = useState<PuzzleStats>(() => loadPuzzleStats());
-  const [mode, setMode] = useState<UiPuzzleMode>('rated');
+  const [mode, setMode] = useState<UiPuzzleMode>(() => requestedNav?.mode ?? 'rated');
   const [dailyProvider, setDailyProvider] = useState<DailyProvider>('lichess-daily');
   const [dailyError, setDailyError] = useState<string | null>(null);
   const [selectedTheme, setSelectedTheme] = useState<PuzzleThemeSelection>('all');
@@ -116,7 +132,8 @@ export function PuzzleWorkspace({ prefs, onAnalyzeGame, onOpenSettings }: Puzzle
     () => getLevelForRating(loadPuzzleStats().rating).level
   );
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
-  const [setupExpanded, setSetupExpanded] = useState(true);
+  // Default collapsed for a clean, Chess.com-style focused right sidebar; Custom Puzzles opens it.
+  const [setupExpanded, setSetupExpanded] = useState(() => !!requestedNav?.openFilters);
 
   // Live Lichess DB state
   const [dbSource, setDbSource] = useState<'lichess-db' | 'offline'>('offline');
@@ -466,6 +483,16 @@ export function PuzzleWorkspace({ prefs, onAnalyzeGame, onOpenSettings }: Puzzle
     },
     [clearTimers, selectedTheme, selectedLevel, loadNextThemePuzzle, dailyProvider, loadDailyPuzzle]
   );
+
+  const appliedNavNonceRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!requestedNav) return;
+    if (appliedNavNonceRef.current === requestedNav.nonce) return;
+    appliedNavNonceRef.current = requestedNav.nonce;
+    handleSwitchMode(requestedNav.mode);
+    setSetupExpanded(!!requestedNav.openFilters);
+  }, [requestedNav, handleSwitchMode]);
 
   const advanceRushPuzzle = useCallback(
     (nextIndex: number, nextScore: number, nextStrikes: number) => {
@@ -1100,31 +1127,70 @@ export function PuzzleWorkspace({ prefs, onAnalyzeGame, onOpenSettings }: Puzzle
 
   const rushBody =
     isTimedOrSurvival && runPhase === 'idle' ? (
-      <div className="space-y-3 rounded-[12px] border border-white/10 bg-[#1f1e1c] p-4 text-center">
-        <Trophy size={30} className="mx-auto text-[#f2c230]" aria-hidden="true" />
-        <h2 className="text-[17px] font-extrabold text-ink">
-          {mode === 'rush-3m'
-            ? 'Puzzle Rush · 3 Minutes'
-            : mode === 'rush-5m'
-              ? 'Puzzle Rush · 5 Minutes'
-              : 'Survival Mode'}
-        </h2>
-        <p className="text-[12.5px] leading-snug text-ink-muted">
-          {mode === 'survival'
-            ? 'Solve increasingly hard Lichess puzzles with 3 strikes and no clock.'
-            : 'Race the clock through rising difficulty from the Lichess database. Three strikes ends the run.'}
-        </p>
-        <div className="inline-flex items-center gap-1.5 rounded-full bg-white/[0.06] px-3 py-1 font-mono text-[12px] font-bold tabular-nums text-[#f2c230]">
-          Best: {bestForMode}
+      <div className="space-y-4">
+        <div className="grid grid-cols-2 gap-2.5">
+          <div className="rounded-[10px] border border-white/[0.08] bg-[#1f1e1c] px-3 py-3 text-center">
+            <div className="text-[10.5px] font-bold uppercase tracking-[0.04em] text-ink-dim">
+              Best
+            </div>
+            <div className="mt-0.5 font-mono text-[24px] font-black tabular-nums text-[#f2c230]">
+              {bestForMode}
+            </div>
+          </div>
+          <div className="rounded-[10px] border border-white/[0.08] bg-[#1f1e1c] px-3 py-3 text-center">
+            <div className="text-[10.5px] font-bold uppercase tracking-[0.04em] text-ink-dim">
+              Peak Rating
+            </div>
+            <div className="mt-0.5 font-mono text-[24px] font-black tabular-nums text-[#a9d874]">
+              {stats.peakRating}
+            </div>
+          </div>
         </div>
+
+        <div className="space-y-2">
+          {([
+            { id: 'rush-3m', label: '3 min' },
+            { id: 'rush-5m', label: '5 min' },
+            { id: 'survival', label: 'Survival' },
+          ] as const).map((opt) => {
+            const active = mode === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => handleSwitchMode(opt.id)}
+                aria-pressed={active}
+                className={`flex h-11 w-full items-center justify-center gap-2 rounded-[10px] border text-[13.5px] font-extrabold transition-[background-color,border-color,color,scale] duration-200 active:scale-[0.98] ${
+                  active
+                    ? 'border-2 border-[#81b64c] bg-[#2e3824] text-white'
+                    : 'border-white/[0.08] bg-[#2e2c29] text-ink-muted hover:bg-[#383531] hover:text-ink'
+                }`}
+              >
+                {opt.id === 'survival' ? (
+                  <SurvivalIcon size={20} />
+                ) : (
+                  <Timer size={15} className={active ? 'text-[#a9d874]' : 'text-ink-dim'} />
+                )}
+                <span>{opt.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        <p className="text-center text-[12px] leading-snug text-ink-dim">
+          {mode === 'survival'
+            ? 'Three strikes, no clock — climb as high as you can.'
+            : 'Solve fast as difficulty rises. Three strikes ends the run.'}
+        </p>
+
         <button
           type="button"
           disabled={fetchingDb}
           onClick={() => void handleStartRush(mode)}
-          className="pb-btn-primary inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-[10px] px-4 py-2.5 text-[15px] font-black disabled:opacity-60"
+          className="pb-btn-primary inline-flex h-[50px] w-full items-center justify-center gap-2 rounded-[11px] px-4 text-[16.5px] font-black disabled:opacity-60"
         >
-          {fetchingDb ? <Loader2 size={17} className="animate-spin" /> : <Play size={18} fill="currentColor" />}
-          <span>{mode === 'survival' ? 'Start Survival' : 'Start Rush'}</span>
+          {fetchingDb ? <Loader2 size={18} className="animate-spin" /> : <Play size={18} fill="currentColor" />}
+          <span>Play</span>
         </button>
       </div>
     ) : isTimedOrSurvival && runPhase === 'summary' ? (
@@ -1201,17 +1267,39 @@ export function PuzzleWorkspace({ prefs, onAnalyzeGame, onOpenSettings }: Puzzle
           <>
             <header className="flex h-[56px] shrink-0 items-center justify-between border-b border-white/8 px-4">
               <div className="flex items-center gap-2.5">
-                <PuzzleIcon size={29} />
-                <h1 className="text-[16px] font-extrabold tracking-[-0.015em] text-ink">Puzzles</h1>
+                {mode === 'daily' ? (
+                  <DailyPuzzleIcon size={28} />
+                ) : mode === 'rush-3m' || mode === 'rush-5m' ? (
+                  <PuzzleRushIcon size={28} />
+                ) : mode === 'survival' ? (
+                  <SurvivalIcon size={28} />
+                ) : setupExpanded && mode === 'rated' ? (
+                  <CustomPuzzlesIcon size={28} />
+                ) : (
+                  <PuzzleIcon size={28} />
+                )}
+                <h1 className="text-[16px] font-extrabold tracking-[-0.015em] text-ink">
+                  {mode === 'daily'
+                    ? 'Daily Puzzle'
+                    : mode === 'rush-3m' || mode === 'rush-5m'
+                      ? 'Puzzle Rush'
+                      : mode === 'survival'
+                        ? 'Survival'
+                        : setupExpanded
+                          ? 'Custom Puzzles'
+                          : 'Puzzles'}
+                </h1>
               </div>
-              <div className="flex items-center gap-2">
-                <span
-                  key={`rating-${stats.rating}`}
-                  title="Your puzzle rating"
-                  className="pb-score-flip rounded-[6px] bg-white/[0.07] px-2 py-1 font-mono text-[12px] font-extrabold tabular-nums text-[#a9d874]"
-                >
-                  {stats.rating}
-                </span>
+              <div className="flex items-center gap-1.5">
+                {mode === 'rated' && (
+                  <span
+                    key={`rating-${stats.rating}`}
+                    title="Your puzzle rating"
+                    className="pb-score-flip rounded-[6px] bg-white/[0.07] px-2 py-1 font-mono text-[12px] font-extrabold tabular-nums text-[#a9d874]"
+                  >
+                    {stats.rating}
+                  </span>
+                )}
                 <span
                   key={`streak-${stats.streak}`}
                   title="Current streak"
@@ -1332,49 +1420,60 @@ export function PuzzleWorkspace({ prefs, onAnalyzeGame, onOpenSettings }: Puzzle
                 </>
               )}
 
-              {/* 2. Collapsible setup controls below the active prompt */}
-              <div className="space-y-2">
-                <button
-                  type="button"
-                  onClick={() => setSetupExpanded((v) => !v)}
-                  aria-expanded={setupExpanded}
-                  className="flex w-full items-center justify-between rounded-[9px] px-1 py-1 text-[11.5px] font-bold text-ink-dim transition-colors hover:text-ink"
-                >
-                  <span className="inline-flex items-center gap-1.5">
-                    <SlidersHorizontal size={12} />
-                    <span>
-                      {MODE_OPTIONS.find((m) => m.id === mode)?.label}
-                      {mode === 'rated'
-                        ? ` · ${selectedTheme === 'all' ? 'All Themes' : PUZZLE_THEME_LABELS[selectedTheme]} · ${selectedLevel === 'auto' ? 'Auto' : `Lv ${selectedLevel}`}`
-                        : ''}
+              {/* 2. Collapsible setup controls (collapsed by default for a clean right sidebar) */}
+              {(!isTimedOrSurvival || runPhase !== 'idle') && (
+                <div>
+                  <button
+                    type="button"
+                    onClick={() => setSetupExpanded((v) => !v)}
+                    aria-expanded={setupExpanded}
+                    className="flex w-full items-center justify-between rounded-[9px] border border-white/[0.06] bg-[#1f1e1c]/60 px-3 py-2 text-[11.5px] font-bold text-ink-muted transition-colors hover:bg-white/[0.05] hover:text-ink"
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      <SlidersHorizontal size={12} />
+                      <span>
+                        {MODE_OPTIONS.find((m) => m.id === mode)?.label}
+                        {mode === 'rated'
+                          ? ` · ${selectedTheme === 'all' ? 'All Themes' : PUZZLE_THEME_LABELS[selectedTheme]} · ${selectedLevel === 'auto' ? 'Auto' : `Lv ${selectedLevel}`}`
+                          : ''}
+                      </span>
                     </span>
-                  </span>
-                  <ChevronDown
-                    size={14}
-                    className={`transition-transform duration-150 ${setupExpanded ? 'rotate-180' : ''}`}
-                  />
-                </button>
-                {setupExpanded && modeControls}
-              </div>
+                    <ChevronDown
+                      size={14}
+                      className={`transition-transform duration-[340ms] ease-[cubic-bezier(0.16,1,0.3,1)] ${setupExpanded ? 'rotate-180' : ''}`}
+                    />
+                  </button>
+                  <div
+                    className={`grid transition-[grid-template-rows,opacity,margin] duration-[360ms] ease-[cubic-bezier(0.16,1,0.3,1)] ${
+                      setupExpanded ? 'mt-2 grid-rows-[1fr] opacity-100' : 'mt-0 grid-rows-[0fr] opacity-0'
+                    }`}
+                  >
+                    <div className="min-h-0 overflow-hidden">{modeControls}</div>
+                  </div>
+                </div>
+              )}
 
-              {/* 3. Compact stats strip */}
-              <div className="mt-auto grid grid-cols-3 gap-2 pt-1">
-                <div className="pb-subcard rounded-[10px] p-2.5 text-center">
-                  <div className="text-[10.5px] font-bold uppercase text-ink-dim">Solved</div>
-                  <div className="font-mono text-[16px] font-extrabold tabular-nums text-ink">{stats.totalSolved}</div>
+              {/* 3. Subtle compact stats strip only when setup drawer is open or idle solved */}
+              {setupExpanded && (
+                <div className="mt-auto grid grid-cols-3 gap-2 pt-1">
+                  <div className="pb-subcard rounded-[10px] p-2.5 text-center">
+                    <div className="text-[10.5px] font-bold uppercase text-ink-dim">Solved</div>
+                    <div className="font-mono text-[16px] font-extrabold tabular-nums text-ink">{stats.totalSolved}</div>
+                  </div>
+                  <div className="pb-subcard rounded-[10px] p-2.5 text-center">
+                    <div className="text-[10.5px] font-bold uppercase text-ink-dim">Best</div>
+                    <div className="font-mono text-[16px] font-extrabold tabular-nums text-[#f2c230]">{stats.bestStreak}</div>
+                  </div>
+                  <div className="pb-subcard rounded-[10px] p-2.5 text-center">
+                    <div className="text-[10.5px] font-bold uppercase text-ink-dim">Peak</div>
+                    <div className="font-mono text-[16px] font-extrabold tabular-nums text-[#a9d874]">{stats.peakRating}</div>
+                  </div>
                 </div>
-                <div className="pb-subcard rounded-[10px] p-2.5 text-center">
-                  <div className="text-[10.5px] font-bold uppercase text-ink-dim">Best Streak</div>
-                  <div className="font-mono text-[16px] font-extrabold tabular-nums text-[#f2c230]">{stats.bestStreak}</div>
-                </div>
-                <div className="pb-subcard rounded-[10px] p-2.5 text-center">
-                  <div className="text-[10.5px] font-bold uppercase text-ink-dim">Peak</div>
-                  <div className="font-mono text-[16px] font-extrabold tabular-nums text-[#a9d874]">{stats.peakRating}</div>
-                </div>
-              </div>
+              )}
             </div>
 
-            <div className="shrink-0 space-y-2 border-t border-white/8 bg-[#22211f] p-4">
+            {(!isTimedOrSurvival || runPhase !== 'idle') && (
+            <div className="shrink-0 space-y-2 border-t border-white/8 bg-[#22211f] px-4 pt-3.5 pb-[max(1.25rem,env(safe-area-inset-bottom))] md:pb-5">
               <div className="grid grid-cols-3 gap-2">
                 <button
                   type="button"
@@ -1433,6 +1532,7 @@ export function PuzzleWorkspace({ prefs, onAnalyzeGame, onOpenSettings }: Puzzle
                 </button>
               )}
             </div>
+            )}
           </>
         }
       />

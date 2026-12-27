@@ -253,7 +253,7 @@ export async function listGameRecords(): Promise<StoredGameRecord[]> {
   }
 }
 
-export type PlayMode = 'bots' | 'local';
+export type PlayMode = 'bots' | 'local' | 'friend';
 
 export interface PlaySetupPrefs {
   mode: PlayMode;
@@ -262,6 +262,10 @@ export interface PlaySetupPrefs {
   assistMode: BotAssistMode;
   timeControlId?: string;
   tabletopMirrored?: boolean;
+  botChatEnabled?: boolean;
+  showEvalBar?: boolean;
+  allowHints?: boolean;
+  allowUndo?: boolean;
 }
 
 export const DEFAULT_PLAY_SETUP: PlaySetupPrefs = {
@@ -271,6 +275,10 @@ export const DEFAULT_PLAY_SETUP: PlaySetupPrefs = {
   assistMode: 'friendly',
   timeControlId: 'rapid-10-0',
   tabletopMirrored: true,
+  botChatEnabled: true,
+  showEvalBar: true,
+  allowHints: true,
+  allowUndo: true,
 };
 
 const PLAY_SETUP_KEY = 'pb_play_setup_v1';
@@ -369,7 +377,7 @@ export function loadPlaySetup(): PlaySetupPrefs {
     if (!raw) return DEFAULT_PLAY_SETUP;
     const parsed = JSON.parse(raw) as Partial<PlaySetupPrefs>;
     return {
-      mode: parsed.mode === 'local' ? 'local' : 'bots',
+      mode: parsed.mode === 'local' ? 'local' : parsed.mode === 'friend' ? 'friend' : 'bots',
       botId: typeof parsed.botId === 'string' && parsed.botId.trim() ? parsed.botId : 'clara',
       playAs:
         parsed.playAs === 'white' || parsed.playAs === 'black' || parsed.playAs === 'random'
@@ -381,10 +389,51 @@ export function loadPlaySetup(): PlaySetupPrefs {
           ? parsed.timeControlId
           : 'rapid-10-0',
       tabletopMirrored: parsed.tabletopMirrored !== false,
+      botChatEnabled: parsed.botChatEnabled !== false,
+      showEvalBar:
+        typeof parsed.showEvalBar === 'boolean'
+          ? parsed.showEvalBar
+          : parsed.assistMode !== 'challenge',
+      allowHints:
+        typeof parsed.allowHints === 'boolean'
+          ? parsed.allowHints
+          : parsed.assistMode !== 'challenge',
+      allowUndo:
+        typeof parsed.allowUndo === 'boolean'
+          ? parsed.allowUndo
+          : parsed.assistMode !== 'challenge',
     };
   } catch {
     return DEFAULT_PLAY_SETUP;
   }
+}
+
+const PLAYER_USERNAME_KEY = 'pb_player_username_v1';
+
+export function sanitizeUsername(raw: string): string {
+  return raw.replace(/\s+/g, ' ').trim().slice(0, 20);
+}
+
+export function loadPlayerUsername(): string {
+  if (typeof window === 'undefined') return '';
+  try {
+    return sanitizeUsername(localStorage.getItem(PLAYER_USERNAME_KEY) ?? '');
+  } catch {
+    return '';
+  }
+}
+
+export function savePlayerUsername(name: string): string {
+  const clean = sanitizeUsername(name);
+  if (typeof window !== 'undefined') {
+    try {
+      if (clean) localStorage.setItem(PLAYER_USERNAME_KEY, clean);
+      else localStorage.removeItem(PLAYER_USERNAME_KEY);
+    } catch {
+      // ignore storage quota errors
+    }
+  }
+  return clean;
 }
 
 export function savePlaySetup(setup: PlaySetupPrefs): void {

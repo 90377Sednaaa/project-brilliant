@@ -1,7 +1,8 @@
 'use client';
 
 import React from 'react';
-import { Sparkles, Upload } from 'lucide-react';
+import { Download, Sparkles, Upload } from 'lucide-react';
+import { RELEASES_PAGE_URL, REPO_URL } from '@/lib/app-update';
 import { BrilliantLogo } from './BrilliantLogo';
 import { HistoryIcon, PlayGlyphIcon } from './NavIcons';
 
@@ -125,16 +126,38 @@ export function EmptyReviewState({
             </div>
           </div>
 
-          {/* Subtle tertiary sample loader */}
-          <div className={`w-full border-t border-white/8 ${compact ? 'mt-4 pt-3' : 'mt-5 pt-4'}`}>
+          {/* Subtle tertiary sample loader + repo/download links */}
+          <div className={`flex w-full flex-wrap items-center justify-center gap-x-3 gap-y-1 border-t border-white/8 ${compact ? 'mt-4 pt-3' : 'mt-5 pt-4'}`}>
             <button
               type="button"
               onClick={onLoadSample}
-              className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-[8px] px-3 py-1.5 text-[12.5px] font-bold text-ink-muted transition-colors hover:bg-white/[0.05] hover:text-ink"
+              className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-[8px] px-2.5 py-1.5 text-[12.5px] font-bold text-ink-muted transition-colors hover:bg-white/[0.05] hover:text-ink"
             >
               <Sparkles size={14} className="text-[#81b64c]" />
               <span>Try sample game</span>
             </button>
+            <span aria-hidden="true" className="h-3.5 w-px bg-white/10" />
+            <a
+              href={RELEASES_PAGE_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-[8px] px-2.5 py-1.5 text-[12.5px] font-bold text-[#a9d874] transition-colors hover:bg-[#2a3324]"
+            >
+              <Download size={14} />
+              <span>Android APK</span>
+            </a>
+            <span aria-hidden="true" className="h-3.5 w-px bg-white/10" />
+            <a
+              href={REPO_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-[8px] px-2.5 py-1.5 text-[12.5px] font-bold text-ink-muted transition-colors hover:bg-white/[0.05] hover:text-ink"
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844a9.59 9.59 0 0 1 2.504.337c1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0 0 22 12.017C22 6.484 17.522 2 12 2Z" />
+              </svg>
+              <span>GitHub</span>
+            </a>
           </div>
         </div>
       </div>

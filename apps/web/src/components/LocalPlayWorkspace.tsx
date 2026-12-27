@@ -33,7 +33,7 @@ import {
   type PieceSetId,
   type PromotionPiece,
 } from '@project-brilliant/chess-core';
-import { Clock, FlipVertical2, Loader2, MoreHorizontal, Users } from 'lucide-react';
+import { Clock, FlipVertical2, Loader2, MoreHorizontal } from 'lucide-react';
 import { audioEngine } from '@/lib/audio-engine';
 import {
   StockfishWasmEngine,
@@ -78,6 +78,7 @@ import {
   GameReviewIcon,
   HintIcon,
   NextIcon,
+  PassPlayIcon,
   PlayIcon,
   PrevIcon,
   RematchIcon,
@@ -87,6 +88,7 @@ import {
 } from './NavIcons';
 import { PlayerBar, formatClock } from './PlayerBar';
 import { usePrefersReducedMotion } from '@/lib/use-reduced-motion';
+import { PlayFriendWorkspace } from './PlayFriendWorkspace';
 import { PromotionPicker } from './PromotionPicker';
 
 interface LocalPlayWorkspaceProps {
@@ -99,6 +101,11 @@ interface LocalPlayWorkspaceProps {
   hideMobileHeader?: boolean;
   /** Reports whether the mobile workspace is showing an immersive match (hides app chrome). */
   onImmersiveChange?: (immersive: boolean) => void;
+  /** Optional deep-link trigger from the desktop hover flyout menu. */
+  requestedPlayMode?: { mode: PlayMode; nonce: number } | null;
+  /** Optional room code read from a shareable `#play?room=XXXXXX` link. */
+  initialRoomCode?: string | null;
+  onClearInitialRoomCode?: () => void;
 }
 
 interface PendingPromotion {
@@ -116,6 +123,22 @@ interface PgnMeta {
   /** Side the user played, so Game Review opens from their perspective. */
   viewerColor?: Color;
   timeControl?: TimeControlPreset;
+  /** Custom starting FEN when playing from a non-standard position. */
+  initialFen?: string;
+}
+
+interface PausedBotGame {
+  botId: string;
+  humanColor: Color;
+  fen: string;
+  lastMove?: [string, string];
+  moves: string[];
+  whiteClock: number;
+  blackClock: number;
+  hintsUsed: number;
+  undosUsed: number;
+  initialFen?: string;
+  timeControl: TimeControlPreset;
 }
 
 type BotStage = 'select' | 'playing';
@@ -209,6 +232,9 @@ function buildPgn(snap: GameSessionSnapshot, meta: PgnMeta): string {
   if (meta.whiteElo !== undefined) headers.push(`[WhiteElo "${meta.whiteElo}"]`);
   if (meta.blackElo !== undefined) headers.push(`[BlackElo "${meta.blackElo}"]`);
   if (meta.viewerColor) headers.push(`[ViewerColor "${meta.viewerColor}"]`);
+  if (meta.initialFen) {
+    headers.push('[SetUp "1"]', `[FEN "${meta.initialFen}"]`);
+  }
   const now = new Date();
   const dateStr = `${now.getFullYear()}.${String(now.getMonth() + 1).padStart(2, '0')}.${String(now.getDate()).padStart(2, '0')}`;
   const tcVal = !meta.timeControl
@@ -461,6 +487,9 @@ export function LocalPlayWorkspace({
   onOpenSettings,
   hideMobileHeader = false,
   onImmersiveChange,
+  requestedPlayMode = null,
+  initialRoomCode = null,
+  onClearInitialRoomCode,
 }: LocalPlayWorkspaceProps) {
   const coachGender = resolveCoachGender(prefs);
   const isMobile = useIsMobile();
@@ -473,6 +502,13 @@ export function LocalPlayWorkspace({
   const [selectedBotId, setSelectedBotId] = useState<string>(DEFAULT_PLAY_SETUP.botId);
   const [playAs, setPlayAs] = useState<'white' | 'random' | 'black'>(DEFAULT_PLAY_SETUP.playAs);
   const [assistMode, setAssistMode] = useState<BotAssistMode>(DEFAULT_PLAY_SETUP.assistMode);
+  const [botChatEnabled, setBotChatEnabled] = useState<boolean>(DEFAULT_PLAY_SETUP.botChatEnabled !== false);
+  const [showEvalBarOpt, setShowEvalBarOpt] = useState<boolean>(DEFAULT_PLAY_SETUP.showEvalBar !== false);
+  const [allowHints, setAllowHints] = useState<boolean>(DEFAULT_PLAY_SETUP.allowHints !== false);
+  const [allowUndo, setAllowUndo] = useState<boolean>(DEFAULT_PLAY_SETUP.allowUndo !== false);
+  const [customFen, setCustomFen] = useState<string>('');
+  const [activeInitialFen, setActiveInitialFen] = useState<string | undefined>(undefined);
+  const [pausedBotGame, setPausedBotGame] = useState<PausedBotGame | null>(null);
   const [botStats, setBotStats] = useState<BotStatsMap>({});
   const [humanColor, setHumanColor] = useState<Color>('white');
 
@@ -480,8 +516,8 @@ export function LocalPlayWorkspace({
   const botColor: Color = humanColor === 'white' ? 'black' : 'white';
   const isBotPlaying = playMode === 'bots' && botStage === 'playing';
   const isBotSelect = playMode === 'bots' && botStage === 'select';
-  const isChallengeMode = isBotPlaying && assistMode === 'challenge';
-  const showEvalBar = !isChallengeMode && !isBotSelect;
+  const isChallengeMode = isBotPlaying && !showEvalBarOpt && !allowHints && !allowUndo;
+  const showEvalBar = !isBotSelect && (isBotPlaying ? showEvalBarOpt : !isChallengeMode);
 
   // On phones, the bot picker sits inside the app shell (header + tab bar); an
   // active match or Pass & Play takes over the whole screen (immersive).
@@ -559,6 +595,10 @@ export function LocalPlayWorkspace({
     setPlayAs(saved.playAs);
     setOrientation(saved.playAs === 'black' ? 'black' : 'white');
     setAssistMode(saved.assistMode);
+    setBotChatEnabled(saved.botChatEnabled !== false);
+    setShowEvalBarOpt(saved.showEvalBar !== false);
+    setAllowHints(saved.allowHints !== false);
+    setAllowUndo(saved.allowUndo !== false);
     setTabletopMirrored(saved.tabletopMirrored !== false);
     const savedTc = TIME_CONTROL_PRESETS.find((t) => t.id === saved.timeControlId) ?? DEFAULT_TIME_CONTROL;
     setTimeControl(savedTc);
@@ -578,8 +618,24 @@ export function LocalPlayWorkspace({
       assistMode,
       timeControlId: timeControl.id,
       tabletopMirrored,
+      botChatEnabled,
+      showEvalBar: showEvalBarOpt,
+      allowHints,
+      allowUndo,
     });
-  }, [hydrated, playMode, selectedBotId, playAs, assistMode, timeControl.id, tabletopMirrored]);
+  }, [
+    hydrated,
+    playMode,
+    selectedBotId,
+    playAs,
+    assistMode,
+    timeControl.id,
+    tabletopMirrored,
+    botChatEnabled,
+    showEvalBarOpt,
+    allowHints,
+    allowUndo,
+  ]);
 
   // Delay the subtle "Thinking…" indicator so instant book moves don't flicker.
   useEffect(() => {
@@ -664,6 +720,12 @@ export function LocalPlayWorkspace({
     bot?: BotProfile;
     chosenHumanColor?: Color;
     initialMoves?: string[];
+    initialFen?: string;
+    whiteClockSec?: number;
+    blackClockSec?: number;
+    hintsCount?: number;
+    undosCount?: number;
+    timeControlOverride?: TimeControlPreset;
     reuseBotEngine?: boolean;
     keepGameId?: boolean;
   }) => {
@@ -673,6 +735,8 @@ export function LocalPlayWorkspace({
       (playAs === 'random' ? (Math.random() < 0.5 ? 'white' : 'black') : playAs);
     const resolvedBotColor: Color = resolvedColor === 'white' ? 'black' : 'white';
     const initialMoves = options?.initialMoves;
+    const effectiveFen = (options?.initialFen ?? (customFen.trim() || undefined)) || undefined;
+    const effectiveTc = options?.timeControlOverride ?? timeControl;
 
     sessionRef.current?.dispose();
     if (!options?.reuseBotEngine) {
@@ -683,12 +747,19 @@ export function LocalPlayWorkspace({
     }
 
     resetMatchUi();
+    setPausedBotGame(null);
+    setActiveInitialFen(effectiveFen);
+    if (options?.timeControlOverride) setTimeControl(options.timeControlOverride);
+    if (options?.whiteClockSec !== undefined) setWhiteClock(options.whiteClockSec);
+    else setWhiteClock(effectiveTc.initialSec);
+    if (options?.blackClockSec !== undefined) setBlackClock(options.blackClockSec);
+    else setBlackClock(effectiveTc.initialSec);
     setHumanColor(resolvedColor);
     setOrientation(resolvedColor);
     if (!options?.keepGameId) {
       recordedGameIdRef.current = null;
-      setHintsUsed(0);
-      setUndosUsed(0);
+      setHintsUsed(options?.hintsCount ?? 0);
+      setUndosUsed(options?.undosCount ?? 0);
       hintCountedFenRef.current = null;
       setBotMessage(pickBotBanter(bot, 'greeting'));
     }
@@ -698,6 +769,7 @@ export function LocalPlayWorkspace({
     const transport = new BotTransport({
       botColor: resolvedBotColor,
       botEngine,
+      initialFen: effectiveFen,
       initialMoves,
       onThinkingChange: setBotThinking,
       onError: (err) => setBotError(err.message),
@@ -708,7 +780,7 @@ export function LocalPlayWorkspace({
         ? sessionRef.current.id
         : `bot-${bot.id}-${Date.now()}`;
 
-    const s = new GameSession(gameId, transport, { initialMoves });
+    const s = new GameSession(gameId, transport, { initialFen: effectiveFen, initialMoves });
     sessionRef.current = s;
     s.subscribe(setSnap);
     setBotStage('playing');
@@ -1007,7 +1079,12 @@ export function LocalPlayWorkspace({
     return () => ctrl.abort();
   }, [showEvalBar, snap.fen, snap.status, snap.winner, snap.moves.length, isBotPlaying, botColor, humanColor, selectedBot]);
 
-  const dests = useMemo(() => getLegalDests(snap.fen), [snap.fen]);
+  const previewFen = isBotSelect
+    ? pausedBotGame?.fen || customFen.trim() || EMPTY_SNAPSHOT.fen
+    : snap.fen;
+  const previewLastMove: [string, string] | undefined =
+    isBotSelect && pausedBotGame ? pausedBotGame.lastMove : undefined;
+  const dests = useMemo(() => getLegalDests(previewFen), [previewFen]);
   const lastMoveObj = snap.moves[snap.moves.length - 1];
   const lastMovePair: [string, string] | undefined = lastMoveObj
     ? [lastMoveObj.uci.slice(0, 2), lastMoveObj.uci.slice(2, 4)]
@@ -1016,7 +1093,7 @@ export function LocalPlayWorkspace({
   // Viewed position for mobile history browsing (null = live).
   const viewedPly = viewPly === null ? snap.moves.length : Math.min(viewPly, snap.moves.length);
   const viewedMove = viewedPly > 0 ? snap.moves[viewedPly - 1] : undefined;
-  const viewedFen = viewedMove ? viewedMove.fen : getStartingFen();
+  const viewedFen = viewedMove ? viewedMove.fen : activeInitialFen ?? getStartingFen();
   const viewedLastMove: [string, string] | undefined = viewedMove
     ? [viewedMove.uci.slice(0, 2), viewedMove.uci.slice(2, 4)]
     : undefined;
@@ -1034,6 +1111,7 @@ export function LocalPlayWorkspace({
         blackName: botIsWhite ? 'You' : selectedBot.name,
         blackElo: botIsWhite ? undefined : selectedBot.rating,
         viewerColor: humanColor,
+        initialFen: activeInitialFen,
       };
     }
     return {
@@ -1041,7 +1119,7 @@ export function LocalPlayWorkspace({
       whiteName: 'White',
       blackName: 'Black',
     };
-  }, [playMode, botColor, selectedBot, humanColor]);
+  }, [playMode, botColor, selectedBot, humanColor, activeInitialFen]);
 
   // Parsed PGN powers the captured-material strip.
   const parsedMoves = useMemo<ParsedMove[]>(() => {
@@ -1135,7 +1213,7 @@ export function LocalPlayWorkspace({
 
   const handleMove = (orig: string, dest: string, meta?: { premove: boolean }) => {
     if (isBotSelect) {
-      if (playAs !== 'white') return;
+      if (playAs !== 'white' || customFen.trim()) return;
       const legalTargets = dests.get(orig);
       if (!legalTargets || !legalTargets.includes(dest)) {
         setBoardSyncNonce((n) => n + 1);
@@ -1212,7 +1290,7 @@ export function LocalPlayWorkspace({
   };
 
   const handleUndo = async () => {
-    if (undoingRef.current || isChallengeMode || snap.status !== 'active') return;
+    if (undoingRef.current || (isBotPlaying && !allowUndo) || snap.status !== 'active') return;
     const moves = snap.moves;
     if (moves.length === 0) return;
     const humanHasMoved = isBotPlaying
@@ -1252,7 +1330,7 @@ export function LocalPlayWorkspace({
   };
 
   const handleHint = async () => {
-    if (isChallengeMode || isBotSelect) return;
+    if ((isBotPlaying && !allowHints) || isBotSelect) return;
     if (snap.status !== 'active' || viewPly !== null) return;
     if (isBotPlaying && (botThinking || snap.turn !== humanColor)) return;
     hintAbortRef.current?.abort();
@@ -1320,7 +1398,7 @@ export function LocalPlayWorkspace({
     clearPremove();
     setOptionsOpen(false);
     setPlayMode(nextMode);
-    if (nextMode === 'bots') {
+    if (nextMode === 'bots' || nextMode === 'friend') {
       setBotStage('select');
       sessionRef.current?.dispose();
       sessionRef.current = null;
@@ -1330,7 +1408,38 @@ export function LocalPlayWorkspace({
     }
   };
 
+  const appliedPlayModeNonceRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!hydrated || !requestedPlayMode) return;
+    if (appliedPlayModeNonceRef.current === requestedPlayMode.nonce) return;
+    appliedPlayModeNonceRef.current = requestedPlayMode.nonce;
+    if (requestedPlayMode.mode !== playMode) {
+      handleChangePlayMode(requestedPlayMode.mode);
+    } else if (requestedPlayMode.mode === 'bots' && botStage === 'playing') {
+      handleChangeBot();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hydrated, requestedPlayMode]);
+
   const handleChangeBot = () => {
+    if (isBotPlaying && snap.status === 'active' && snap.moves.length > 0) {
+      const lm = snap.moves[snap.moves.length - 1];
+      setPausedBotGame({
+        botId: selectedBot.id,
+        humanColor,
+        fen: snap.fen,
+        lastMove: lm ? [lm.uci.slice(0, 2), lm.uci.slice(2, 4)] : undefined,
+        moves: snap.moves.map((m) => m.uci),
+        whiteClock,
+        blackClock,
+        hintsUsed,
+        undosUsed,
+        initialFen: activeInitialFen,
+        timeControl,
+      });
+    } else {
+      setPausedBotGame(null);
+    }
     sessionRef.current?.dispose();
     sessionRef.current = null;
     disposeBotEngine();
@@ -1338,6 +1447,23 @@ export function LocalPlayWorkspace({
     resetMatchUi();
     setSnap(EMPTY_SNAPSHOT);
     setOrientation(playAs === 'black' ? 'black' : 'white');
+  };
+
+  const handleContinuePausedGame = () => {
+    if (!pausedBotGame) return;
+    const bot = getBotProfile(pausedBotGame.botId);
+    setSelectedBotId(bot.id);
+    startBotGame({
+      bot,
+      chosenHumanColor: pausedBotGame.humanColor,
+      initialMoves: pausedBotGame.moves,
+      initialFen: pausedBotGame.initialFen,
+      whiteClockSec: pausedBotGame.whiteClock,
+      blackClockSec: pausedBotGame.blackClock,
+      hintsCount: pausedBotGame.hintsUsed,
+      undosCount: pausedBotGame.undosUsed,
+      timeControlOverride: pausedBotGame.timeControl,
+    });
   };
 
   const handleChangePlayAs = (nextColor: 'white' | 'random' | 'black') => {
@@ -1364,7 +1490,7 @@ export function LocalPlayWorkspace({
   const topColor: Color = orientation === 'white' ? 'black' : 'white';
   const bottomColor: Color = orientation;
 
-  const canInstantStart = isBotSelect && playAs === 'white';
+  const canInstantStart = isBotSelect && playAs === 'white' && !customFen.trim() && !pausedBotGame;
   const isBoardInteractive = (!isBotSelect && snap.status === 'active') || canInstantStart;
   const boardMovableColor: Color | 'both' = canInstantStart
     ? 'white'
@@ -1565,12 +1691,12 @@ export function LocalPlayWorkspace({
   };
 
   const canHint =
-    !isChallengeMode &&
+    (!isBotPlaying || allowHints) &&
     !hintLoading &&
     viewPly === null &&
     snap.status === 'active' &&
     (!isBotPlaying || (!botThinking && snap.turn === humanColor));
-  const canUndo = !isChallengeMode && snap.moves.length > 0 && !undoing;
+  const canUndo = (!isBotPlaying || allowUndo) && snap.moves.length > 0 && !undoing;
 
   const avatarNode = (isBot: boolean, size: number) =>
     isBot ? <BotAvatar bot={selectedBot} size={size} className="rounded-none" /> : undefined;
@@ -1652,6 +1778,20 @@ export function LocalPlayWorkspace({
   // ──────────────────────────────────────────────────────────────────
   //  MOBILE (<768px)
   // ──────────────────────────────────────────────────────────────────
+  if (playMode === 'friend') {
+    return (
+      <PlayFriendWorkspace
+        prefs={prefs}
+        initialRoomCode={initialRoomCode}
+        onClearInitialRoomCode={onClearInitialRoomCode}
+        onSwitchPlayMode={handleChangePlayMode}
+        onAnalyzeGame={onAnalyzeGame}
+        onGameFinished={onGameFinished}
+        onOpenSettings={onOpenSettings}
+      />
+    );
+  }
+
   if (isMobile) {
     if (isBotSelect) {
       return (
@@ -2132,7 +2272,7 @@ export function LocalPlayWorkspace({
                   }}
                   className={MOBILE_SHEET_ROW_CLASS}
                 >
-                  <Users size={20} />
+                  <PassPlayIcon size={20} />
                   <span>Pass &amp; Play</span>
                 </button>
               </>
@@ -2213,18 +2353,18 @@ export function LocalPlayWorkspace({
       board={
         <>
           <ChessBoardStage
-            fen={snap.fen}
+            fen={previewFen}
             orientation={orientation}
             boardThemeId={prefs.boardThemeId}
             useCustomBoardColors={prefs.useCustomBoardColors}
             customLightHex={prefs.customLightHex}
             customDarkHex={prefs.customDarkHex}
             pieceSetId={prefs.pieceSetId}
-            lastMove={isBotSelect ? undefined : lastMovePair}
+            lastMove={isBotSelect ? previewLastMove : lastMovePair}
             arrowHue={prefs.arrowHue}
             arrowOpacity={prefs.arrowOpacity}
             highlightOpacity={prefs.highlightOpacity}
-            checkColor={isBotSelect ? false : getCheckColorForFen(snap.fen)}
+            checkColor={isBotSelect ? false : getCheckColorForFen(previewFen)}
             interactive={isBoardInteractive}
             movableColor={boardMovableColor}
             dests={boardDests}
@@ -2289,7 +2429,17 @@ export function LocalPlayWorkspace({
             </h1>
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
-            {isBotPlaying ? (
+            {isBotSelect ? (
+              <button
+                type="button"
+                onClick={() => handleChangePlayMode('local')}
+                title="Switch to Pass & Play"
+                className="inline-flex shrink-0 items-center gap-1 rounded-[7px] bg-white/[0.06] px-2.5 py-1 text-[11.5px] font-bold text-ink-muted transition-colors hover:bg-white/[0.1] hover:text-ink"
+              >
+                <PassPlayIcon size={16} />
+                <span>Pass &amp; Play</span>
+              </button>
+            ) : isBotPlaying ? (
               <button
                 type="button"
                 onClick={handleChangeBot}
@@ -2357,12 +2507,29 @@ export function LocalPlayWorkspace({
             onChangeAssistMode={setAssistMode}
             botStats={botStats}
             timeControl={timeControl}
+            onSelectTimeControl={handleSelectTimeControl}
             onOpenTimePicker={() => setTimePickerOpen(true)}
             onStartMatch={() => startBotGame()}
+            botChatEnabled={botChatEnabled}
+            onChangeBotChatEnabled={setBotChatEnabled}
+            showEvalBar={showEvalBarOpt}
+            onChangeShowEvalBar={setShowEvalBarOpt}
+            allowHints={allowHints}
+            onChangeAllowHints={setAllowHints}
+            allowUndo={allowUndo}
+            onChangeAllowUndo={setAllowUndo}
+            customFen={customFen}
+            onChangeCustomFen={setCustomFen}
+            pieceSetId={prefs.pieceSetId}
+            hasPausedGame={!!pausedBotGame}
+            pausedBotName={pausedBotGame ? getBotProfile(pausedBotGame.botId).name : undefined}
+            onContinueGame={handleContinuePausedGame}
+            onDiscardPausedGame={() => setPausedBotGame(null)}
           />
         ) : (
           <>
             {/* Coach / Bot banter bubble */}
+            {(!isBotPlaying || botChatEnabled) && (
             <div className="flex min-h-[104px] shrink-0 items-start gap-3 px-4 py-3.5">
               {isBotPlaying ? (
                 <BotAvatar bot={selectedBot} size={44} className="rounded-[10px]" />
@@ -2386,6 +2553,7 @@ export function LocalPlayWorkspace({
                 )}
               </CoachSpeechBubble>
             </div>
+            )}
 
             {/* Mode & time-control strip during active Bot or Pass & Play match */}
             <div className="flex shrink-0 items-center justify-between gap-2 border-t border-white/8 px-4 py-1.5 text-[11px] font-bold text-ink-dim">
@@ -2541,7 +2709,7 @@ export function LocalPlayWorkspace({
                     onClick={() => handleChangePlayMode(isBotPlaying ? 'local' : 'bots')}
                     className={PLAY_UTILITY_CLASS}
                   >
-                    {isBotPlaying ? <Users size={16} /> : <BotGlyphIcon size={18} />}
+                    {isBotPlaying ? <PassPlayIcon size={18} /> : <BotGlyphIcon size={18} />}
                   </button>
                   <button
                     type="button"

@@ -1328,7 +1328,51 @@ body {
 }
 
 .pb-hero-swap {
-  animation: pb-hero-swap 180ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  animation: pb-hero-swap 340ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes pb-hero-swap {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.pb-options-section {
+  transition:
+    opacity 420ms cubic-bezier(0.16, 1, 0.3, 1),
+    transform 460ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.pb-options-section[data-open='false'] {
+  opacity: 0;
+  transform: translate3d(0, 14px, 0);
+  transition-duration: 200ms, 220ms;
+  transition-delay: 0ms !important;
+}
+
+.pb-options-section[data-open='true'] {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+}
+
+/* Tactile iOS-style pill toggle knob */
+.pb-toggle-knob {
+  transition:
+    transform 320ms cubic-bezier(0.16, 1, 0.3, 1),
+    width 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.group:active .pb-toggle-knob {
+  width: 24px;
+}
+
+.group[aria-checked='true']:active .pb-toggle-knob {
+  transform: translateX(14px);
 }
 
 @keyframes pb-fade-slide-in {
@@ -1839,12 +1883,19 @@ a,
 }
 
 @media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation-duration: 0.001ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.001ms !important;
+  .pb-options-section,
+  .pb-options-section[data-open='false'],
+  .pb-options-section[data-open='true'] {
+    transform: none !important;
+    transition: opacity 150ms ease !important;
+    transition-delay: 0ms !important;
+  }
+  .pb-toggle-knob {
+    transition: transform 150ms ease !important;
+  }
+  .pb-hero-swap,
+  .pb-bot-tile {
+    animation-duration: 150ms !important;
   }
   .pb-sheet-enter,
   .pb-sheet-exit,
