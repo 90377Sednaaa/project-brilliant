@@ -22,6 +22,12 @@ import {
 import { Check, ChevronDown, FolderOpen, Trash2, Upload, Volume2, VolumeX } from 'lucide-react';
 import { ALL_SOUND_KEYS, audioEngine, matchSoundKeyFromFilename } from '@/lib/audio-engine';
 import {
+  DEFAULT_ANIMATION_FEEL,
+  PIECE_ANIMATION_LIST,
+  resolvePieceAnimationPreset,
+  type PieceAnimationStyle,
+} from '@/lib/piece-animations';
+import {
   deleteCustomSoundPack,
   loadCustomSoundPack,
   saveCustomSoundPack,
@@ -31,6 +37,7 @@ import {
 } from '@/lib/storage';
 import { BoardArrowOverlay } from './BoardArrowOverlay';
 import { ThemesIcon } from './NavIcons';
+import { PieceAnimationPreview } from './PieceAnimationPreview';
 
 interface ThemeCustomizerProps {
   prefs: UserPreferences;
@@ -50,6 +57,7 @@ const ARROW_HUE_PRESETS = [
 
 export function ThemeCustomizer({ prefs, onUpdate }: ThemeCustomizerProps) {
   const [activeTab, setActiveTab] = useState<'boards' | 'arrows' | 'pieces' | 'sounds'>('boards');
+  const [animReplayKey, setAnimReplayKey] = useState(0);
   const [customImportOpen, setCustomImportOpen] = useState(false);
   const [playingKey, setPlayingKey] = useState<string | null>(null);
   const [customPack, setCustomPack] = useState<StoredCustomSoundPack | null>(null);
@@ -162,6 +170,43 @@ export function ThemeCustomizer({ prefs, onUpdate }: ThemeCustomizerProps) {
   const safeDarkHex = validHex(prefs.customDarkHex, previewTheme.darkSquare);
   const previewLight = prefs.useCustomBoardColors ? safeLightHex : previewTheme.lightSquare;
   const previewDark = prefs.useCustomBoardColors ? safeDarkHex : previewTheme.darkSquare;
+  const previewCoordLight = prefs.useCustomBoardColors ? safeDarkHex : previewTheme.coordLight;
+  const previewCoordDark = prefs.useCustomBoardColors ? safeLightHex : previewTheme.coordDark;
+  const { enabled: animEnabled, preset: activeAnimPreset, feel: animFeel } =
+    resolvePieceAnimationPreset(prefs);
+
+  const handleSelectAnimStyle = (style: PieceAnimationStyle) => {
+    const nextPreset = PIECE_ANIMATION_LIST.find((p) => p.id === style);
+    onUpdate({
+      pieceAnimationsEnabled: true,
+      pieceAnimationStyle: style,
+      moveAnimationSpeed: style === 'fast' ? 'fast' : 'normal',
+      expressiveAnimations:
+        style === 'natural' || style === 'arcade' || style === 'dynamic' || style === 'playful',
+      ...(nextPreset ? { captureScalePct: nextPreset.defaultCaptureScalePct } : {}),
+    });
+    setAnimReplayKey((k) => k + 1);
+  };
+
+  const isFeelCustom =
+    animFeel.dragSwayEnabled !== DEFAULT_ANIMATION_FEEL.dragSwayEnabled ||
+    animFeel.dragSwayStrength !== DEFAULT_ANIMATION_FEEL.dragSwayStrength ||
+    animFeel.pieceBouncinessEnabled !== DEFAULT_ANIMATION_FEEL.pieceBouncinessEnabled ||
+    animFeel.motionBlurStrength !== DEFAULT_ANIMATION_FEEL.motionBlurStrength ||
+    animFeel.captureScalePct !== activeAnimPreset.defaultCaptureScalePct;
+
+  const handleToggleAnimEnabled = () => {
+    const next = !animEnabled;
+    onUpdate({
+      pieceAnimationsEnabled: next,
+      moveAnimationSpeed: next
+        ? activeAnimPreset.id === 'fast'
+          ? 'fast'
+          : 'normal'
+        : 'instant',
+    });
+    if (next) setAnimReplayKey((k) => k + 1);
+  };
 
   return (
     <div className="mx-auto max-w-[1040px] space-y-6 px-4 py-4 sm:space-y-10 sm:px-8 sm:py-8">
@@ -637,6 +682,236 @@ export function ThemeCustomizer({ prefs, onUpdate }: ThemeCustomizerProps) {
               </button>
             );
           })}
+        </div>
+
+        {/* Piece Animations (Chess.com-style list + live 3x3 preview) */}
+        <div className="pb-subcard mt-5 rounded-[12px] p-4 sm:p-5">
+          <div className="grid gap-6 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-start">
+            <div className="min-w-0">
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={animEnabled}
+                  aria-label="Piece Animations"
+                  onClick={handleToggleAnimEnabled}
+                  className="pb-toggle shrink-0"
+                  data-checked={animEnabled}
+                />
+                <span className="text-[15px] font-extrabold tracking-[-0.01em] text-ink">
+                  Piece Animations
+                </span>
+              </div>
+
+              <div
+                role="radiogroup"
+                aria-label="Piece animation style"
+                className={`mt-4 space-y-1 pl-1 transition-opacity ${
+                  animEnabled ? 'opacity-100' : 'opacity-55'
+                }`}
+              >
+                {PIECE_ANIMATION_LIST.map((opt) => {
+                  const selected = activeAnimPreset.id === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      onClick={() => handleSelectAnimStyle(opt.id)}
+                      className="group flex w-full max-w-[260px] items-center gap-2.5 rounded-[7px] px-2 py-1.5 text-left transition-colors hover:bg-white/[0.05]"
+                    >
+                      <span
+                        className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full border-2 transition-colors ${
+                          selected
+                            ? 'border-[#b8b4ab] bg-transparent'
+                            : 'border-white/30 group-hover:border-white/50'
+                        }`}
+                        aria-hidden="true"
+                      >
+                        {selected && (
+                          <span className="h-2 w-2 rounded-full bg-[#e8e4db]" />
+                        )}
+                      </span>
+                      <span
+                        className={`text-[13.5px] font-semibold transition-colors ${
+                          selected ? 'text-ink' : 'text-ink-muted group-hover:text-ink'
+                        }`}
+                      >
+                        {opt.label}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <p className="mt-3 max-w-[46ch] pl-3 text-[12px] leading-snug text-ink-muted">
+                {animEnabled
+                  ? activeAnimPreset.description
+                  : 'Pieces move instantaneously with no slide, trail, capture burst, or drag sway.'}
+              </p>
+            </div>
+
+            <div className="flex flex-col items-center sm:items-end">
+              <PieceAnimationPreview
+                enabled={animEnabled}
+                preset={activeAnimPreset}
+                feel={animFeel}
+                lightSquare={previewLight}
+                darkSquare={previewDark}
+                lastMoveLight={previewTheme.lastMoveLight}
+                lastMoveDark={previewTheme.lastMoveDark}
+                coordLight={previewCoordLight}
+                coordDark={previewCoordDark}
+                pieceSetId={prefs.pieceSetId}
+                replayKey={animReplayKey}
+              />
+            </div>
+          </div>
+
+          {/* Feel Tuning */}
+          <div
+            className={`mt-5 border-t border-white/8 pt-4 transition-opacity ${
+              animEnabled ? 'opacity-100' : 'pointer-events-none opacity-45'
+            }`}
+          >
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <span className="text-[11.5px] font-bold uppercase tracking-[0.06em] text-ink-dim">
+                Feel Tuning
+              </span>
+              {isFeelCustom && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onUpdate({
+                      dragSwayEnabled: DEFAULT_ANIMATION_FEEL.dragSwayEnabled,
+                      dragSwayStrength: DEFAULT_ANIMATION_FEEL.dragSwayStrength,
+                      pieceBouncinessEnabled: DEFAULT_ANIMATION_FEEL.pieceBouncinessEnabled,
+                      motionBlurStrength: DEFAULT_ANIMATION_FEEL.motionBlurStrength,
+                      captureScalePct: activeAnimPreset.defaultCaptureScalePct,
+                    });
+                    setAnimReplayKey((k) => k + 1);
+                  }}
+                  className="rounded-[6px] px-2 py-0.5 text-[11.5px] font-bold text-ink-muted transition-colors hover:bg-white/[0.06] hover:text-ink"
+                >
+                  Reset feel
+                </button>
+              )}
+            </div>
+
+            <div className="grid gap-x-8 gap-y-4 sm:grid-cols-2">
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <div className="text-[13px] font-bold text-ink">Drag Sway</div>
+                    <div className="text-[11.5px] text-ink-muted">
+                      Pendulum tilt &amp; swinging shadow when grabbing a piece.
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={animFeel.dragSwayEnabled}
+                    aria-label="Drag Sway"
+                    onClick={() => onUpdate({ dragSwayEnabled: !animFeel.dragSwayEnabled })}
+                    className="pb-toggle shrink-0"
+                    data-checked={animFeel.dragSwayEnabled}
+                  />
+                </div>
+
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <div className="text-[13px] font-bold text-ink">Piece Bounciness</div>
+                    <div className="text-[11.5px] text-ink-muted">
+                      Landing squash, rock-back settle &amp; playful hops.
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={animFeel.pieceBouncinessEnabled}
+                    aria-label="Piece Bounciness"
+                    onClick={() => {
+                      onUpdate({ pieceBouncinessEnabled: !animFeel.pieceBouncinessEnabled });
+                      setAnimReplayKey((k) => k + 1);
+                    }}
+                    className="pb-toggle shrink-0"
+                    data-checked={animFeel.pieceBouncinessEnabled}
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-3">
+                <div className={animFeel.dragSwayEnabled ? '' : 'opacity-45'}>
+                  <div className="mb-1 flex items-center justify-between gap-2">
+                    <label htmlFor="feel-drag-sway" className="text-[12.5px] font-bold text-ink">
+                      Sway Strength
+                    </label>
+                    <span className="font-mono text-[12px] font-bold text-ink tabular-nums">
+                      {animFeel.dragSwayEnabled ? `${animFeel.dragSwayStrength}%` : 'Off'}
+                    </span>
+                  </div>
+                  <input
+                    id="feel-drag-sway"
+                    type="range"
+                    min={0}
+                    max={200}
+                    step={5}
+                    disabled={!animFeel.dragSwayEnabled}
+                    value={animFeel.dragSwayStrength}
+                    onChange={(e) => onUpdate({ dragSwayStrength: Number(e.target.value) })}
+                    className="pb-range w-full"
+                  />
+                </div>
+
+                <div>
+                  <div className="mb-1 flex items-center justify-between gap-2">
+                    <label htmlFor="feel-motion-blur" className="text-[12.5px] font-bold text-ink">
+                      Trail Intensity
+                    </label>
+                    <span className="font-mono text-[12px] font-bold text-ink tabular-nums">
+                      {animFeel.motionBlurStrength}%
+                    </span>
+                  </div>
+                  <input
+                    id="feel-motion-blur"
+                    type="range"
+                    min={0}
+                    max={200}
+                    step={5}
+                    value={animFeel.motionBlurStrength}
+                    onChange={(e) => {
+                      onUpdate({ motionBlurStrength: Number(e.target.value) });
+                    }}
+                    className="pb-range w-full"
+                  />
+                </div>
+
+                <div>
+                  <div className="mb-1 flex items-center justify-between gap-2">
+                    <label htmlFor="feel-capture-scale" className="text-[12.5px] font-bold text-ink">
+                      Capture Scale
+                    </label>
+                    <span className="font-mono text-[12px] font-bold text-ink tabular-nums">
+                      {animFeel.captureScalePct}%
+                    </span>
+                  </div>
+                  <input
+                    id="feel-capture-scale"
+                    type="range"
+                    min={115}
+                    max={220}
+                    step={5}
+                    value={animFeel.captureScalePct}
+                    onChange={(e) => {
+                      onUpdate({ captureScalePct: Number(e.target.value) });
+                    }}
+                    className="pb-range w-full"
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
       </section>
 

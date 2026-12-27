@@ -56,7 +56,8 @@ import { DEFAULT_TIME_CONTROL, TIME_CONTROL_PRESETS, TimeControlIcon, type TimeC
 import { TimeControlPicker } from './TimeControlPicker';
 import { BotStars } from './BotStars';
 import { BrilliantLogo } from './BrilliantLogo';
-import { ChessBoardStage, CHECKMATE_SEQUENCE_TOTAL_MS, findKingSquare, moveSpeedToDurationMs, type BoardKingBadge } from './ChessBoardStage';
+import { ChessBoardStage, CHECKMATE_SEQUENCE_TOTAL_MS, findKingSquare, type BoardKingBadge } from './ChessBoardStage';
+import { resolvePieceAnimationPreset } from '@/lib/piece-animations';
 import { ClassificationBadge } from './ClassificationBadge';
 import { CoachAvatar } from './CoachAvatar';
 import { osTts, resolveCoachGender } from '@/lib/tts-engine';
@@ -1669,7 +1670,8 @@ export function LocalPlayWorkspace({
     return badges;
   }, [snap.status, snap.winner, snap.fen, snap.moves.length, viewPly, viewedFen]);
 
-  const moveAnimMs = moveSpeedToDurationMs(prefs.moveAnimationSpeed);
+  const animCfg = resolvePieceAnimationPreset(prefs);
+  const moveAnimMs = animCfg.enabled ? animCfg.preset.durationMs : 0;
   const showGameOverCard =
     gameOverSummary !== null && resultReady && !resultDismissed && viewPly === null;
   const showGameOverReopen =
@@ -2063,6 +2065,9 @@ export function LocalPlayWorkspace({
                 kingBadges={kingBadges}
                 isCheckmate={snap.status === 'checkmate'}
                 animationDurationMs={moveAnimMs}
+                animationStyle={animCfg.preset.id}
+                animationFeel={animCfg.feel}
+                expressiveAnimations={animCfg.enabled && animCfg.preset.expressive}
                 premovable={isBotPlaying && viewPly === null && snap.status === 'active'}
                 premoveResetKey={premoveResetKey}
                 onPremoveChange={setPremove}
@@ -2425,6 +2430,9 @@ export function LocalPlayWorkspace({
             kingBadges={isBotSelect ? [] : kingBadges}
             isCheckmate={snap.status === 'checkmate'}
             animationDurationMs={moveAnimMs}
+            animationStyle={animCfg.preset.id}
+            animationFeel={animCfg.feel}
+            expressiveAnimations={animCfg.enabled && animCfg.preset.expressive}
             premovable={isBotPlaying && snap.status === 'active'}
             premoveResetKey={premoveResetKey}
             onPremoveChange={setPremove}

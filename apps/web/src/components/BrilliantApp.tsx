@@ -65,7 +65,8 @@ import { usePrefersReducedMotion } from '@/lib/use-reduced-motion';
 import { getKeyMoments, isRetryableClassification } from '@/lib/review-insights';
 import { useDialogFocusTrap } from './GameOverOverlay';
 import { BrilliantLogo } from './BrilliantLogo';
-import { ChessBoardStage, findKingSquare, moveSpeedToDurationMs, type BoardArrow, type BoardKingBadge } from './ChessBoardStage';
+import { ChessBoardStage, findKingSquare, type BoardArrow, type BoardKingBadge } from './ChessBoardStage';
+import { resolvePieceAnimationPreset } from '@/lib/piece-animations';
 import { ClassificationBadge } from './ClassificationBadge';
 import { CoachCard } from './CoachCard';
 import { DesktopBoardShell } from './DesktopBoardShell';
@@ -1735,7 +1736,8 @@ export function BrilliantApp() {
     return [];
   }, [game, reviewing, inVariation, isRetryActive, retrySolvedMove, currentPly, gameMoves.length, boardFen]);
 
-  const moveAnimMs = moveSpeedToDurationMs(prefs.moveAnimationSpeed);
+  const animCfg = resolvePieceAnimationPreset(prefs);
+  const moveAnimMs = animCfg.enabled ? animCfg.preset.durationMs : 0;
 
   // Shared board stage — during Game Review analysis it plays through the moves, then
   // snaps back to the starting position once analysis reaches 100%.
@@ -1755,6 +1757,9 @@ export function BrilliantApp() {
         kingBadges={kingBadges}
         isCheckmate={Boolean(gameMoves[gameMoves.length - 1]?.isCheckmate)}
         animationDurationMs={moveAnimMs}
+        animationStyle={animCfg.preset.id}
+        animationFeel={animCfg.feel}
+        expressiveAnimations={animCfg.enabled && animCfg.preset.expressive}
         arrows={reviewing ? [] : arrows}
         arrowHue={prefs.arrowHue}
         arrowOpacity={prefs.arrowOpacity}

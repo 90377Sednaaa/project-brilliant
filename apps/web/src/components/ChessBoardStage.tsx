@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Chessground } from 'chessground';
 import type { Api } from 'chessground/api';
 import type { Config } from 'chessground/config';
@@ -33,6 +33,12 @@ import {
 
 export { CHECKMATE_SEQUENCE_TOTAL_MS };
 import { usePrefersReducedMotion } from '@/lib/use-reduced-motion';
+import {
+  DEFAULT_ANIMATION_FEEL,
+  PIECE_ANIMATION_PRESETS,
+  type PieceAnimationFeel,
+  type PieceAnimationStyle,
+} from '@/lib/piece-animations';
 
 export type BoardArrow = CustomBoardArrow;
 
@@ -130,6 +136,12 @@ interface ChessBoardStageProps {
   isCheckmate?: boolean;
   /** Piece slide animation duration in ms (0 disables; automatically 0 under prefers-reduced-motion). */
   animationDurationMs?: number;
+  /** Expressive board animations: capture burst, motion blur trail, and drag sway physics. */
+  expressiveAnimations?: boolean;
+  /** Piece animation style preset (Slow, Medium, Fast, Natural, Arcade, Dynamic, Playful). */
+  animationStyle?: PieceAnimationStyle;
+  /** Fine-tuning options for drag sway, bounciness, trail blur, and capture scale. */
+  animationFeel?: PieceAnimationFeel;
   arrows?: CustomBoardArrow[];
   /** Hue (0–359) for the best-move arrow. */
   arrowHue?: number;
@@ -183,13 +195,179 @@ interface PeekDragState {
   snapping: boolean;
 }
 
+interface CaptureBurstState {
+  id: number;
+  square: string;
+  pieceUrl: string;
+  x: number;
+  y: number;
+  size: number;
+  scaleTarget: number;
+  popY: number;
+  haloAlpha: number;
+  impactDelayMs: number;
+}
+
+interface MoveVfxState {
+  id: number;
+  fromCenterX: number;
+  fromCenterY: number;
+  toCenterX: number;
+  toCenterY: number;
+  toX: number;
+  toY: number;
+  lengthPx: number;
+  angleRad: number;
+  size: number;
+  durationMs: number;
+  impactDelayMs: number;
+  puffDelayMs: number;
+  showTrail: boolean;
+  showLandingPuff: boolean;
+  isCapture: boolean;
+}
+
+interface FlightOverlayState {
+  id: number;
+  destSq: string;
+  pieceUrl: string;
+  rotated: boolean;
+  isKnight: boolean;
+  distSquares: number;
+  fromX: number;
+  fromY: number;
+  toX: number;
+  toY: number;
+  size: number;
+  slideMs: number;
+  totalMs: number;
+  dirSign: number;
+  moveFeel: 'natural' | 'arcade' | 'dynamic' | 'playful';
+  bounceOn: boolean;
+  trailMult: number;
+  easing: string;
+}
+
+interface SettleOverlayState {
+  id: number;
+  sq: string;
+  pieceUrl: string;
+  rotated: boolean;
+  x: number;
+  y: number;
+  size: number;
+  moveFeel: 'natural' | 'arcade' | 'dynamic' | 'playful';
+}
+
+const FEN_CODE_MAP: Record<string, string> = {
+  P: 'wP',
+  N: 'wN',
+  B: 'wB',
+  R: 'wR',
+  Q: 'wQ',
+  K: 'wK',
+  p: 'bP',
+  n: 'bN',
+  b: 'bB',
+  r: 'bR',
+  q: 'bQ',
+  k: 'bK',
+};
+
+function parseFenPieces(fen: string): Map<string, string> {
+  const map = new Map<string, string>();
+  const placement = fen.split(' ')[0] ?? '';
+  const ranks = placement.split('/');
+  for (let r = 0; r < ranks.length && r < 8; r++) {
+    const row = ranks[r] ?? '';
+    let col = 0;
+    for (const ch of row) {
+      if (ch >= '1' && ch <= '8') {
+        col += Number(ch);
+      } else {
+        const code = FEN_CODE_MAP[ch];
+        if (code && col < 8) {
+          map.set(`${String.fromCharCode(97 + col)}${8 - r}`, code);
+        }
+        col++;
+      }
+    }
+  }
+  return map;
+}
+
+function squareToTopLeftPx(
+  square: string,
+  orientation: Color,
+  squarePx: number
+): { x: number; y: number } | null {
+  if (square.length < 2 || squarePx <= 0) return null;
+  const file = square.charCodeAt(0) - 97;
+  const rank = Number(square[1]) - 1;
+  if (file < 0 || file > 7 || rank < 0 || rank > 7) return null;
+  const col = orientation === 'white' ? file : 7 - file;
+  const row = orientation === 'white' ? 7 - rank : rank;
+  return { x: col * squarePx, y: row * squarePx };
+}
+
 function findChessgroundPieceEl(boardEl: HTMLElement | null | undefined, key: string): HTMLElement | null {
   if (!boardEl) return null;
   let el = boardEl.firstChild;
   while (el) {
     const htmlEl = el as HTMLElement & { cgKey?: string };
-    if (htmlEl.cgKey === key && htmlEl.tagName === 'PIECE') return htmlEl;
+    if (
+      htmlEl.cgKey === key &&
+      htmlEl.tagName === 'PIECE' &&
+      !htmlEl.classList.contains('fading')
+    ) {
+      return htmlEl;
+    }
     el = el.nextSibling;
+  }
+  return null;
+}
+
+/** Infer (orig, dest) for a single-ply diff when `lastMove` is absent or points to a prior move (e.g. undo/step-back). */
+function inferSingleMoveFromDiff(
+  prev: Map<string, string>,
+  next: Map<string, string>
+): { orig: string; dest: string } | null {
+  const removed: Array<{ sq: string; code: string }> = [];
+  const added: Array<{ sq: string; code: string }> = [];
+  const allKeys = new Set([...prev.keys(), ...next.keys()]);
+  for (const sq of allKeys) {
+    const a = prev.get(sq);
+    const b = next.get(sq);
+    if (a === b) continue;
+    if (a && !b) {
+      removed.push({ sq, code: a });
+    } else if (!a && b) {
+      added.push({ sq, code: b });
+    } else if (a && b) {
+      removed.push({ sq, code: a });
+      added.push({ sq, code: b });
+    }
+  }
+  if (removed.length === 0 || added.length === 0) return null;
+  // Prefer matching piece code (king first for castling).
+  for (const a of added) {
+    if (a.code[1] === 'K') {
+      const m = removed.find((r) => r.code === a.code);
+      if (m) return { orig: m.sq, dest: a.sq };
+    }
+  }
+  for (const a of added) {
+    const m = removed.find((r) => r.code === a.code && !next.has(r.sq));
+    if (m) return { orig: m.sq, dest: a.sq };
+  }
+  for (const a of added) {
+    const m = removed.find((r) => r.code === a.code);
+    if (m) return { orig: m.sq, dest: a.sq };
+  }
+  // Promotion / un-promotion fallback: same color pawn <-> promoted piece
+  for (const a of added) {
+    const m = removed.find((r) => r.code[0] === a.code[0] && !next.has(r.sq));
+    if (m) return { orig: m.sq, dest: a.sq };
   }
   return null;
 }
@@ -238,6 +416,9 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
   kingBadges = [],
   isCheckmate = false,
   animationDurationMs = 170,
+  expressiveAnimations = false,
+  animationStyle,
+  animationFeel,
   arrows = [],
   arrowHue,
   arrowOpacity,
@@ -259,6 +440,25 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
   const boardRectRef = useRef<DOMRect | null>(null);
   const reducedMotion = usePrefersReducedMotion();
   const effectiveAnimMs = reducedMotion ? 0 : Math.max(0, Math.round(animationDurationMs));
+  const resolvedPreset = animationStyle
+    ? PIECE_ANIMATION_PRESETS[animationStyle]
+    : expressiveAnimations
+      ? PIECE_ANIMATION_PRESETS.dynamic
+      : PIECE_ANIMATION_PRESETS.medium;
+  const feel: PieceAnimationFeel = animationFeel ?? DEFAULT_ANIMATION_FEEL;
+  const expressiveActive = Boolean(
+    effectiveAnimMs > 0 && resolvedPreset.expressive && !reducedMotion
+  );
+  const swayActive = Boolean(
+    effectiveAnimMs > 0 &&
+      !reducedMotion &&
+      feel.dragSwayEnabled &&
+      feel.dragSwayStrength > 0
+  );
+  const trailMultiplier = Math.max(0, Math.min(2, feel.motionBlurStrength / 100));
+  const swayStrength = Math.max(0, Math.min(2, feel.dragSwayStrength / 100));
+  const bounceOn = feel.pieceBouncinessEnabled;
+  const captureScaleTarget = Math.max(1.15, Math.min(2.2, feel.captureScalePct / 100));
   const onMoveRef = useRef(onMove);
   onMoveRef.current = onMove;
   const onPremoveChangeRef = useRef(onPremoveChange);
@@ -283,12 +483,194 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
   const annotationDragRef = useRef<AnnotationDrag | null>(null);
   // Whitish target-tile tint under the pointer while dragging or aiming a piece.
   const [dropHoverSquare, setDropHoverSquare] = useState<string | null>(null);
+  const dropHoverRef = useRef<string | null>(null);
+  dropHoverRef.current = dropHoverSquare;
   // Visual-only drag/hold animation for opponent or locked pieces (snaps back on release).
   const [peekDrag, setPeekDrag] = useState<PeekDragState | null>(null);
   const peekDragRef = useRef<PeekDragState | null>(null);
-  const peekElRef = useRef<HTMLImageElement | null>(null);
+  const peekElRef = useRef<HTMLDivElement | null>(null);
+  const peekInnerRef = useRef<HTMLDivElement | null>(null);
   const peekHiddenElRef = useRef<HTMLElement | null>(null);
   const peekSnapTimerRef = useRef<number | null>(null);
+
+  // 2-layer pendulum drag sway overlay (outer translates pointer position, inner rotates/lifts around 50% 18%).
+  const swayPosRef = useRef<HTMLDivElement | null>(null);
+  const swayInnerRef = useRef<HTMLDivElement | null>(null);
+  const swayImgRef = useRef<HTMLImageElement | null>(null);
+
+  // Expressive animations: capture VFX, 2-layer flight overlay, grounded shadow, landing settle, trails, ripples, dust, shake, and drag sway.
+  const [captureBurst, setCaptureBurst] = useState<CaptureBurstState | null>(null);
+  const [moveVfx, setMoveVfx] = useState<MoveVfxState | null>(null);
+  const [flightOverlay, setFlightOverlay] = useState<FlightOverlayState | null>(null);
+  const [settleOverlay, setSettleOverlay] = useState<SettleOverlayState | null>(null);
+  const flightPosRef = useRef<HTMLDivElement | null>(null);
+  const flightInnerRef = useRef<HTMLDivElement | null>(null);
+  const flightShadowRef = useRef<HTMLDivElement | null>(null);
+  const flightEchoRefs = useRef<(HTMLDivElement | null)[]>([]);
+  const flightHiddenElRef = useRef<HTMLElement | null>(null);
+  const flightTimerRef = useRef<number | null>(null);
+  const flightRafRef = useRef<number>(0);
+  const settleInnerRef = useRef<HTMLDivElement | null>(null);
+  const settleHiddenElRef = useRef<HTMLElement | null>(null);
+  const settleRafRef = useRef<number>(0);
+  const draggedOrigSqRef = useRef<string | null>(null);
+  const snapBackTimerRef = useRef<number | null>(null);
+  const [boardShaking, setBoardShaking] = useState(false);
+  const fxSeqRef = useRef(0);
+  const captureTimerRef = useRef<number | null>(null);
+  const shakeTimerRef = useRef<number | null>(null);
+  const trailTimerRef = useRef<number | null>(null);
+  const prevBoardSnapRef = useRef<{
+    fen: string;
+    orientation: Color;
+    pieces: Map<string, string>;
+  } | null>(null);
+  const dragOriginRef = useRef<{ x: number; y: number; movedPx: number; active: boolean }>({
+    x: 0,
+    y: 0,
+    movedPx: 0,
+    active: false,
+  });
+  const lastDragReleaseRef = useRef<{ time: number; destSq: string | null }>({
+    time: 0,
+    destSq: null,
+  });
+  const swayStateRef = useRef<{
+    active: boolean;
+    isPeek: boolean;
+    pointerX: number;
+    pointerY: number;
+    pendingDx: number;
+    pendingDy: number;
+    hasMoved: boolean;
+    vx: number;
+    vy: number;
+    prevVx: number;
+    ax: number;
+    theta: number;
+    omega: number;
+    z: number;
+    zVel: number;
+    liftOffset: number;
+    liftVel: number;
+    squash: number;
+    lastFrameT: number;
+    raf: number;
+  }>({
+    active: false,
+    isPeek: false,
+    pointerX: 0,
+    pointerY: 0,
+    pendingDx: 0,
+    pendingDy: 0,
+    hasMoved: false,
+    vx: 0,
+    vy: 0,
+    prevVx: 0,
+    ax: 0,
+    theta: 0,
+    omega: 0,
+    z: 0,
+    zVel: 0,
+    liftOffset: 0,
+    liftVel: 0,
+    squash: 0,
+    lastFrameT: 0,
+    raf: 0,
+  });
+
+  const clearSettleOverlay = React.useCallback(() => {
+    if (settleRafRef.current) {
+      cancelAnimationFrame(settleRafRef.current);
+      settleRafRef.current = 0;
+    }
+    if (settleHiddenElRef.current) {
+      settleHiddenElRef.current.style.opacity = '';
+      settleHiddenElRef.current = null;
+    }
+    setSettleOverlay(null);
+  }, []);
+
+  const clearFlightOverlay = React.useCallback(() => {
+    if (flightRafRef.current) {
+      cancelAnimationFrame(flightRafRef.current);
+      flightRafRef.current = 0;
+    }
+    if (flightTimerRef.current !== null) {
+      window.clearTimeout(flightTimerRef.current);
+      flightTimerRef.current = null;
+    }
+    if (flightHiddenElRef.current) {
+      flightHiddenElRef.current.style.opacity = '';
+      flightHiddenElRef.current = null;
+    }
+    setFlightOverlay(null);
+  }, []);
+
+  const triggerLandingSettle = React.useCallback(
+    (
+      sq: string,
+      pieceUrl: string,
+      rotated: boolean,
+      x: number,
+      y: number,
+      size: number,
+      moveFeel: 'natural' | 'arcade' | 'dynamic' | 'playful'
+    ) => {
+      if (reducedMotion || effectiveAnimMs <= 0 || !bounceOn) return;
+      clearSettleOverlay();
+      fxSeqRef.current += 1;
+      setSettleOverlay({
+        id: fxSeqRef.current,
+        sq,
+        pieceUrl,
+        rotated,
+        x,
+        y,
+        size,
+        moveFeel,
+      });
+    },
+    [reducedMotion, effectiveAnimMs, bounceOn, clearSettleOverlay]
+  );
+
+  const resetSway = React.useCallback(() => {
+    const s = swayStateRef.current;
+    if (s.raf) {
+      cancelAnimationFrame(s.raf);
+      s.raf = 0;
+    }
+    if (wrapRef.current) {
+      delete wrapRef.current.dataset.swayDragging;
+    }
+    if (swayPosRef.current) {
+      swayPosRef.current.style.display = 'none';
+    }
+    if (swayInnerRef.current) {
+      swayInnerRef.current.style.transform = '';
+      swayInnerRef.current.style.filter = '';
+    }
+    if (peekInnerRef.current && !peekDragRef.current?.snapping) {
+      peekInnerRef.current.style.transform = '';
+      peekInnerRef.current.style.filter = '';
+    }
+    s.active = false;
+    s.isPeek = false;
+    s.pendingDx = 0;
+    s.pendingDy = 0;
+    s.hasMoved = false;
+    s.vx = 0;
+    s.vy = 0;
+    s.prevVx = 0;
+    s.ax = 0;
+    s.theta = 0;
+    s.omega = 0;
+    s.z = 0;
+    s.zVel = 0;
+    s.liftOffset = 0;
+    s.liftVel = 0;
+    s.squash = 0;
+  }, []);
 
   const clearPeekDrag = React.useCallback(() => {
     if (peekSnapTimerRef.current !== null) {
@@ -691,11 +1073,25 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
     const turnColor: Color = fen.split(' ')[1] === 'b' ? 'black' : 'white';
     const destsMap: Map<Key, Key[]> =
       interactive && dests ? (dests as Map<Key, Key[]>) : new Map();
-    // Right-click tiles are native Chessground <square> highlights so they sit
-    // on the exact square geometry underneath pieces (never tinting the piece).
+    // Right-click tiles and the active drop-target tile are native Chessground
+    // <square> highlights so they always sit underneath pieces (even when
+    // cg-container creates a stacking context via `transform`).
     const customSquares = new Map<Key, string>();
     for (const [sq, color] of Object.entries(renderedHighlights)) {
       customSquares.set(sq as Key, HIGHLIGHT_CLASS_MAP[color]);
+    }
+    if (dropHoverRef.current) {
+      const existing = customSquares.get(dropHoverRef.current as Key);
+      customSquares.set(
+        dropHoverRef.current as Key,
+        existing ? `${existing} pb-drop-target` : 'pb-drop-target'
+      );
+    }
+    if (expressiveActive && resolvedPreset.cyanOutlineHighlights && lastMoveFrom && lastMoveTo) {
+      for (const sq of [lastMoveFrom, lastMoveTo]) {
+        const existing = customSquares.get(sq as Key);
+        customSquares.set(sq as Key, existing ? `${existing} pb-arcade-outline` : 'pb-arcade-outline');
+      }
     }
     const config: Config = {
       fen,
@@ -767,6 +1163,33 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
     premoveResetKey,
   ]);
 
+  // Update the drag/aim drop-target square directly inside cg-board without
+  // passing `fen`, so dragging stays uninterrupted and pieces stay on top.
+  useEffect(() => {
+    const api = apiRef.current;
+    if (!api) return;
+    const customSquares = new Map<Key, string>();
+    for (const [sq, color] of Object.entries(renderedHighlights)) {
+      customSquares.set(sq as Key, HIGHLIGHT_CLASS_MAP[color]);
+    }
+    if (dropHoverSquare) {
+      const existing = customSquares.get(dropHoverSquare as Key);
+      customSquares.set(
+        dropHoverSquare as Key,
+        existing ? `${existing} pb-drop-target` : 'pb-drop-target'
+      );
+    }
+    if (expressiveActive && resolvedPreset.cyanOutlineHighlights && lastMoveFrom && lastMoveTo) {
+      for (const sq of [lastMoveFrom, lastMoveTo]) {
+        const existing = customSquares.get(sq as Key);
+        customSquares.set(sq as Key, existing ? `${existing} pb-arcade-outline` : 'pb-arcade-outline');
+      }
+    }
+    api.set({
+      highlight: { lastMove: true, check: true, custom: customSquares },
+    });
+  }, [dropHoverSquare, renderedHighlights, expressiveActive, resolvedPreset.cyanOutlineHighlights, lastMoveFrom, lastMoveTo]);
+
   // Explicit resets (new game, rematch, undo, resign, history view, promotion cancel)
   // discard any armed premove and its pending auto-play timer.
   useEffect(() => {
@@ -806,6 +1229,972 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
 
   useEffect(() => () => clearPeekDrag(), [clearPeekDrag]);
 
+  // Clear expressive animation timers and sway state on unmount or disable.
+  useEffect(() => {
+    if (!swayActive) {
+      resetSway();
+    }
+  }, [swayActive, resetSway]);
+
+  useEffect(() => {
+    if (!expressiveActive) {
+      clearFlightOverlay();
+      clearSettleOverlay();
+      if (shakeTimerRef.current !== null) {
+        window.clearTimeout(shakeTimerRef.current);
+        shakeTimerRef.current = null;
+      }
+      setBoardShaking(false);
+      setCaptureBurst(null);
+      setMoveVfx(null);
+    }
+  }, [expressiveActive, clearFlightOverlay, clearSettleOverlay]);
+
+  useEffect(() => {
+    if (!bounceOn) {
+      clearSettleOverlay();
+    }
+  }, [bounceOn, clearSettleOverlay]);
+
+  useEffect(() => {
+    return () => {
+      resetSway();
+      clearFlightOverlay();
+      clearSettleOverlay();
+      if (captureTimerRef.current !== null) window.clearTimeout(captureTimerRef.current);
+      if (shakeTimerRef.current !== null) window.clearTimeout(shakeTimerRef.current);
+      if (trailTimerRef.current !== null) window.clearTimeout(trailTimerRef.current);
+      if (snapBackTimerRef.current !== null) window.clearTimeout(snapBackTimerRef.current);
+    };
+  }, [resetSway, clearFlightOverlay, clearSettleOverlay]);
+
+  // Exact base-anchored (50% 88%) Piece Bounciness landing settle (natural / arcade / dynamic / playful).
+  // Runs on a 2-layer overlay so Chessground's <piece> never has scale/rotate applied directly.
+  useLayoutEffect(() => {
+    if (!settleOverlay) return;
+    const innerEl = settleInnerRef.current;
+    if (!innerEl) return;
+
+    const boardEl = apiRef.current?.state.dom.elements.board;
+    const hiddenEl = findChessgroundPieceEl(boardEl, settleOverlay.sq);
+    if (hiddenEl) {
+      hiddenEl.style.opacity = '0';
+      settleHiddenElRef.current = hiddenEl;
+    }
+
+    const durationMs =
+      settleOverlay.moveFeel === 'playful'
+        ? 200
+        : settleOverlay.moveFeel === 'dynamic'
+          ? 160
+          : 130;
+    const curId = settleOverlay.id;
+    const startTs = performance.now();
+
+    const tickSettle = (now: number) => {
+      const elapsed = now - startTs;
+      if (elapsed >= durationMs) {
+        innerEl.style.transform = '';
+        if (settleHiddenElRef.current) {
+          settleHiddenElRef.current.style.opacity = '';
+          settleHiddenElRef.current = null;
+        }
+        settleRafRef.current = 0;
+        setSettleOverlay((cur) => (cur && cur.id === curId ? null : cur));
+        return;
+      }
+
+      const u = elapsed / durationMs;
+      const decay = Math.exp(-u * 4.5);
+      if (settleOverlay.moveFeel === 'playful') {
+        const wob = Math.sin(u * Math.PI * 3.5) * decay * 6.5;
+        const sqw = Math.sin(u * Math.PI * 2) * decay * 0.065;
+        innerEl.style.transform = `rotate(${wob.toFixed(2)}deg) scale(${(1 + sqw).toFixed(4)}, ${(1 - sqw).toFixed(4)})`;
+      } else if (settleOverlay.moveFeel === 'dynamic') {
+        const wob = Math.sin(u * Math.PI * 2.5) * decay * 3.8;
+        const sqw = Math.sin(u * Math.PI * 2) * decay * 0.04;
+        innerEl.style.transform = `rotate(${wob.toFixed(2)}deg) scale(${(1 + sqw).toFixed(4)}, ${(1 - sqw).toFixed(4)})`;
+      } else if (settleOverlay.moveFeel === 'arcade') {
+        const pop = Math.sin(u * Math.PI) * 0.08;
+        innerEl.style.transform = `scale(${(1 + pop).toFixed(4)}, ${(1 + pop).toFixed(4)})`;
+      } else {
+        const sqw = Math.sin(u * Math.PI) * 0.035;
+        innerEl.style.transform = `scale(${(1 + sqw).toFixed(4)}, ${(1 - sqw).toFixed(4)})`;
+      }
+
+      settleRafRef.current = requestAnimationFrame(tickSettle);
+    };
+
+    settleRafRef.current = requestAnimationFrame(tickSettle);
+
+    return () => {
+      if (settleRafRef.current) {
+        cancelAnimationFrame(settleRafRef.current);
+        settleRafRef.current = 0;
+      }
+      if (settleHiddenElRef.current) {
+        settleHiddenElRef.current.style.opacity = '';
+        settleHiddenElRef.current = null;
+      }
+    };
+  }, [settleOverlay]);
+
+  // Run 2-layer flight animation:
+  // - Natural: exact parabolic lift arc z(t), grounded elliptical contact shadow, subtle directional lean, soft echoes, and base-anchored wooden settle.
+  // - Arcade / Dynamic / Playful: crisp 2-layer flight + directional motion-blur echoes + base-anchored landing settle when Piece Bounciness is enabled.
+  useLayoutEffect(() => {
+    if (!flightOverlay) return;
+    const posEl = flightPosRef.current;
+    const innerEl = flightInnerRef.current;
+    if (!posEl || !innerEl) return;
+
+    const boardEl = apiRef.current?.state.dom.elements.board;
+    const hiddenEl = findChessgroundPieceEl(boardEl, flightOverlay.destSq);
+    if (hiddenEl) {
+      hiddenEl.style.opacity = '0';
+      flightHiddenElRef.current = hiddenEl;
+    }
+
+    const curId = flightOverlay.id;
+
+    if (flightOverlay.moveFeel === 'natural') {
+      const easeInOutCubic = (t: number) =>
+        t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      const dx = flightOverlay.toX - flightOverlay.fromX;
+      const dy = flightOverlay.toY - flightOverlay.fromY;
+      const sq = Math.max(1, flightOverlay.size);
+      const isKnight = flightOverlay.isKnight;
+      const knightArc = isKnight ? 0.36 : 0;
+      const slideArc = !isKnight
+        ? flightOverlay.bounceOn
+          ? 0.11
+          : 0.11 * 0.25
+        : 0;
+      const distBoost = Math.max(0.72, Math.min(1.35, flightOverlay.distSquares / 3));
+      const peakLift =
+        ((flightOverlay.bounceOn ? 0.13 : 0.13 * 0.35) + knightArc + slideArc) *
+        (isKnight ? 1 : distBoost);
+      const durationMs = Math.max(40, flightOverlay.totalMs);
+      const durationSec = durationMs / 1000;
+      const startTs = performance.now();
+
+      const sampleAt = (rawT: number) => {
+        const s = Math.max(0, Math.min(1, rawT));
+        const eased = easeInOutCubic(s);
+        const x = flightOverlay.fromX + dx * eased;
+        const y = flightOverlay.fromY + dy * eased;
+        const z = s > 0 && s < 1 ? Math.sin(s * Math.PI) * peakLift : 0;
+        return { x, y, z };
+      };
+
+      const tickNatural = (now: number) => {
+        const t = Math.max(0, Math.min(1, (now - startTs) / durationMs));
+        const eps = 0.008;
+        const curr = sampleAt(t);
+        const prev = sampleAt(Math.max(0, t - eps));
+        const next = sampleAt(Math.min(1, t + eps));
+
+        const spanSec = (Math.min(1, t + eps) - Math.max(0, t - eps)) * durationSec;
+        const vx = spanSec > 0 ? (next.x - prev.x) / spanSec : 0;
+        const vy = spanSec > 0 ? (next.y - next.z * sq - (prev.y - prev.z * sq)) / spanSec : 0;
+        const speedPx = Math.hypot(vx, vy);
+        const rotRad = Math.max(-1, Math.min(1, vx / sq / 18)) * 0.04;
+        const rotDeg = rotRad * (180 / Math.PI);
+
+        const headX = curr.x;
+        const headY = curr.y - curr.z * sq;
+        posEl.style.transform = `translate3d(${headX.toFixed(2)}px, ${headY.toFixed(2)}px, 0)`;
+        innerEl.style.transform = `rotate(${rotDeg.toFixed(2)}deg)`;
+
+        // Grounded elliptical contact shadow on the board plane
+        const shEl = flightShadowRef.current;
+        if (shEl) {
+          if (curr.z > 0.002) {
+            const liftRatio = Math.max(0, Math.min(1, curr.z / 0.45));
+            const sx = curr.x + sq * 0.5;
+            const sy = curr.y + sq * 0.5 + sq * (0.3 + liftRatio * 0.2);
+            const rx = sq * (0.28 + liftRatio * 0.14);
+            const ry = sq * (0.1 + liftRatio * 0.14 * 0.45);
+            const alpha = 0.26 * (1 - liftRatio * 0.35);
+            shEl.style.display = 'block';
+            shEl.style.width = `${(rx * 2).toFixed(2)}px`;
+            shEl.style.height = `${(ry * 2).toFixed(2)}px`;
+            shEl.style.transform = `translate3d(${(sx - rx).toFixed(2)}px, ${(sy - ry).toFixed(2)}px, 0)`;
+            shEl.style.backgroundColor = `rgba(12, 14, 10, ${alpha.toFixed(3)})`;
+          } else {
+            shEl.style.display = 'none';
+          }
+        }
+
+        // Subtle directional motion-blur echoes along -v̂
+        const echoEls = flightEchoRefs.current;
+        if (flightOverlay.trailMult > 0.01 && speedPx >= 120) {
+          const effStrength = 0.55 * flightOverlay.trailMult;
+          const echoCount = Math.max(
+            1,
+            Math.min(echoEls.length, Math.round(3 * Math.min(1.35, flightOverlay.trailMult)))
+          );
+          const invSpd = 1 / speedPx;
+          const dirX = -vx * invSpd;
+          const dirY = -vy * invSpd;
+          const trailPx = Math.max(
+            4,
+            Math.min(sq * 1.15, (speedPx / 55) * 0.42 * effStrength * 2.4)
+          );
+          for (let i = 0; i < echoEls.length; i++) {
+            const eEl = echoEls[i];
+            if (!eEl) continue;
+            if (i >= echoCount) {
+              eEl.style.opacity = '0';
+              continue;
+            }
+            const frac = (i + 1) / (echoCount + 1);
+            const alpha = Math.max(
+              0,
+              Math.min(0.42, Math.pow(1 - frac, 1.45) * 0.36 * effStrength)
+            );
+            if (alpha < 0.02) {
+              eEl.style.opacity = '0';
+              continue;
+            }
+            eEl.style.opacity = alpha.toFixed(3);
+            eEl.style.transform = `translate3d(${(headX + dirX * trailPx * frac).toFixed(2)}px, ${(headY + dirY * trailPx * frac).toFixed(2)}px, 0) rotate(${rotDeg.toFixed(2)}deg)`;
+          }
+        } else {
+          for (let i = 0; i < echoEls.length; i++) {
+            const eEl = echoEls[i];
+            if (eEl) eEl.style.opacity = '0';
+          }
+        }
+
+        if (t >= 1) {
+          flightRafRef.current = 0;
+          if (flightHiddenElRef.current) {
+            flightHiddenElRef.current.style.opacity = '';
+            flightHiddenElRef.current = null;
+          }
+          setFlightOverlay((cur) => (cur && cur.id === curId ? null : cur));
+          if (flightOverlay.bounceOn) {
+            triggerLandingSettle(
+              flightOverlay.destSq,
+              flightOverlay.pieceUrl,
+              flightOverlay.rotated,
+              flightOverlay.toX,
+              flightOverlay.toY,
+              flightOverlay.size,
+              'natural'
+            );
+          }
+          return;
+        }
+
+        flightRafRef.current = requestAnimationFrame(tickNatural);
+      };
+
+      flightRafRef.current = requestAnimationFrame(tickNatural);
+
+      return () => {
+        if (flightRafRef.current) {
+          cancelAnimationFrame(flightRafRef.current);
+          flightRafRef.current = 0;
+        }
+        if (flightHiddenElRef.current) {
+          flightHiddenElRef.current.style.opacity = '';
+          flightHiddenElRef.current = null;
+        }
+      };
+    }
+
+    if (typeof posEl.animate !== 'function') return;
+
+    const posAnim = posEl.animate(
+      [
+        { transform: `translate3d(${flightOverlay.fromX}px, ${flightOverlay.fromY}px, 0)` },
+        { transform: `translate3d(${flightOverlay.toX}px, ${flightOverlay.toY}px, 0)` },
+      ],
+      {
+        duration: flightOverlay.slideMs,
+        easing: 'ease-in-out',
+        fill: 'forwards',
+      }
+    );
+
+    const { moveFeel, bounceOn: flightBounce, dirSign, totalMs, easing } = flightOverlay;
+    let innerKeyframes: Keyframe[];
+    if (moveFeel === 'playful') {
+      innerKeyframes = flightBounce
+        ? [
+            { transform: 'scale(1)', filter: 'drop-shadow(0 0 0 rgba(0,0,0,0))', offset: 0 },
+            { transform: 'scale(1.46)', filter: 'drop-shadow(0 14px 12px rgba(0,0,0,0.34))', offset: 0.22 },
+            { transform: 'scale(0.88)', filter: 'drop-shadow(0 2px 3px rgba(0,0,0,0.2))', offset: 0.38 },
+            { transform: 'scale(1.12)', filter: 'drop-shadow(0 4px 5px rgba(0,0,0,0.12))', offset: 0.56 },
+            { transform: 'scale(0.98)', filter: 'drop-shadow(0 1px 2px rgba(0,0,0,0.06))', offset: 0.78 },
+            { transform: 'scale(1)', filter: 'drop-shadow(0 0 0 rgba(0,0,0,0))', offset: 1 },
+          ]
+        : [
+            { transform: 'scale(1)', filter: 'drop-shadow(0 0 0 rgba(0,0,0,0))', offset: 0 },
+            { transform: 'scale(1.18)', filter: 'drop-shadow(0 12px 10px rgba(0,0,0,0.34))', offset: 0.48 },
+            { transform: 'scale(1)', filter: 'drop-shadow(0 0 0 rgba(0,0,0,0))', offset: 1 },
+          ];
+    } else if (moveFeel === 'dynamic') {
+      innerKeyframes = [
+        { transform: 'rotate(0deg) scale(1)', filter: 'drop-shadow(0 0 0 rgba(0,0,0,0))', offset: 0 },
+        { transform: `rotate(${dirSign * 7.25}deg) scale(1.1)`, filter: 'drop-shadow(0 6px 8px rgba(0,0,0,0.28))', offset: 0.5 },
+        { transform: 'rotate(0deg) scale(1)', filter: 'drop-shadow(0 0 0 rgba(0,0,0,0))', offset: 1 },
+      ];
+    } else {
+      innerKeyframes = [
+        { transform: 'scale(1)', filter: 'drop-shadow(0 0 0 rgba(34,211,238,0))', offset: 0 },
+        { transform: 'scale(1.1)', filter: 'drop-shadow(0 0 10px rgba(34,211,238,0.55))', offset: 0.5 },
+        { transform: 'scale(1)', filter: 'drop-shadow(0 0 0 rgba(34,211,238,0))', offset: 1 },
+      ];
+    }
+
+    const innerAnim = innerEl.animate(innerKeyframes, {
+      duration: totalMs,
+      easing,
+      fill: 'forwards',
+    });
+
+    // Directional motion-blur ghost echoes along -v̂ for Arcade / Dynamic / Playful slides
+    const echoEls = flightEchoRefs.current;
+    if (flightOverlay.trailMult > 0.01 && flightOverlay.slideMs > 0) {
+      const dx = flightOverlay.toX - flightOverlay.fromX;
+      const dy = flightOverlay.toY - flightOverlay.fromY;
+      const dist = Math.hypot(dx, dy);
+      const sq = Math.max(1, flightOverlay.size);
+      const baseStrength = moveFeel === 'dynamic' ? 1.0 : moveFeel === 'arcade' ? 0.85 : 0.7;
+      const effStrength = baseStrength * flightOverlay.trailMult;
+      const echoCount = Math.max(
+        1,
+        Math.min(echoEls.length, Math.round(3.2 * Math.min(1.3, flightOverlay.trailMult)))
+      );
+      const dirX = dist > 1 ? -dx / dist : 0;
+      const dirY = dist > 1 ? -dy / dist : 0;
+      const maxLagPx = Math.min(sq * 1.15, dist * 0.42) * Math.min(1.4, flightOverlay.trailMult);
+      const startTs = performance.now();
+      const slideDur = Math.max(40, flightOverlay.slideMs);
+      const easeInOut = (u: number) => (u < 0.5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2);
+
+      const tickEchoes = (now: number) => {
+        const u = Math.max(0, Math.min(1, (now - startTs) / slideDur));
+        const p = easeInOut(u);
+        const speedEnv = Math.sin(u * Math.PI);
+        const hx = flightOverlay.fromX + dx * p;
+        const hy = flightOverlay.fromY + dy * p;
+        const rotDeg = moveFeel === 'dynamic' ? dirSign * 7.25 * speedEnv : 0;
+        for (let i = 0; i < echoEls.length; i++) {
+          const eEl = echoEls[i];
+          if (!eEl) continue;
+          if (i >= echoCount || u >= 1 || speedEnv < 0.06) {
+            eEl.style.opacity = '0';
+            continue;
+          }
+          const frac = (i + 1) / (echoCount + 1);
+          const alpha = Math.max(
+            0,
+            Math.min(0.46, Math.pow(1 - frac, 1.35) * 0.34 * effStrength * speedEnv)
+          );
+          eEl.style.opacity = alpha.toFixed(3);
+          eEl.style.transform = `translate3d(${(hx + dirX * maxLagPx * frac * speedEnv).toFixed(2)}px, ${(hy + dirY * maxLagPx * frac * speedEnv).toFixed(2)}px, 0) rotate(${rotDeg.toFixed(2)}deg)`;
+        }
+        if (u < 1) {
+          flightRafRef.current = requestAnimationFrame(tickEchoes);
+        } else {
+          flightRafRef.current = 0;
+        }
+      };
+      flightRafRef.current = requestAnimationFrame(tickEchoes);
+    }
+
+    flightTimerRef.current = window.setTimeout(() => {
+      if (flightRafRef.current) {
+        cancelAnimationFrame(flightRafRef.current);
+        flightRafRef.current = 0;
+      }
+      if (flightHiddenElRef.current) {
+        flightHiddenElRef.current.style.opacity = '';
+        flightHiddenElRef.current = null;
+      }
+      setFlightOverlay((cur) => (cur && cur.id === curId ? null : cur));
+      flightTimerRef.current = null;
+      if (flightBounce && (moveFeel === 'arcade' || moveFeel === 'dynamic')) {
+        triggerLandingSettle(
+          flightOverlay.destSq,
+          flightOverlay.pieceUrl,
+          flightOverlay.rotated,
+          flightOverlay.toX,
+          flightOverlay.toY,
+          flightOverlay.size,
+          moveFeel
+        );
+      }
+    }, totalMs + 8);
+
+    return () => {
+      posAnim.cancel();
+      innerAnim.cancel();
+      if (flightRafRef.current) {
+        cancelAnimationFrame(flightRafRef.current);
+        flightRafRef.current = 0;
+      }
+      if (flightTimerRef.current !== null) {
+        window.clearTimeout(flightTimerRef.current);
+        flightTimerRef.current = null;
+      }
+      if (flightHiddenElRef.current) {
+        flightHiddenElRef.current.style.opacity = '';
+        flightHiddenElRef.current = null;
+      }
+    };
+  }, [flightOverlay, triggerLandingSettle]);
+
+  // Detect single-ply moves & captures for expressive capture burst + motion blur trail.
+  useEffect(() => {
+    const nextPieces = parseFenPieces(fen);
+    const prev = prevBoardSnapRef.current;
+    prevBoardSnapRef.current = { fen, orientation, pieces: nextPieces };
+
+    if (!prev || prev.fen === fen || prev.orientation !== orientation) {
+      if (prev && prev.orientation !== orientation) {
+        clearFlightOverlay();
+        clearSettleOverlay();
+      }
+      return;
+    }
+    if (snapBackTimerRef.current !== null) {
+      window.clearTimeout(snapBackTimerRef.current);
+      snapBackTimerRef.current = null;
+    }
+    draggedOrigSqRef.current = null;
+
+    if (!expressiveActive || !boardBox || boardBox.width <= 0) {
+      lastDragReleaseRef.current = { time: 0, destSq: null };
+      return;
+    }
+
+    const countDelta = nextPieces.size - prev.pieces.size;
+    // Guard against multi-ply jumps or loading a brand new game.
+    let changedCount = 0;
+    const allKeys = new Set([...prev.pieces.keys(), ...nextPieces.keys()]);
+    for (const k of allKeys) {
+      if (prev.pieces.get(k) !== nextPieces.get(k)) changedCount++;
+    }
+    if (changedCount === 0 || changedCount > 4) {
+      lastDragReleaseRef.current = { time: 0, destSq: null };
+      return;
+    }
+
+    // Resolve actual (orig, dest): prefer lastMove when it matches the piece diff,
+    // otherwise infer from the diff (handles stepping backward in review & undo!).
+    let moveOrig: string | null = null;
+    let moveDest: string | null = null;
+    if (
+      lastMoveFrom &&
+      lastMoveTo &&
+      prev.pieces.get(lastMoveFrom) &&
+      nextPieces.get(lastMoveTo) &&
+      !nextPieces.has(lastMoveFrom)
+    ) {
+      moveOrig = lastMoveFrom;
+      moveDest = lastMoveTo;
+    } else {
+      const inferred = inferSingleMoveFromDiff(prev.pieces, nextPieces);
+      if (inferred) {
+        moveOrig = inferred.orig;
+        moveDest = inferred.dest;
+      }
+    }
+    if (!moveOrig || !moveDest) {
+      lastDragReleaseRef.current = { time: 0, destSq: null };
+      return;
+    }
+
+    const dragRel = lastDragReleaseRef.current;
+    const wasDragged =
+      dragRel.time > 0 &&
+      performance.now() - dragRel.time < 220 &&
+      (!dragRel.destSq || dragRel.destSq === moveDest);
+    lastDragReleaseRef.current = { time: 0, destSq: null };
+
+    const sqPx = boardBox.width / 8;
+    const prevPieceAtOrig = prev.pieces.get(moveOrig);
+    const nextPieceAtDest = nextPieces.get(moveDest);
+    const prevPieceAtDest = prev.pieces.get(moveDest);
+    if (!prevPieceAtOrig || !nextPieceAtDest) return;
+
+    const fromPos = squareToTopLeftPx(moveOrig, orientation, sqPx);
+    const toPos = squareToTopLeftPx(moveDest, orientation, sqPx);
+    if (!fromPos || !toPos) return;
+
+    const vx = toPos.x - fromPos.x;
+    const vy = toPos.y - fromPos.y;
+    const lengthPx = Math.hypot(vx, vy);
+    const distSquares = lengthPx / Math.max(1, sqPx);
+    const isKnight = prevPieceAtOrig[1] === 'N';
+    const dirSign = Math.abs(vx) > 2 ? (vx > 0 ? 1 : -1) : 1;
+    const moveFeel = resolvedPreset.moveFeel;
+    const movedColor = nextPieceAtDest[0] === 'w' ? 'white' : 'black';
+    const rotated = Boolean(
+      tabletopMirrored &&
+        ((orientation === 'white' && movedColor === 'black') ||
+          (orientation === 'black' && movedColor === 'white'))
+    );
+    const movedPieceUrl = getPieceAssetUrl(pieceSetId, nextPieceAtDest);
+    const naturalFlightMs = Math.round(
+      effectiveAnimMs * (1 + resolvedPreset.distanceScale * Math.max(0, distSquares - 1))
+    );
+
+    // 1. Capture burst (normal capture or en passant)
+    let capturedSquare: string | null = null;
+    let capturedCode: string | null = null;
+    if (
+      countDelta === -1 &&
+      prevPieceAtDest &&
+      prevPieceAtDest[0] !== prevPieceAtOrig[0]
+    ) {
+      capturedSquare = moveDest;
+      capturedCode = prevPieceAtDest;
+    } else if (countDelta === -1 && prevPieceAtOrig[1] === 'P') {
+      const epSq = `${moveDest[0]}${moveOrig[1]}`;
+      const epPrev = prev.pieces.get(epSq);
+      if (epPrev && epPrev[0] !== prevPieceAtOrig[0] && !nextPieces.has(epSq)) {
+        capturedSquare = epSq;
+        capturedCode = epPrev;
+      }
+    }
+
+    const capMode = resolvedPreset.captureMode;
+    const isCapture = Boolean(capturedSquare && capturedCode);
+    const impactDelayMs =
+      wasDragged || effectiveAnimMs <= 0
+        ? 0
+        : moveFeel === 'natural'
+          ? Math.round(naturalFlightMs * 0.82)
+          : moveFeel === 'playful'
+            ? 148
+            : Math.round(effectiveAnimMs * 0.72);
+    const puffDelayMs =
+      wasDragged || effectiveAnimMs <= 0
+        ? 0
+        : moveFeel === 'natural'
+          ? naturalFlightMs
+          : effectiveAnimMs;
+
+    if (isCapture && capturedSquare && capturedCode && capMode !== 'fade') {
+      const capPos = squareToTopLeftPx(capturedSquare, orientation, sqPx);
+      if (capPos) {
+        const popY = bounceOn ? -sqPx * resolvedPreset.capturePopPct : 0;
+        fxSeqRef.current += 1;
+        const id = fxSeqRef.current;
+        if (captureTimerRef.current !== null) window.clearTimeout(captureTimerRef.current);
+        setCaptureBurst({
+          id,
+          square: capturedSquare,
+          pieceUrl: getPieceAssetUrl(pieceSetId, capturedCode),
+          x: capPos.x,
+          y: capPos.y,
+          size: sqPx,
+          scaleTarget: captureScaleTarget,
+          popY,
+          haloAlpha: resolvedPreset.captureHaloAlpha,
+          impactDelayMs,
+        });
+        captureTimerRef.current = window.setTimeout(() => {
+          setCaptureBurst((cur) => (cur && cur.id === id ? null : cur));
+          captureTimerRef.current = null;
+        }, impactDelayMs + 280);
+      }
+    }
+
+    // Playful whole-board micro-shake on captures
+    if (isCapture && resolvedPreset.hasBoardShake && bounceOn) {
+      if (shakeTimerRef.current !== null) window.clearTimeout(shakeTimerRef.current);
+      shakeTimerRef.current = window.setTimeout(() => {
+        setBoardShaking(true);
+        shakeTimerRef.current = window.setTimeout(() => {
+          setBoardShaking(false);
+          shakeTimerRef.current = null;
+        }, 185);
+      }, impactDelayMs);
+    }
+
+    // 2. Flight curve on click/auto moves, OR immediate base-anchored Piece Bounciness settle on drag drop
+    if (wasDragged && effectiveAnimMs > 0 && moveFeel !== 'plain') {
+      clearFlightOverlay();
+      if (bounceOn) {
+        triggerLandingSettle(
+          moveDest,
+          movedPieceUrl,
+          rotated,
+          toPos.x,
+          toPos.y,
+          sqPx,
+          moveFeel
+        );
+      }
+    } else if (!wasDragged && effectiveAnimMs > 0 && moveFeel !== 'plain') {
+      clearFlightOverlay();
+      clearSettleOverlay();
+      fxSeqRef.current += 1;
+      const totalMs =
+        moveFeel === 'natural'
+          ? naturalFlightMs
+          : moveFeel === 'playful'
+            ? bounceOn
+              ? 520
+              : 210
+            : effectiveAnimMs;
+      setFlightOverlay({
+        id: fxSeqRef.current,
+        destSq: moveDest,
+        pieceUrl: movedPieceUrl,
+        rotated,
+        isKnight,
+        distSquares,
+        fromX: fromPos.x,
+        fromY: fromPos.y,
+        toX: toPos.x,
+        toY: toPos.y,
+        size: sqPx,
+        slideMs: moveFeel === 'natural' ? naturalFlightMs : effectiveAnimMs,
+        totalMs,
+        dirSign,
+        moveFeel,
+        bounceOn,
+        trailMult: trailMultiplier,
+        easing: resolvedPreset.previewEasing,
+      });
+    }
+
+    // 3. Tapered ribbon trail, landing dust ring, ripple, square pop, and landing dust VFX
+    const hasTrail =
+      !wasDragged &&
+      effectiveAnimMs > 0 &&
+      resolvedPreset.trailMode !== 'none' &&
+      trailMultiplier > 0.01 &&
+      lengthPx >= sqPx * 0.9;
+    const showLandingPuff = Boolean(effectiveAnimMs > 0 && resolvedPreset.hasLandingPuff);
+    const hasOverlayVfx =
+      hasTrail ||
+      showLandingPuff ||
+      resolvedPreset.rippleMode !== 'none' ||
+      resolvedPreset.hasSquarePop ||
+      resolvedPreset.hasLandingDust ||
+      (isCapture && resolvedPreset.captureMode === 'arcade');
+    if (hasOverlayVfx) {
+      fxSeqRef.current += 1;
+      const id = fxSeqRef.current;
+      if (trailTimerRef.current !== null) window.clearTimeout(trailTimerRef.current);
+      setMoveVfx({
+        id,
+        fromCenterX: fromPos.x + sqPx / 2,
+        fromCenterY: fromPos.y + sqPx / 2,
+        toCenterX: toPos.x + sqPx / 2,
+        toCenterY: toPos.y + sqPx / 2,
+        toX: toPos.x,
+        toY: toPos.y,
+        lengthPx,
+        angleRad: Math.atan2(vy, vx),
+        size: sqPx,
+        durationMs: moveFeel === 'natural' ? naturalFlightMs : effectiveAnimMs,
+        impactDelayMs,
+        puffDelayMs,
+        showTrail: hasTrail,
+        showLandingPuff,
+        isCapture,
+      });
+      trailTimerRef.current = window.setTimeout(() => {
+        setMoveVfx((cur) => (cur && cur.id === id ? null : cur));
+        trailTimerRef.current = null;
+      }, Math.max(effectiveAnimMs, puffDelayMs) + impactDelayMs + 480);
+    }
+  }, [fen, orientation, lastMoveFrom, lastMoveTo, pieceSetId, expressiveActive, effectiveAnimMs, boardBox, resolvedPreset, bounceOn, trailMultiplier, captureScaleTarget, tabletopMirrored, clearFlightOverlay, clearSettleOverlay, triggerLandingSettle]);
+
+  // Exact ChessSwayPhysics pendulum drag-sway (outer translates pointer position,
+  // inner rotates/lifts/scales around 50% 18% — ZERO orbit drift on any square).
+  // Also tracks manual drag drops even when sway is disabled so dragged drops
+  // never replay a click-move flight overlay.
+  useEffect(() => {
+    if (!swayActive && !expressiveActive) return;
+
+    const MAX_TILT_DEG = 35;
+    const STIFFNESS = 220;
+    const DAMPING = 10.5;
+    const VEL_TAU = 0.02;
+    const ACCEL_TAU = 0.03;
+    const LIFT_SCALE = 1.15;
+
+    const syncCgDragTarget = (clientX: number, clientY: number): boolean => {
+      if (!swayActive) return false;
+      const api = apiRef.current;
+      const cur = api?.state.draggable.current;
+      const rect = boardRectRef.current ?? refreshBoardRect();
+      const posEl = swayPosRef.current;
+      const imgEl = swayImgRef.current;
+      if (!cur || !cur.started || !rect || rect.width <= 0 || !posEl || !imgEl) {
+        return false;
+      }
+      const sq = rect.width / 8;
+      const piece = cur.piece;
+      const code = `${piece.color === 'white' ? 'w' : 'b'}${ROLE_TO_PIECE_CODE[piece.role] ?? 'P'}`;
+      const url = getPieceAssetUrl(pieceSetId, code);
+      if (imgEl.dataset.code !== `${pieceSetId}:${code}`) {
+        imgEl.src = url;
+        imgEl.dataset.code = `${pieceSetId}:${code}`;
+      }
+      const rotated = Boolean(
+        tabletopMirrored &&
+          ((orientation === 'white' && piece.color === 'black') ||
+            (orientation === 'black' && piece.color === 'white'))
+      );
+      imgEl.style.transform = rotated ? 'rotate(180deg)' : '';
+      const px = (cur.pos ? cur.pos[0] : clientX) - rect.left - sq / 2;
+      const py = (cur.pos ? cur.pos[1] : clientY) - rect.top - sq / 2;
+      posEl.style.width = `${sq}px`;
+      posEl.style.height = `${sq}px`;
+      posEl.style.transform = `translate3d(${px.toFixed(2)}px, ${py.toFixed(2)}px, 0)`;
+      posEl.style.display = 'block';
+      if (wrapRef.current) wrapRef.current.dataset.swayDragging = 'true';
+      return true;
+    };
+
+    const tickSway = (now: number) => {
+      const s = swayStateRef.current;
+      const dt = Math.min(0.05, Math.max(0.001, (now - s.lastFrameT) / 1000));
+      s.lastFrameT = now;
+
+      const isPeekActive = Boolean(peekDragRef.current && !peekDragRef.current.snapping && peekInnerRef.current);
+      const isCgActive = !isPeekActive && syncCgDragTarget(s.pointerX, s.pointerY);
+
+      if (!isCgActive && !isPeekActive) {
+        resetSway();
+        return;
+      }
+      s.isPeek = isPeekActive;
+      const innerEl = isPeekActive ? peekInnerRef.current : swayInnerRef.current;
+      if (!innerEl) {
+        resetSway();
+        return;
+      }
+
+      let rawVx = 0;
+      let rawVy = 0;
+      if (s.hasMoved) {
+        rawVx = Math.max(-3500, Math.min(3500, s.pendingDx / dt));
+        rawVy = Math.max(-3500, Math.min(3500, s.pendingDy / dt));
+        s.pendingDx = 0;
+        s.pendingDy = 0;
+        s.hasMoved = false;
+      }
+
+      const vAlpha = 1 - Math.exp(-dt / VEL_TAU);
+      s.prevVx = s.vx;
+      s.vx += (rawVx - s.vx) * vAlpha;
+      s.vy += (rawVy - s.vy) * vAlpha;
+
+      const rawAx = Math.max(-18000, Math.min(18000, (s.vx - s.prevVx) / dt));
+      const aAlpha = 1 - Math.exp(-dt / ACCEL_TAU);
+      s.ax += (rawAx - s.ax) * aAlpha;
+
+      if (Math.abs(s.vx) < 0.5 && !s.hasMoved) s.vx = 0;
+      if (Math.abs(s.vy) < 0.5 && !s.hasMoved) s.vy = 0;
+      if (Math.abs(s.ax) < 5 && s.vx === 0) s.ax = 0;
+
+      const velocityScale = 420 / Math.max(0.05, swayStrength);
+      const targetDeg =
+        MAX_TILT_DEG * Math.tanh((s.vx * 0.85 + s.ax * 0.025) / velocityScale);
+      const targetRad = targetDeg * (Math.PI / 180);
+
+      const steps = Math.max(1, Math.ceil(dt * 120));
+      const h = dt / steps;
+      const liftTarget = Math.max(-8, Math.min(8, -s.vy * 0.008));
+      const squashTarget = Math.max(0, Math.min(0.055, Math.abs(s.vy) / 1800));
+
+      for (let i = 0; i < steps; i++) {
+        const alpha = STIFFNESS * (targetRad - s.theta) - DAMPING * s.omega;
+        s.omega += alpha * h;
+        s.theta += s.omega * h;
+
+        const zAcc = 280 * (1 - s.z) - 24 * s.zVel;
+        s.zVel += zAcc * h;
+        s.z = Math.max(0, Math.min(1.08, s.z + s.zVel * h));
+
+        const liftAcc = 180 * (liftTarget - s.liftOffset) - 16 * s.liftVel;
+        s.liftVel += liftAcc * h;
+        s.liftOffset += s.liftVel * h;
+      }
+
+      const sqAlpha = 1 - Math.exp(-dt / 0.05);
+      s.squash += (squashTarget - s.squash) * sqAlpha;
+
+      const tiltDeg = s.theta * (180 / Math.PI);
+      const curScale = 1 + (LIFT_SCALE - 1) * s.z;
+      const sx = curScale * (1 - s.squash * 0.55);
+      const sy = curScale * (1 + s.squash);
+      const ty = -7 * s.z + s.liftOffset * s.z;
+
+      const sinT = Math.sin(s.theta);
+      const shX = -sinT * 18 * s.z;
+      const shY = 3 + 13 * s.z + Math.max(0, s.liftOffset * 0.35) + Math.abs(sinT) * 4;
+      const shBlur = 4 + 12 * s.z + Math.abs(sinT) * 5;
+      const shAlpha = Math.max(0.16, Math.min(0.34, 0.32 - Math.abs(sinT) * 0.06)) * s.z;
+
+      innerEl.style.transform = `translate3d(0px, ${ty.toFixed(2)}px, 0px) rotate(${tiltDeg.toFixed(2)}deg) scale(${sx.toFixed(4)}, ${sy.toFixed(4)})`;
+      innerEl.style.filter = `drop-shadow(${shX.toFixed(1)}px ${shY.toFixed(1)}px ${shBlur.toFixed(1)}px rgba(10, 8, 5, ${shAlpha.toFixed(3)}))`;
+
+      s.raf = requestAnimationFrame(tickSway);
+    };
+
+    const startLoop = (x: number, y: number) => {
+      const s = swayStateRef.current;
+      s.active = true;
+      s.pointerX = x;
+      s.pointerY = y;
+      s.pendingDx = 0;
+      s.pendingDy = 0;
+      s.hasMoved = false;
+      s.vx = 0;
+      s.vy = 0;
+      s.prevVx = 0;
+      s.ax = 0;
+      s.theta = 0;
+      s.omega = 0;
+      s.z = 0;
+      s.zVel = 0;
+      s.liftOffset = 0;
+      s.liftVel = 0;
+      s.squash = 0;
+      if (!s.raf) {
+        s.lastFrameT = performance.now();
+        s.raf = requestAnimationFrame(tickSway);
+      }
+    };
+
+    const onDown = (e: PointerEvent) => {
+      if (e.button !== 0) return;
+      clearFlightOverlay();
+      clearSettleOverlay();
+      lastDragReleaseRef.current = { time: 0, destSq: null };
+      if (snapBackTimerRef.current !== null) {
+        window.clearTimeout(snapBackTimerRef.current);
+        snapBackTimerRef.current = null;
+      }
+      draggedOrigSqRef.current = null;
+      dragOriginRef.current = { x: e.clientX, y: e.clientY, movedPx: 0, active: true };
+      // Start sway immediately after Chessground's own mousedown/touchstart runs
+      requestAnimationFrame(() => {
+        if (!dragOriginRef.current.active) return;
+        const cgOrig = apiRef.current?.state.draggable.current?.orig ?? null;
+        if (cgOrig) draggedOrigSqRef.current = cgOrig;
+        if (!swayActive) return;
+        const hasCg = Boolean(apiRef.current?.state.draggable.current?.started);
+        const hasPeek = Boolean(peekDragRef.current && !peekDragRef.current.snapping);
+        if (hasCg || hasPeek) {
+          startLoop(e.clientX, e.clientY);
+        }
+      });
+    };
+
+    const onMove = (e: PointerEvent) => {
+      const d = dragOriginRef.current;
+      if (!d.active) return;
+      d.movedPx = Math.max(d.movedPx, Math.hypot(e.clientX - d.x, e.clientY - d.y));
+      if (!draggedOrigSqRef.current) {
+        const cgOrig = apiRef.current?.state.draggable.current?.orig ?? null;
+        if (cgOrig) draggedOrigSqRef.current = cgOrig;
+      }
+      if (!swayActive) return;
+      const s = swayStateRef.current;
+      if (!s.active) {
+        const hasCg = Boolean(apiRef.current?.state.draggable.current?.started);
+        const hasPeek = Boolean(peekDragRef.current && !peekDragRef.current.snapping);
+        if (hasCg || hasPeek) {
+          startLoop(e.clientX, e.clientY);
+        }
+        return;
+      }
+      s.pendingDx += e.clientX - s.pointerX;
+      s.pendingDy += e.clientY - s.pointerY;
+      s.pointerX = e.clientX;
+      s.pointerY = e.clientY;
+      s.hasMoved = true;
+      if (!s.isPeek) {
+        syncCgDragTarget(e.clientX, e.clientY);
+      }
+    };
+
+    const onUp = (e: PointerEvent) => {
+      const d = dragOriginRef.current;
+      const wasDragged = d.active && d.movedPx > 14;
+      const origSq = draggedOrigSqRef.current;
+      d.active = false;
+      d.movedPx = 0;
+      if (wasDragged) {
+        const rect = boardRectRef.current;
+        let destSq: string | null = null;
+        if (rect && rect.width > 0 && rect.height > 0) {
+          const rx = e.clientX - rect.left;
+          const ry = e.clientY - rect.top;
+          if (rx >= 0 && ry >= 0 && rx < rect.width && ry < rect.height) {
+            const col = Math.min(7, Math.floor((rx / rect.width) * 8));
+            const row = Math.min(7, Math.floor((ry / rect.height) * 8));
+            const file = orientation === 'white' ? col : 7 - col;
+            const rank = orientation === 'white' ? 7 - row : row;
+            destSq = `${String.fromCharCode(97 + file)}${rank + 1}`;
+          }
+        }
+        lastDragReleaseRef.current = { time: performance.now(), destSq };
+        // If the piece snaps back to its origin square without changing FEN,
+        // play the Piece Bounciness base-anchored settle on the origin square.
+        if (origSq && expressiveActive && bounceOn && resolvedPreset.moveFeel !== 'plain') {
+          const snapFen = prevBoardSnapRef.current?.fen;
+          const feelId = resolvedPreset.moveFeel;
+          if (snapBackTimerRef.current !== null) window.clearTimeout(snapBackTimerRef.current);
+          snapBackTimerRef.current = window.setTimeout(() => {
+            snapBackTimerRef.current = null;
+            if (prevBoardSnapRef.current?.fen !== snapFen) return;
+            const r = boardRectRef.current;
+            const code = prevBoardSnapRef.current?.pieces.get(origSq);
+            if (!r || r.width <= 0 || !code) return;
+            const sqPx = r.width / 8;
+            const pos = squareToTopLeftPx(origSq, orientation, sqPx);
+            if (!pos) return;
+            const col = code[0] === 'w' ? 'white' : 'black';
+            const rot = Boolean(
+              tabletopMirrored &&
+                ((orientation === 'white' && col === 'black') ||
+                  (orientation === 'black' && col === 'white'))
+            );
+            triggerLandingSettle(
+              origSq,
+              getPieceAssetUrl(pieceSetId, code),
+              rot,
+              pos.x,
+              pos.y,
+              sqPx,
+              feelId
+            );
+          }, 24);
+        }
+      }
+      resetSway();
+    };
+
+    const wrap = wrapRef.current;
+    wrap?.addEventListener('pointerdown', onDown, { passive: true });
+    window.addEventListener('pointermove', onMove, { passive: true });
+    window.addEventListener('pointerup', onUp, { capture: true, passive: true });
+    window.addEventListener('pointercancel', onUp, { capture: true, passive: true });
+    return () => {
+      wrap?.removeEventListener('pointerdown', onDown);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp, true);
+      window.removeEventListener('pointercancel', onUp, true);
+      resetSway();
+    };
+  }, [swayActive, expressiveActive, bounceOn, resolvedPreset.moveFeel, swayStrength, pieceSetId, orientation, tabletopMirrored, resetSway, clearFlightOverlay, clearSettleOverlay, triggerLandingSettle]);
+
   // Track pointer movement and smooth snap-back for non-movable piece peek/hold drag.
   useEffect(() => {
     if (!peekDrag || peekDrag.snapping) return;
@@ -821,9 +2210,9 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
       const nextY = Math.max(-pad, Math.min(rect.height - sq + pad, e.clientY - rect.top - sq / 2));
       cur.x = nextX;
       cur.y = nextY;
-      const img = peekElRef.current;
-      if (img) {
-        img.style.transform = `translate3d(${nextX}px, ${nextY}px, 0) scale(1.12)${cur.rotated ? ' rotate(180deg)' : ''}`;
+      const posEl = peekElRef.current;
+      if (posEl) {
+        posEl.style.transform = `translate3d(${nextX}px, ${nextY}px, 0)`;
       }
     };
 
@@ -836,14 +2225,36 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
       }
       cur.snapping = true;
       setPeekDrag({ ...cur, snapping: true });
-      const img = peekElRef.current;
-      if (img) {
-        img.style.transition = 'transform 140ms cubic-bezier(0.2, 0.9, 0.3, 1), filter 140ms ease';
-        img.style.transform = `translate3d(${cur.origX}px, ${cur.origY}px, 0) scale(1)${cur.rotated ? ' rotate(180deg)' : ''}`;
-        img.style.filter = 'none';
+      const posEl = peekElRef.current;
+      const innerEl = peekInnerRef.current;
+      if (posEl) {
+        posEl.style.transition = 'transform 140ms cubic-bezier(0.2, 0.9, 0.3, 1)';
+        posEl.style.transform = `translate3d(${cur.origX}px, ${cur.origY}px, 0)`;
+      }
+      if (innerEl) {
+        innerEl.style.transition = 'transform 140ms cubic-bezier(0.22, 1.35, 0.36, 1), filter 140ms ease';
+        innerEl.style.transform = 'translate3d(0px, 0px, 0px) rotate(0deg) scale(1)';
+        innerEl.style.filter = 'none';
       }
       peekSnapTimerRef.current = window.setTimeout(() => {
+        const settleOrig = cur.orig;
+        const settleUrl = cur.pieceUrl;
+        const settleRot = cur.rotated;
+        const settleX = cur.origX;
+        const settleY = cur.origY;
+        const settleSize = cur.size;
         clearPeekDrag();
+        if (expressiveActive && bounceOn && resolvedPreset.moveFeel !== 'plain') {
+          triggerLandingSettle(
+            settleOrig,
+            settleUrl,
+            settleRot,
+            settleX,
+            settleY,
+            settleSize,
+            resolvedPreset.moveFeel
+          );
+        }
       }, 145);
     };
 
@@ -855,7 +2266,7 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
       window.removeEventListener('pointerup', finish);
       window.removeEventListener('pointercancel', finish);
     };
-  }, [peekDrag, reducedMotion, clearPeekDrag]);
+  }, [peekDrag, reducedMotion, clearPeekDrag, expressiveActive, bounceOn, resolvedPreset.moveFeel, triggerLandingSettle]);
 
   useEffect(() => {
     if (!interactive) setDropHoverSquare(null);
@@ -1138,6 +2549,8 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
       ref={wrapRef}
       style={boardStyle}
       data-piece-set={pieceSetId}
+      data-expressive={expressiveActive ? 'true' : undefined}
+      data-sway={swayActive ? 'true' : undefined}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={(e) => {
@@ -1151,6 +2564,8 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
       onPointerLeave={() => setDropHoverSquare(null)}
       onContextMenu={(e) => e.preventDefault()}
       className={`pb-board-wrap pb-board-shell relative aspect-square w-full h-full select-none touch-none${
+        boardShaking ? ' pb-board-shake' : ''
+      }${
         peekDrag && !peekDrag.snapping ? ' cursor-grabbing' : ''
       }${
         tabletopMirrored
@@ -1177,26 +2592,310 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
             orientation={orientation}
             arrowHue={arrowHue}
             arrowOpacity={arrowOpacity}
-            dropTarget={dropHoverSquare}
           />
 
-          {peekDrag && (
-            <img
-              ref={peekElRef}
-              src={peekDrag.pieceUrl}
-              alt=""
+          {expressiveActive && moveVfx && (
+            <div key={`vfx-${moveVfx.id}`} aria-hidden="true" className="pointer-events-none absolute inset-0 z-[7]">
+              {moveVfx.showTrail && resolvedPreset.trailMode !== 'none' && (
+                <div
+                  className="pb-trail-ribbon pointer-events-none absolute"
+                  style={{
+                    left: moveVfx.fromCenterX,
+                    top: moveVfx.fromCenterY,
+                    width: moveVfx.lengthPx,
+                    height: moveVfx.size * (resolvedPreset.trailMode === 'cyan' ? 0.38 : 0.54),
+                    borderRadius: 999,
+                    background:
+                      resolvedPreset.trailMode === 'cyan'
+                        ? `linear-gradient(to right, rgba(34,211,238,0) 0%, rgba(34,211,238,${Math.min(0.75, 0.34 * trailMultiplier).toFixed(3)}) 52%, rgba(34,211,238,${Math.min(0.95, 0.88 * trailMultiplier).toFixed(3)}) 100%)`
+                        : `linear-gradient(to right, rgba(255,255,255,0) 0%, rgba(255,255,255,${Math.min(0.45, 0.18 * trailMultiplier).toFixed(3)}) 48%, rgba(255,255,255,${Math.min(0.88, 0.56 * trailMultiplier).toFixed(3)}) 100%)`,
+                    filter:
+                      resolvedPreset.trailMode === 'cyan'
+                        ? 'drop-shadow(0 0 8px rgba(34,211,238,0.55))'
+                        : 'drop-shadow(0 0 6px rgba(0,0,0,0.22))',
+                    ['--pb-trail-rot' as string]: `${moveVfx.angleRad}rad`,
+                    ['--pb-trail-dur' as string]: `${moveVfx.durationMs}ms`,
+                  }}
+                />
+              )}
+
+              {moveVfx.showLandingPuff && (
+                <div
+                  className="pb-landing-puff pointer-events-none absolute rounded-full opacity-0"
+                  style={{
+                    left: moveVfx.toCenterX,
+                    top: moveVfx.toCenterY + moveVfx.size * 0.12,
+                    width: moveVfx.size * 1.04,
+                    height: moveVfx.size * 1.04,
+                    borderStyle: 'solid',
+                    borderColor: 'rgba(255, 252, 240, 1)',
+                    ['--pb-vfx-delay' as string]: `${moveVfx.puffDelayMs}ms`,
+                  }}
+                />
+              )}
+
+              {resolvedPreset.hasSquarePop && bounceOn && (
+                <div
+                  className="pb-playful-square-pop pointer-events-none absolute rounded-[2px]"
+                  style={{
+                    left: moveVfx.toX,
+                    top: moveVfx.toY,
+                    width: moveVfx.size,
+                    height: moveVfx.size,
+                    backgroundColor: theme.lastMoveLight,
+                    ['--pb-vfx-delay' as string]: `${moveVfx.impactDelayMs}ms`,
+                  }}
+                />
+              )}
+
+              {moveVfx.isCapture && resolvedPreset.captureMode === 'arcade' && (
+                <div
+                  className="pb-arcade-capture-glow pointer-events-none absolute rounded-full opacity-0"
+                  style={{
+                    left: moveVfx.toCenterX,
+                    top: moveVfx.toCenterY,
+                    width: moveVfx.size * 1.4,
+                    height: moveVfx.size * 1.4,
+                    background:
+                      'radial-gradient(circle, rgba(255,95,45,0.85) 0%, rgba(255,140,35,0.45) 45%, rgba(255,95,45,0) 75%)',
+                    ['--pb-vfx-delay' as string]: `${moveVfx.impactDelayMs}ms`,
+                  }}
+                />
+              )}
+
+              {resolvedPreset.rippleMode !== 'none' && (
+                <div
+                  className={`pointer-events-none absolute rounded-full border-2 border-white opacity-0 ${
+                    resolvedPreset.rippleMode === 'playful' ? 'pb-ripple-playful' : 'pb-ripple-dynamic'
+                  }`}
+                  style={{
+                    left: moveVfx.toCenterX,
+                    top: moveVfx.toCenterY,
+                    width: moveVfx.size * 0.85,
+                    height: moveVfx.size * 0.85,
+                    ['--pb-vfx-delay' as string]: `${moveVfx.impactDelayMs}ms`,
+                  }}
+                />
+              )}
+
+              {resolvedPreset.hasLandingDust &&
+                bounceOn &&
+                [0, 60, 120, 180, 240, 300].map((deg) => (
+                  <span
+                    key={deg}
+                    className="pb-dust-puff pointer-events-none absolute h-2 w-2 rounded-full bg-[#e9e6de]/80 opacity-0"
+                    style={{
+                      left: moveVfx.toCenterX,
+                      top: moveVfx.toCenterY,
+                      ['--pb-dust-angle' as string]: `${deg}deg`,
+                      ['--pb-dust-dist' as string]: `${moveVfx.size * 0.56}px`,
+                      ['--pb-vfx-delay' as string]: `${moveVfx.impactDelayMs}ms`,
+                    }}
+                  />
+                ))}
+            </div>
+          )}
+
+          {expressiveActive && captureBurst && resolvedPreset.captureMode !== 'fade' && (
+            <div key={`capture-${captureBurst.id}`} aria-hidden="true" className="pointer-events-none absolute inset-0 z-[9]">
+              {captureBurst.haloAlpha > 0 && (
+                <div
+                  className="pb-capture-halo pointer-events-none absolute rounded-full opacity-0"
+                  style={{
+                    left: captureBurst.x + captureBurst.size / 2,
+                    top: captureBurst.y + captureBurst.size / 2,
+                    width: captureBurst.size * 0.92,
+                    height: captureBurst.size * 0.92,
+                    background:
+                      'radial-gradient(circle, rgba(255,255,255,1) 0%, rgba(255,255,255,0.45) 45%, rgba(255,255,255,0) 78%)',
+                    ['--pb-vfx-delay' as string]: `${captureBurst.impactDelayMs}ms`,
+                    ['--pb-cap-scale' as string]: String(captureBurst.scaleTarget),
+                    ['--pb-cap-halo' as string]: String(captureBurst.haloAlpha),
+                  }}
+                />
+              )}
+              <img
+                src={captureBurst.pieceUrl}
+                alt=""
+                draggable={false}
+                style={{
+                  left: captureBurst.x,
+                  top: captureBurst.y,
+                  width: captureBurst.size,
+                  height: captureBurst.size,
+                  ['--pb-vfx-delay' as string]: `${captureBurst.impactDelayMs}ms`,
+                  ['--pb-cap-scale' as string]: String(captureBurst.scaleTarget),
+                  ['--pb-cap-pop-y' as string]: `${captureBurst.popY}px`,
+                }}
+                className="pb-capture-piece-fade pointer-events-none absolute select-none"
+              />
+            </div>
+          )}
+
+          {expressiveActive && flightOverlay && (
+            <>
+              {/* Grounded elliptical contact shadow under lifted Natural piece */}
+              {flightOverlay.moveFeel === 'natural' && (
+                <div
+                  key={`fsh-${flightOverlay.id}`}
+                  ref={flightShadowRef}
+                  aria-hidden="true"
+                  style={{ display: 'none' }}
+                  className="pointer-events-none absolute left-0 top-0 z-[10] rounded-full will-change-transform"
+                />
+              )}
+
+              {/* Directional motion-blur piece echoes for Natural / Arcade / Dynamic / Playful */}
+              {flightOverlay.trailMult > 0.01 &&
+                [0, 1, 2, 3].map((idx) => (
+                  <div
+                    key={`fecho-${flightOverlay.id}-${idx}`}
+                    ref={(el) => {
+                      flightEchoRefs.current[idx] = el;
+                    }}
+                    aria-hidden="true"
+                    style={{
+                      width: flightOverlay.size,
+                      height: flightOverlay.size,
+                      opacity: 0,
+                      transformOrigin: '50% 50%',
+                      filter:
+                        flightOverlay.moveFeel === 'arcade'
+                          ? 'drop-shadow(0 0 6px rgba(34,211,238,0.55))'
+                          : undefined,
+                    }}
+                    className="pointer-events-none absolute left-0 top-0 z-[11] select-none will-change-transform"
+                  >
+                    <img
+                      src={flightOverlay.pieceUrl}
+                      alt=""
+                      draggable={false}
+                      style={{
+                        transform: flightOverlay.rotated ? 'rotate(180deg)' : undefined,
+                      }}
+                      className="h-full w-full select-none object-contain"
+                    />
+                  </div>
+                ))}
+
+              <div
+                key={`flight-${flightOverlay.id}`}
+                ref={flightPosRef}
+                aria-hidden="true"
+                style={{
+                  width: flightOverlay.size,
+                  height: flightOverlay.size,
+                  transform: `translate3d(${flightOverlay.fromX}px, ${flightOverlay.fromY}px, 0)`,
+                }}
+                className="pointer-events-none absolute left-0 top-0 z-[12] select-none will-change-transform"
+              >
+                <div
+                  ref={flightInnerRef}
+                  style={{
+                    transformOrigin: flightOverlay.moveFeel === 'playful' ? '50% 60%' : '50% 50%',
+                  }}
+                  className="h-full w-full will-change-transform"
+                >
+                  <img
+                    src={flightOverlay.pieceUrl}
+                    alt=""
+                    draggable={false}
+                    style={{
+                      transform: flightOverlay.rotated ? 'rotate(180deg)' : undefined,
+                    }}
+                    className="h-full w-full select-none object-contain"
+                  />
+                </div>
+              </div>
+            </>
+          )}
+
+          {/* 2-layer base-anchored (50% 88%) Piece Bounciness landing settle */}
+          {expressiveActive && settleOverlay && (
+            <div
+              key={`settle-${settleOverlay.id}`}
               aria-hidden="true"
-              draggable={false}
+              style={{
+                width: settleOverlay.size,
+                height: settleOverlay.size,
+                transform: `translate3d(${settleOverlay.x}px, ${settleOverlay.y}px, 0)`,
+              }}
+              className="pointer-events-none absolute left-0 top-0 z-[12] select-none will-change-transform"
+            >
+              <div
+                ref={settleInnerRef}
+                style={{ transformOrigin: '50% 88%' }}
+                className="h-full w-full will-change-transform"
+              >
+                <img
+                  src={settleOverlay.pieceUrl}
+                  alt=""
+                  draggable={false}
+                  style={{
+                    transform: settleOverlay.rotated ? 'rotate(180deg)' : undefined,
+                  }}
+                  className="h-full w-full select-none object-contain"
+                />
+              </div>
+            </div>
+          )}
+
+          {/* 2-layer pendulum sway overlay for active Chessground piece drags */}
+          <div
+            ref={swayPosRef}
+            aria-hidden="true"
+            style={{ display: 'none' }}
+            className="pointer-events-none absolute left-0 top-0 z-30 select-none will-change-transform"
+          >
+            <div
+              ref={swayInnerRef}
+              style={{ transformOrigin: '50% 18%' }}
+              className="h-full w-full will-change-transform"
+            >
+              <img
+                ref={swayImgRef}
+                src={getPieceAssetUrl(pieceSetId, 'wP')}
+                data-code={`${pieceSetId}:wP`}
+                alt=""
+                draggable={false}
+                className="h-full w-full select-none object-contain"
+              />
+            </div>
+          </div>
+
+          {peekDrag && (
+            <div
+              ref={peekElRef}
+              aria-hidden="true"
               style={{
                 width: peekDrag.size,
                 height: peekDrag.size,
                 transform: `translate3d(${peekDrag.snapping ? peekDrag.origX : peekDrag.x}px, ${
                   peekDrag.snapping ? peekDrag.origY : peekDrag.y
-                }px, 0) scale(${peekDrag.snapping ? 1 : 1.12})${peekDrag.rotated ? ' rotate(180deg)' : ''}`,
-                filter: peekDrag.snapping ? 'none' : 'drop-shadow(0 8px 14px rgba(0,0,0,0.38))',
+                }px, 0)`,
               }}
               className="pointer-events-none absolute left-0 top-0 z-30 select-none will-change-transform"
-            />
+            >
+              <div
+                ref={peekInnerRef}
+                style={{
+                  transformOrigin: '50% 18%',
+                  transform: peekDrag.snapping ? 'scale(1)' : 'scale(1.12)',
+                  filter: peekDrag.snapping ? 'none' : 'drop-shadow(0 8px 14px rgba(0,0,0,0.38))',
+                }}
+                className="h-full w-full will-change-transform"
+              >
+                <img
+                  src={peekDrag.pieceUrl}
+                  alt=""
+                  draggable={false}
+                  style={{
+                    transform: peekDrag.rotated ? 'rotate(180deg)' : undefined,
+                  }}
+                  className="h-full w-full select-none object-contain"
+                />
+              </div>
+            </div>
           )}
 
           {badge && badgePos && (

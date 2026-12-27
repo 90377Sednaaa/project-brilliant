@@ -611,7 +611,17 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
                       type="button"
                       role="radio"
                       aria-checked={active}
-                      onClick={() => onUpdate({ moveAnimationSpeed: opt.id })}
+                      onClick={() =>
+                        onUpdate({
+                          moveAnimationSpeed: opt.id,
+                          pieceAnimationsEnabled: opt.id !== 'instant',
+                          ...(opt.id === 'fast'
+                            ? { pieceAnimationStyle: 'fast' as const }
+                            : opt.id === 'normal'
+                              ? { pieceAnimationStyle: prefs.pieceAnimationStyle === 'fast' ? 'medium' : (prefs.pieceAnimationStyle ?? 'medium') }
+                              : {}),
+                        })
+                      }
                       className={`rounded-[6px] px-2.5 py-1.5 text-[12px] font-bold transition-colors ${
                         active
                           ? 'bg-[#4f7f24] text-white'

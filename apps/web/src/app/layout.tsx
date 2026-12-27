@@ -20,6 +20,8 @@ export const metadata: Metadata = {
     'Open-source, free-for-all chess analysis workspace. Paste any Chess.com or Lichess game URL for unlimited client-side Stockfish Game Review, move classifications, Evaluation Bar, Virtual Coach, themes, and optional neural voiceovers.',
   manifest: '/manifest.webmanifest',
   icons: {
+    icon: '/icon.png',
+    shortcut: '/icon.png',
     apple: '/apple-icon.png',
   },
   appleWebApp: { capable: true, title: 'Project Brilliant', statusBarStyle: 'black-translucent' },

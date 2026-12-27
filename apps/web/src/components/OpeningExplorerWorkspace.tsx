@@ -36,7 +36,8 @@ import {
 } from '@/lib/stockfish-engine';
 import type { UserPreferences } from '@/lib/storage';
 import { resolveCoachGender } from '@/lib/tts-engine';
-import { ChessBoardStage, moveSpeedToDurationMs, type BoardArrow } from './ChessBoardStage';
+import { ChessBoardStage, type BoardArrow } from './ChessBoardStage';
+import { resolvePieceAnimationPreset } from '@/lib/piece-animations';
 import { DesktopBoardShell } from './DesktopBoardShell';
 import { EvalBar, HorizontalEvalBar } from './EvalBar';
 import { MobileFullPage } from './MobileFullPage';
@@ -641,7 +642,16 @@ export function OpeningExplorerWorkspace({
         movableColor={isGuideLessonActive && activeLesson ? activeLesson.side : activeTurn}
         dests={dests}
         onMove={(orig, dest) => playMove(orig, dest)}
-        animationDurationMs={moveSpeedToDurationMs(prefs.moveAnimationSpeed)}
+        animationDurationMs={(() => {
+          const cfg = resolvePieceAnimationPreset(prefs);
+          return cfg.enabled ? cfg.preset.durationMs : 0;
+        })()}
+        animationStyle={resolvePieceAnimationPreset(prefs).preset.id}
+        animationFeel={resolvePieceAnimationPreset(prefs).feel}
+        expressiveAnimations={(() => {
+          const cfg = resolvePieceAnimationPreset(prefs);
+          return cfg.enabled && cfg.preset.expressive;
+        })()}
         syncKey={boardSyncNonce}
       />
       {pendingPromo && (

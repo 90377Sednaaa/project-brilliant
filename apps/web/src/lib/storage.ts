@@ -25,6 +25,7 @@ import type {
   TtsTierId,
 } from '@project-brilliant/chess-core';
 import type { ByokTtsConfig } from './tts-engine';
+import { isPieceAnimationStyle, type PieceAnimationStyle } from './piece-animations';
 
 export interface ByokCoachConfig {
   provider: 'gemini' | 'openai-compatible';
@@ -44,6 +45,22 @@ export interface UserPreferences {
   showBestMoveArrow: boolean;
   /** Piece slide duration preference ('instant' = 0ms, 'fast' = 110ms, 'normal' = 170ms). */
   moveAnimationSpeed?: 'instant' | 'fast' | 'normal';
+  /** Expressive board animations: capture burst, moving motion blur, and drag sway physics. */
+  expressiveAnimations?: boolean;
+  /** Master toggle for Chess.com-style piece animations. */
+  pieceAnimationsEnabled?: boolean;
+  /** Active piece animation style preset. */
+  pieceAnimationStyle?: PieceAnimationStyle;
+  /** Enable pendulum sway physics while dragging a piece. */
+  dragSwayEnabled?: boolean;
+  /** Drag sway strength (0..200%). */
+  dragSwayStrength?: number;
+  /** Enable landing squash/rebound & playful hop bounce. */
+  pieceBouncinessEnabled?: boolean;
+  /** Motion trail / blur intensity (0..200%). */
+  motionBlurStrength?: number;
+  /** Captured piece scale-up target (115..220%). */
+  captureScalePct?: number;
   /** Hue (0–359) for the engine's best-move arrow. */
   arrowHue: number;
   /** Opacity (0.20–1.00) for board arrows. */
@@ -75,6 +92,14 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   depthPreset: 'balanced',
   showBestMoveArrow: true,
   moveAnimationSpeed: 'normal',
+  expressiveAnimations: true,
+  pieceAnimationsEnabled: true,
+  pieceAnimationStyle: 'dynamic',
+  dragSwayEnabled: true,
+  dragSwayStrength: 110,
+  pieceBouncinessEnabled: true,
+  motionBlurStrength: 100,
+  captureScalePct: 160,
   arrowHue: DEFAULT_ARROW_HUE,
   arrowOpacity: DEFAULT_ARROW_OPACITY,
   highlightOpacity: DEFAULT_HIGHLIGHT_OPACITY,
@@ -165,6 +190,35 @@ export function loadPreferences(): UserPreferences {
       next.moveAnimationSpeed !== 'normal'
     ) {
       next.moveAnimationSpeed = 'normal';
+    }
+    if (typeof next.expressiveAnimations !== 'boolean') {
+      next.expressiveAnimations = DEFAULT_PREFERENCES.expressiveAnimations;
+    }
+    if (typeof next.pieceAnimationsEnabled !== 'boolean') {
+      next.pieceAnimationsEnabled = next.moveAnimationSpeed !== 'instant';
+    }
+    if (!isPieceAnimationStyle(next.pieceAnimationStyle)) {
+      next.pieceAnimationStyle =
+        next.moveAnimationSpeed === 'fast'
+          ? 'fast'
+          : next.expressiveAnimations
+            ? 'dynamic'
+            : 'medium';
+    }
+    if (typeof next.dragSwayEnabled !== 'boolean') {
+      next.dragSwayEnabled = DEFAULT_PREFERENCES.dragSwayEnabled;
+    }
+    if (typeof next.dragSwayStrength !== 'number' || !Number.isFinite(next.dragSwayStrength)) {
+      next.dragSwayStrength = DEFAULT_PREFERENCES.dragSwayStrength;
+    }
+    if (typeof next.pieceBouncinessEnabled !== 'boolean') {
+      next.pieceBouncinessEnabled = DEFAULT_PREFERENCES.pieceBouncinessEnabled;
+    }
+    if (typeof next.motionBlurStrength !== 'number' || !Number.isFinite(next.motionBlurStrength)) {
+      next.motionBlurStrength = DEFAULT_PREFERENCES.motionBlurStrength;
+    }
+    if (typeof next.captureScalePct !== 'number' || !Number.isFinite(next.captureScalePct)) {
+      next.captureScalePct = DEFAULT_PREFERENCES.captureScalePct;
     }
     if (migrated) {
       localStorage.setItem(PREFS_KEY, JSON.stringify(next));

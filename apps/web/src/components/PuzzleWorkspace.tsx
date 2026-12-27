@@ -52,7 +52,8 @@ import {
   type PuzzleThemeSelection,
 } from '@/lib/puzzle-api';
 import { loadPuzzleStats, savePuzzleStats, type UserPreferences } from '@/lib/storage';
-import { ChessBoardStage, moveSpeedToDurationMs, type BoardArrow } from './ChessBoardStage';
+import { ChessBoardStage, type BoardArrow } from './ChessBoardStage';
+import { resolvePieceAnimationPreset } from '@/lib/piece-animations';
 import { DesktopBoardShell } from './DesktopBoardShell';
 import { MobileFullPage } from './MobileFullPage';
 import {
@@ -858,7 +859,16 @@ export function PuzzleWorkspace({
         movableColor={solverColor}
         dests={boardInteractive ? dests : new Map()}
         onMove={(orig, dest) => applyPlayerMove(orig, dest)}
-        animationDurationMs={moveSpeedToDurationMs(prefs.moveAnimationSpeed)}
+        animationDurationMs={(() => {
+          const cfg = resolvePieceAnimationPreset(prefs);
+          return cfg.enabled ? cfg.preset.durationMs : 0;
+        })()}
+        animationStyle={resolvePieceAnimationPreset(prefs).preset.id}
+        animationFeel={resolvePieceAnimationPreset(prefs).feel}
+        expressiveAnimations={(() => {
+          const cfg = resolvePieceAnimationPreset(prefs);
+          return cfg.enabled && cfg.preset.expressive;
+        })()}
         syncKey={boardSyncNonce}
       />
       {fetchingDb && (

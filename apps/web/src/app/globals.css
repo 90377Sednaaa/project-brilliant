@@ -522,6 +522,210 @@ body {
   margin: -0.5% 0 0 -0.5%;
 }
 
+/* Expressive board animations: matched directly to Chess.com Piece Animations VFX */
+.pb-board-wrap[data-expressive="true"] cg-board piece.fading {
+  opacity: 0 !important;
+}
+
+/* While our 2-layer pendulum sway overlay renders the grabbed piece, hide
+   Chessground's native dragging element so there is no double piece or CSS
+   individual-rotate origin drift on distant squares. */
+.pb-board-wrap[data-sway-dragging="true"] cg-board piece.dragging {
+  opacity: 0 !important;
+}
+
+/* Tapered diagonal move trail (Dynamic / Arcade / Playful) */
+@keyframes pb-trail-scale {
+  0% {
+    transform: translateY(-50%) rotate(var(--pb-trail-rot, 0rad)) scaleX(0);
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(-50%) rotate(var(--pb-trail-rot, 0rad)) scaleX(1);
+    opacity: 1;
+  }
+}
+
+@keyframes pb-trail-fade {
+  0% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+.pb-trail-ribbon {
+  transform-origin: 0 50%;
+  transform: translateY(-50%) rotate(var(--pb-trail-rot, 0rad)) scaleX(0);
+  animation:
+    pb-trail-scale var(--pb-trail-dur, 180ms) ease-in-out forwards,
+    pb-trail-fade 300ms ease-out var(--pb-trail-dur, 180ms) forwards;
+  will-change: transform, opacity;
+  pointer-events: none;
+}
+
+/* Ripple VFX: Dynamic subtle ring & Playful expanding shockwave */
+@keyframes pb-ripple-dynamic-expand {
+  0% { transform: translate(-50%, -50%) scale(0.6); }
+  100% { transform: translate(-50%, -50%) scale(1.5); }
+}
+
+@keyframes pb-ripple-dynamic-fade {
+  0% { opacity: 0.16; }
+  100% { opacity: 0; }
+}
+
+@keyframes pb-ripple-playful-expand {
+  0% { transform: translate(-50%, -50%) scale(0.75); }
+  100% { transform: translate(-50%, -50%) scale(1.89); }
+}
+
+@keyframes pb-ripple-playful-fade {
+  0% { opacity: 0.42; }
+  100% { opacity: 0; }
+}
+
+.pb-ripple-dynamic {
+  animation:
+    pb-ripple-dynamic-expand 400ms cubic-bezier(0.33, 1, 0.68, 1) var(--pb-vfx-delay, 0ms) forwards,
+    pb-ripple-dynamic-fade 300ms ease-in-out var(--pb-vfx-delay, 0ms) forwards;
+  will-change: transform, opacity;
+}
+
+.pb-ripple-playful {
+  animation:
+    pb-ripple-playful-expand 360ms linear var(--pb-vfx-delay, 0ms) forwards,
+    pb-ripple-playful-fade 280ms cubic-bezier(0.65, 0, 0.35, 1) var(--pb-vfx-delay, 0ms) forwards;
+  will-change: transform, opacity;
+}
+
+/* Arcade capture orange-red glow */
+@keyframes pb-arcade-glow {
+  0% {
+    opacity: 0.85;
+    transform: translate(-50%, -50%) scale(0.5);
+  }
+  40% {
+    opacity: 0.7;
+    transform: translate(-50%, -50%) scale(1.12);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(1.38);
+  }
+}
+
+.pb-arcade-capture-glow {
+  animation: pb-arcade-glow 320ms ease-out var(--pb-vfx-delay, 0ms) forwards;
+  will-change: transform, opacity;
+}
+
+/* Arcade cyan outline highlight on origin & dest */
+.pb-arcade-outline,
+.pb-board-wrap cg-board square.pb-arcade-outline {
+  box-shadow: inset 0 0 0 3px #22d3ee, 0 0 12px rgba(34, 211, 238, 0.42);
+  background-color: rgba(34, 211, 238, 0.14);
+}
+
+/* Playful square pop on landing tile */
+@keyframes pb-playful-square-pop {
+  0% { transform: scale(1); opacity: 0.65; }
+  30% { transform: scale(1.14); opacity: 0.55; }
+  65% { transform: scale(0.96); opacity: 0.3; }
+  100% { transform: scale(1); opacity: 0; }
+}
+
+.pb-playful-square-pop {
+  animation: pb-playful-square-pop 350ms linear var(--pb-vfx-delay, 0ms) forwards;
+  will-change: transform, opacity;
+}
+
+/* Playful landing dust puffs */
+@keyframes pb-landing-dust {
+  0% {
+    opacity: 0.72;
+    transform: translate(-50%, -50%) rotate(var(--pb-dust-angle, 0deg)) translateX(4px) scale(0.5);
+  }
+  55% {
+    opacity: 0.45;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) rotate(var(--pb-dust-angle, 0deg)) translateX(var(--pb-dust-dist, 28px)) scale(1.35);
+  }
+}
+
+.pb-dust-puff {
+  animation: pb-landing-dust 420ms cubic-bezier(0.22, 0.85, 0.32, 1) var(--pb-vfx-delay, 0ms) forwards;
+  will-change: transform, opacity;
+}
+
+/* Subtle warm landing dust ring (Natural / Arcade touchdown) */
+@keyframes pb-landing-puff-ring {
+  0% {
+    opacity: 0.28;
+    border-width: 3px;
+    transform: translate(-50%, -50%) scale(0.35);
+  }
+  100% {
+    opacity: 0;
+    border-width: 1px;
+    transform: translate(-50%, -50%) scale(1.04);
+  }
+}
+
+.pb-landing-puff {
+  animation: pb-landing-puff-ring 240ms cubic-bezier(0.2, 0.85, 0.35, 1) var(--pb-vfx-delay, 0ms) forwards;
+  will-change: transform, opacity;
+}
+
+/* Authentic Chess.com Capture: smooth scale UP + fade out with soft radial halo */
+@keyframes pb-capture-scale-fade {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, var(--pb-cap-pop-y, 0px), 0) scale(var(--pb-cap-scale, 1.6));
+  }
+}
+
+@keyframes pb-capture-halo-fade {
+  0% {
+    opacity: var(--pb-cap-halo, 0.18);
+    transform: translate(-50%, -50%) scale(0.95);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(calc(var(--pb-cap-scale, 1.6) * 0.92));
+  }
+}
+
+.pb-capture-piece-fade {
+  animation: pb-capture-scale-fade 220ms cubic-bezier(0.22, 1, 0.36, 1) var(--pb-vfx-delay, 0ms) forwards;
+  will-change: transform, opacity;
+  transform-origin: 50% 50%;
+}
+
+.pb-capture-halo {
+  animation: pb-capture-halo-fade 220ms cubic-bezier(0.22, 1, 0.36, 1) var(--pb-vfx-delay, 0ms) forwards;
+  will-change: transform, opacity;
+}
+
+@keyframes pb-board-shake {
+  0% { transform: translate3d(0, 0, 0); }
+  22% { transform: translate3d(-1.4px, 1.1px, 0); }
+  48% { transform: translate3d(1.2px, -0.9px, 0); }
+  74% { transform: translate3d(-0.7px, 0.5px, 0); }
+  100% { transform: translate3d(0, 0, 0); }
+}
+
+.pb-board-shake {
+  animation: pb-board-shake 170ms ease-out;
+}
+
 .pb-board-wrap .cg-wrap.manipulable cg-board {
   cursor: pointer;
 }
@@ -679,6 +883,15 @@ body {
 
 .pb-board-wrap cg-board square.rc-highlight-green {
   background-color: rgb(129 182 76 / var(--board-rc-alpha, 0.83));
+}
+
+/* Drag/aim destination tile highlight rendered inside cg-board so it always
+   sits above the board & dots but underneath all pieces (including dragged). */
+.pb-board-wrap cg-board square.pb-drop-target {
+  box-sizing: border-box;
+  background-color: rgba(255, 255, 255, 0.34);
+  box-shadow: inset 0 0 0 3px rgba(255, 255, 255, 0.65);
+  z-index: 1;
 }
 
 /* King in check: flat solid red tile only — no glow, no rings, no scale pulse.
@@ -2339,6 +2552,21 @@ a,
     width: 12.5%;
     height: 12.5%;
     margin: 0;
+    filter: none !important;
+    rotate: 0deg !important;
+  }
+  .pb-capture-piece-fade,
+  .pb-capture-halo,
+  .pb-trail-ribbon,
+  .pb-ripple-dynamic,
+  .pb-ripple-playful,
+  .pb-arcade-capture-glow,
+  .pb-playful-square-pop,
+  .pb-dust-puff,
+  .pb-landing-puff,
+  .pb-board-shake {
+    display: none !important;
+    animation: none !important;
   }
   .pb-options-section,
   .pb-options-section[data-open='false'],

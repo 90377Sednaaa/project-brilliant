@@ -46,8 +46,8 @@ import {
 import { resolveCoachGender } from '@/lib/tts-engine';
 import {
   ChessBoardStage,
-  moveSpeedToDurationMs,
 } from './ChessBoardStage';
+import { resolvePieceAnimationPreset } from '@/lib/piece-animations';
 import { DesktopBoardShell } from './DesktopBoardShell';
 import {
   GameOverOverlay,
@@ -859,7 +859,17 @@ export function PlayFriendWorkspace({
         interactive={phase === 'playing' && activeTurn === myColor}
         movableColor={phase === 'playing' ? myColor : undefined}
         dests={dests}
-        animationDurationMs={prefersReducedMotion ? 0 : moveSpeedToDurationMs(prefs.moveAnimationSpeed)}
+        animationDurationMs={(() => {
+          if (prefersReducedMotion) return 0;
+          const cfg = resolvePieceAnimationPreset(prefs);
+          return cfg.enabled ? cfg.preset.durationMs : 0;
+        })()}
+        animationStyle={resolvePieceAnimationPreset(prefs).preset.id}
+        animationFeel={resolvePieceAnimationPreset(prefs).feel}
+        expressiveAnimations={(() => {
+          const cfg = resolvePieceAnimationPreset(prefs);
+          return !prefersReducedMotion && cfg.enabled && cfg.preset.expressive;
+        })()}
         syncKey={boardSyncNonce}
         onMove={(orig, dest) => executeMove(orig, dest)}
       />
