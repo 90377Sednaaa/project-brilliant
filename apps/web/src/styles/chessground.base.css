@@ -22,6 +22,8 @@ cg-board {
   -moz-user-select: none;
   -ms-user-select: none;
   user-select: none;
+  touch-action: none;
+  -webkit-touch-callout: none;
   line-height: 0;
   background-size: cover;
 }
@@ -62,7 +64,7 @@ cg-board square.last-move {
 cg-board piece.dragging {
   cursor: move;
   /* !important to override z-index from 3D piece inline style */
-  z-index: 11 !important;
+  z-index: 25 !important;
 }
 
 piece.anim {

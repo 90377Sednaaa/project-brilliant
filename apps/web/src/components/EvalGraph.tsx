@@ -6,6 +6,7 @@ import {
   formatScore,
   type GameReviewSummary,
 } from '@project-brilliant/chess-core';
+import { ClassificationBadge } from './ClassificationBadge';
 
 interface EvalGraphProps {
   review: GameReviewSummary;
@@ -159,6 +160,9 @@ export const EvalGraph = React.memo(function EvalGraph({ review, currentPly, onS
 
   const handlePointerUp = (e: React.PointerEvent<SVGSVGElement>) => {
     scrubbingRef.current = false;
+    if (e.pointerType !== 'mouse') {
+      setHoverPly(null);
+    }
     try {
       if (e.currentTarget.hasPointerCapture(e.pointerId)) {
         e.currentTarget.releasePointerCapture(e.pointerId);
@@ -197,12 +201,8 @@ export const EvalGraph = React.memo(function EvalGraph({ review, currentPly, onS
             Advantage
           </span>
           {activeMove && (
-            <span className="inline-flex items-center gap-1 rounded-[4px] bg-white/[0.07] px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums text-ink-muted">
-              <span
-                aria-hidden="true"
-                className="h-1.5 w-1.5 rounded-full"
-                style={{ backgroundColor: CLASSIFICATION_META[activeMove.classification].color }}
-              />
+            <span className="inline-flex items-center gap-1 rounded-[4px] bg-white/[0.07] px-1.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-ink-muted">
+              <ClassificationBadge classification={activeMove.classification} sizePx={13} />
               <span>
                 {Math.ceil(activeMove.ply / 2)}.{activeMove.color === 'black' ? '..' : ''}{' '}
                 {activeMove.san}
@@ -244,7 +244,7 @@ export const EvalGraph = React.memo(function EvalGraph({ review, currentPly, onS
             : `Move ${activePly}`
         }
         aria-describedby={`${uid}-help`}
-        className="block h-auto w-full cursor-pointer touch-none overflow-hidden rounded-[7px] bg-[#191816] ring-1 ring-white/[0.06] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#27c6bb]"
+        className="block h-auto w-full cursor-pointer touch-none overflow-hidden rounded-[7px] bg-[#191816] ring-1 ring-white/[0.06] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#7fbf45]"
       >
         <desc id={`${uid}-help`}>
           Use Left and Right arrow keys to step through moves, Shift for four moves, Home and End to jump.
@@ -290,7 +290,7 @@ export const EvalGraph = React.memo(function EvalGraph({ review, currentPly, onS
         <path
           d={line}
           fill="none"
-          stroke="#27c6bb"
+          stroke="#7fbf45"
           strokeWidth="1.9"
           strokeLinejoin="round"
           strokeLinecap="round"
@@ -325,8 +325,8 @@ export const EvalGraph = React.memo(function EvalGraph({ review, currentPly, onS
             strokeWidth="1.4"
             strokeOpacity="0.82"
           />
-          <circle cx={0} cy={activeY} r="6.2" fill="#27c6bb" fillOpacity="0.22" />
-          <circle cx={0} cy={activeY} r="3.9" fill="#27c6bb" stroke="#f3f0e9" strokeWidth="1.4" />
+          <circle cx={0} cy={activeY} r="6.2" fill="#7fbf45" fillOpacity="0.22" />
+          <circle cx={0} cy={activeY} r="3.9" fill="#7fbf45" stroke="#f3f0e9" strokeWidth="1.4" />
         </g>
       </svg>
     </div>

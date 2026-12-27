@@ -26,15 +26,20 @@ import {
 } from '@project-brilliant/chess-core';
 import {
   BarChart3,
+  Check,
   ChevronDown,
-  Cpu,
+  Copy,
   Crosshair,
   Download,
   GitBranch,
   Keyboard,
   Loader2,
+  MoreHorizontal,
   RotateCcw,
   Search,
+  SlidersHorizontal,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import { RELEASES_PAGE_URL, REPO_URL } from '@/lib/app-update';
 import { audioEngine } from '@/lib/audio-engine';
@@ -69,6 +74,7 @@ import { EmptyReviewState } from './EmptyReviewState';
 import { EvalGraph } from './EvalGraph';
 import { MobileAnalysisView } from './MobileAnalysisView';
 import { MobileAppHeader, MobileHeaderAction } from './MobileAppHeader';
+import { MobileBottomSheet } from './MobileBottomSheet';
 import { MobileMorePage, type MoreDestination } from './MobileMorePage';
 import { MobileReviewPlayer } from './MobileReviewPlayer';
 import { MobileReviewSummary } from './MobileReviewSummary';
@@ -284,8 +290,9 @@ export function BrilliantApp() {
   const [playImmersive, setPlayImmersive] = useState(false);
   /** True while Lessons is running an active interactive lesson (hides mobile chrome). */
   const [lessonImmersive, setLessonImmersive] = useState(false);
+  const [openingsImmersive, setOpeningsImmersive] = useState(false);
   /** Desktop left rail hover flyout state + deep-link triggers for Play/Puzzles sub-items. */
-  const [openFlyout, setOpenFlyout] = useState<'play' | 'puzzles' | 'learn' | 'more' | null>(null);
+  const [openFlyout, setOpenFlyout] = useState<'play' | 'review' | 'puzzles' | 'learn' | 'more' | null>(null);
   const flyoutCloseTimerRef = useRef<number | null>(null);
   const [requestedPlayMode, setRequestedPlayMode] = useState<{ mode: 'bots' | 'local' | 'friend'; nonce: number } | null>(null);
   const [initialRoomCode, setInitialRoomCode] = useState<string | null>(null);
@@ -296,7 +303,7 @@ export function BrilliantApp() {
   } | null>(null);
   const flyoutNonceRef = useRef(0);
 
-  const openSidebarFlyout = useCallback((id: 'play' | 'puzzles' | 'learn' | 'more') => {
+  const openSidebarFlyout = useCallback((id: 'play' | 'review' | 'puzzles' | 'learn' | 'more') => {
     if (flyoutCloseTimerRef.current !== null) {
       window.clearTimeout(flyoutCloseTimerRef.current);
       flyoutCloseTimerRef.current = null;
@@ -338,8 +345,12 @@ export function BrilliantApp() {
   const [desktopSummaryOpen, setDesktopSummaryOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [guidedKeyMoments, setGuidedKeyMoments] = useState(true);
+  const [reviewMoreOpen, setReviewMoreOpen] = useState(false);
+  const [mobileReviewMoreOpen, setMobileReviewMoreOpen] = useState(false);
   const desktopSummaryRef = useRef<HTMLDivElement | null>(null);
   const shortcutsRef = useRef<HTMLDivElement | null>(null);
+  const reviewMoreRef = useRef<HTMLDivElement | null>(null);
+  const reviewMoreButtonRef = useRef<HTMLButtonElement | null>(null);
   useDialogFocusTrap(desktopSummaryRef, desktopSummaryOpen);
   useDialogFocusTrap(shortcutsRef, shortcutsOpen);
 
@@ -470,6 +481,7 @@ export function BrilliantApp() {
       stopSpeak();
       setPendingPromotion(null);
       setDesktopSummaryOpen(false);
+      setMobileReviewMoreOpen(false);
       pushViewHash(next);
       setView(next);
     },
@@ -505,6 +517,7 @@ export function BrilliantApp() {
     const syncFromHistory = () => {
       setIsPlayingAuto(false);
       setPendingPromotion(null);
+      setMobileReviewMoreOpen(false);
       const urlRoom = readRoomCodeFromLocation();
       if (urlRoom) {
         setInitialRoomCode(urlRoom);
@@ -932,7 +945,10 @@ export function BrilliantApp() {
   // shell so Analysis/variations, flip/import actions and headings stay reachable.
   useEffect(() => {
     const mq = window.matchMedia('(max-width: 767px)');
-    const onChange = () => setIsCompact(mq.matches);
+    const onChange = () => {
+      setIsCompact(mq.matches);
+      if (!mq.matches) setMobileReviewMoreOpen(false);
+    };
     onChange();
     mq.addEventListener('change', onChange);
     return () => mq.removeEventListener('change', onChange);
@@ -1084,6 +1100,9 @@ export function BrilliantApp() {
       cancelRetryCheck();
       stopSpeak();
       setIsPlayingAuto(false);
+      setMobileReviewMoreOpen(false);
+      setReviewError(null);
+      setMobileSubMode('game-review');
       setRetryState('idle');
       setRetrySolved(null);
       exitVariation();
@@ -1113,6 +1132,9 @@ export function BrilliantApp() {
     (rec: StoredGameRecord) => {
       abortRef.current?.abort();
       cancelRetryCheck();
+      setMobileReviewMoreOpen(false);
+      setReviewError(null);
+      setMobileSubMode('game-review');
       setGame(rec.game);
       setReview(rec.review ?? null);
       setLiveEvalByPly(new Map());
@@ -1506,22 +1528,38 @@ export function BrilliantApp() {
     return () => window.removeEventListener('keydown', onKey);
   }, [desktopSummaryOpen]);
 
-  const navItems: Array<{ id: ViewId; label: string; icon: React.ReactNode }> = [
-    { id: 'review', label: 'Review', icon: <ReviewIcon size={30} /> },
-    { id: 'play', label: 'Play', icon: <PlayIcon size={32} /> },
-    { id: 'puzzles', label: 'Puzzles', icon: <PuzzleIcon size={30} /> },
-    { id: 'lessons', label: 'Lessons', icon: <LearnIcon size={30} /> },
-    { id: 'openings', label: 'Openings', icon: <OpeningsIcon size={30} /> },
-    { id: 'import', label: 'Import', icon: <ImportIcon size={29} /> },
-    { id: 'history', label: 'History', icon: <HistoryIcon size={30} /> },
-    { id: 'themes', label: 'Themes', icon: <ThemesIcon size={29} /> },
-    { id: 'settings', label: 'Settings', icon: <SettingsIcon size={29} /> },
-  ];
+  useEffect(() => {
+    if (!reviewMoreOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setReviewMoreOpen(false);
+        reviewMoreButtonRef.current?.focus();
+      }
+    };
+    const onPointerDown = (e: PointerEvent) => {
+      if (reviewMoreRef.current && !reviewMoreRef.current.contains(e.target as Node)) {
+        setReviewMoreOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('pointerdown', onPointerDown);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('pointerdown', onPointerDown);
+    };
+  }, [reviewMoreOpen]);
 
   // Mobile bottom tab bar: four primary destinations + "More" hub.
   const isMoreView = MORE_VIEWS.has(view);
   const showMobileTabBar =
-    view === 'play' ? !playImmersive : view === 'lessons' ? !lessonImmersive : true;
+    view === 'play'
+      ? !playImmersive
+      : view === 'lessons'
+        ? !lessonImmersive
+        : view === 'openings'
+          ? !openingsImmersive
+          : true;
   const activeMobileTab: MobileTabId = isMoreView ? 'more' : (view as MobileTabId);
 
   const handleLoadSampleGame = useCallback(() => {
@@ -1644,9 +1682,11 @@ export function BrilliantApp() {
       : `Analyzing ${Math.min(progress.totalPositions, progress.completedPositions)} / ${progress.totalPositions} positions`
     : 'Analyzing your game…';
 
-  const depthShown =
-    review?.targetDepth ??
-    (prefs.depthPreset === 'fast' ? 14 : prefs.depthPreset === 'deep' ? 22 : 18);
+  const settingsDepth =
+    prefs.depthPreset === 'fast' ? 14 : prefs.depthPreset === 'deep' ? 22 : 18;
+  const depthShown = review?.targetDepth ?? settingsDepth;
+  const hasDepthMismatch =
+    Boolean(review && !reviewing && review.targetDepth !== settingsDepth);
 
   const panelSubtitle = reviewing
     ? 'Stockfish 19 Lite · analyzing…'
@@ -1725,22 +1765,6 @@ export function BrilliantApp() {
         onMove={stableHandleBoardMove}
         syncKey={boardSyncNonce}
       />
-      {inVariation && isCompact && mobileSubMode !== 'analysis' && (
-        <div className="pb-status-pop pointer-events-auto absolute left-1/2 top-2 z-30 flex -translate-x-1/2 items-center gap-2 rounded-full border border-[#27c6bb]/45 bg-[#1f1e1c]/95 px-3 py-1.5 text-[11.5px] font-bold text-ink shadow-[0_6px_18px_rgba(0,0,0,0.45)]">
-          <GitBranch size={13} className="shrink-0 text-[#27c6bb]" />
-          <span className="max-w-[150px] truncate font-mono">
-            {variationMovesSan.join(' ')}
-          </span>
-          <button
-            type="button"
-            onClick={exitVariation}
-            className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#364429] px-2 py-0.5 text-[10.5px] font-extrabold text-[#d9f0ba] hover:bg-[#445634]"
-          >
-            <RematchIcon size={12} />
-            <span>Resume</span>
-          </button>
-        </div>
-      )}
       {pendingPromotion && (
         <PromotionPicker
           color={pendingPromotion.color}
@@ -1758,8 +1782,112 @@ export function BrilliantApp() {
     </div>
   );
 
+  // Android Capacitor hardware/gesture back button handler
+  useEffect(() => {
+    const capApp = (
+      window as unknown as {
+        Capacitor?: {
+          Plugins?: {
+            App?: {
+              addListener?: (
+                event: 'backButton',
+                cb: (info: { canGoBack: boolean }) => void
+              ) => Promise<{ remove: () => void }> | { remove: () => void };
+              minimizeApp?: () => Promise<void> | void;
+              exitApp?: () => Promise<void> | void;
+            };
+          };
+        };
+      }
+    ).Capacitor?.Plugins?.App;
+    if (!capApp?.addListener) return;
+
+    let handle: { remove: () => void } | null = null;
+    let cancelled = false;
+
+    const listener = capApp.addListener('backButton', ({ canGoBack }) => {
+      if (desktopSummaryOpen) {
+        setDesktopSummaryOpen(false);
+        return;
+      }
+      if (shortcutsOpen) {
+        setShortcutsOpen(false);
+        return;
+      }
+      if (mobileReviewMoreOpen) {
+        setMobileReviewMoreOpen(false);
+        return;
+      }
+      if (reviewMoreOpen) {
+        setReviewMoreOpen(false);
+        return;
+      }
+      if (pendingPromotion) {
+        cancelPromotion();
+        return;
+      }
+      if (inVariation) {
+        exitVariation();
+        return;
+      }
+      if (view === 'review' && mobileSubMode === 'analysis') {
+        setMobileSubMode('game-review');
+        return;
+      }
+      if (isMoreView) {
+        handleMoreBack();
+        return;
+      }
+      if (canGoBack && window.history.length > 1) {
+        window.history.back();
+        return;
+      }
+      if (view !== 'review') {
+        navigateTo('review');
+        return;
+      }
+      if (capApp.minimizeApp) {
+        void capApp.minimizeApp();
+      } else if (capApp.exitApp) {
+        void capApp.exitApp();
+      }
+    });
+
+    Promise.resolve(listener).then((h) => {
+      if (cancelled) {
+        h?.remove?.();
+      } else {
+        handle = h ?? null;
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      handle?.remove?.();
+    };
+  }, [
+    desktopSummaryOpen,
+    shortcutsOpen,
+    mobileReviewMoreOpen,
+    reviewMoreOpen,
+    pendingPromotion,
+    cancelPromotion,
+    inVariation,
+    exitVariation,
+    view,
+    mobileSubMode,
+    isMoreView,
+    handleMoreBack,
+    navigateTo,
+  ]);
+
   return (
     <div
+      style={
+        {
+          '--pb-safe-bottom': showMobileTabBar ? '0px' : 'env(safe-area-inset-bottom)',
+        } as React.CSSProperties
+      }
       className={`flex flex-col md:flex-row bg-transparent text-ink ${
         view === 'play'
           ? 'h-[100dvh] overflow-hidden md:h-auto md:min-h-dvh md:overflow-visible'
@@ -1824,7 +1952,7 @@ export function BrilliantApp() {
           };
 
           const groups: Array<{
-            id: 'play' | 'puzzles' | 'learn' | 'more';
+            id: 'play' | 'review' | 'puzzles' | 'learn' | 'more';
             label: string;
             icon: React.ReactNode;
             active: boolean;
@@ -1835,7 +1963,7 @@ export function BrilliantApp() {
               id: 'play',
               label: 'Play',
               icon: <PlayIcon size={30} />,
-              active: view === 'play' || view === 'review' || view === 'import' || view === 'history',
+              active: view === 'play',
               onClick: () => goPlay('bots'),
               entries: [
                 {
@@ -1860,7 +1988,18 @@ export function BrilliantApp() {
                   icon: <PassPlayIcon size={24} />,
                   onSelect: () => goPlay('local'),
                 },
-                { kind: 'divider', key: 'div-play' },
+              ],
+            },
+            {
+              id: 'review',
+              label: 'Game Review',
+              icon: <ReviewIcon size={28} />,
+              active: view === 'review' || view === 'import' || view === 'history',
+              onClick: () => {
+                setOpenFlyout(null);
+                navigateTo('review');
+              },
+              entries: [
                 {
                   kind: 'action',
                   key: 'review',
@@ -2045,11 +2184,32 @@ export function BrilliantApp() {
                       className="relative"
                       onMouseEnter={() => openSidebarFlyout(group.id)}
                       onMouseLeave={scheduleCloseSidebarFlyout}
+                      onBlur={(e) => {
+                        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                          setOpenFlyout((cur) => (cur === group.id ? null : cur));
+                        }
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape' && isOpen) {
+                          e.stopPropagation();
+                          setOpenFlyout(null);
+                          e.currentTarget.querySelector<HTMLButtonElement>('button')?.focus();
+                        }
+                      }}
                     >
                       <button
                         type="button"
                         onClick={group.onClick}
-                        onFocus={() => openSidebarFlyout(group.id)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'ArrowRight') {
+                            e.preventDefault();
+                            openSidebarFlyout(group.id);
+                            const wrapper = e.currentTarget.parentElement;
+                            window.requestAnimationFrame(() => {
+                              wrapper?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+                            });
+                          }
+                        }}
                         title={group.label}
                         aria-current={group.active ? 'page' : undefined}
                         aria-expanded={isOpen}
@@ -2063,22 +2223,23 @@ export function BrilliantApp() {
                         <span className={`flex h-8 w-8 shrink-0 items-center justify-center ${group.active || isOpen ? '' : 'opacity-85 group-hover:opacity-100'}`}>
                           {group.icon}
                         </span>
-                        <span className="hidden tracking-[-0.01em] xl:inline">{group.label}</span>
+                        <span className="hidden min-w-0 truncate tracking-[-0.01em] xl:inline">{group.label}</span>
                       </button>
 
                       {/* Floating hover flyout with invisible hover bridge */}
                       <div
                         role="menu"
                         aria-label={`${group.label} menu`}
+                        aria-hidden={!isOpen}
                         style={{
                           transform: isOpen
                             ? 'translate3d(0, 0, 0) scale(1)'
                             : 'translate3d(-8px, 0, 0) scale(0.975)',
                         }}
-                        className={`absolute left-full top-0 z-50 pl-2 transition-[opacity,transform] duration-[220ms] ease-[cubic-bezier(0.16,1,0.3,1)] ${
+                        className={`absolute left-full top-0 z-50 pl-2 transition-[opacity,transform,visibility] duration-[220ms] ease-[cubic-bezier(0.16,1,0.3,1)] ${
                           isOpen
-                            ? 'pointer-events-auto opacity-100'
-                            : 'pointer-events-none opacity-0'
+                            ? 'pointer-events-auto visible opacity-100'
+                            : 'pointer-events-none invisible opacity-0'
                         }`}
                       >
                         <div className="min-w-[216px] rounded-[12px] border border-white/10 bg-[#1f1e1b] p-1.5 shadow-[0_18px_44px_rgba(0,0,0,0.52)]">
@@ -2175,13 +2336,9 @@ export function BrilliantApp() {
       </aside>
 
       {/* Mobile App Bar — brand + left-aligned title on tabs, back chevron on pushed pages */}
-      {(view !== 'play' || !playImmersive) && (view !== 'lessons' || !lessonImmersive) && (
+      {(view !== 'play' || !playImmersive) && (view !== 'lessons' || !lessonImmersive) && (view !== 'openings' || !openingsImmersive) && (
         <MobileAppHeader
-          titleAs={
-            view === 'import' || view === 'history' || view === 'themes' || view === 'lessons'
-              ? 'div'
-              : 'h1'
-          }
+          titleAs="h1"
           title={
             view === 'review'
               ? reviewing
@@ -2216,32 +2373,25 @@ export function BrilliantApp() {
                 </MobileHeaderAction>
               ) : mobileSubMode === 'game-review' ? (
                 <>
-                  <MobileHeaderAction label="Switch to Analysis" onClick={() => setMobileSubMode('analysis')}>
-                    <Search size={20} strokeWidth={2.3} />
-                  </MobileHeaderAction>
+                  <button
+                    type="button"
+                    onClick={() => setMobileSubMode('analysis')}
+                    aria-label="Switch to Analysis"
+                    className="pb-press flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full border border-white/10 bg-[#2d2b28] px-3 text-[12px] font-bold text-ink active:border-[#7fbf45]/60 active:bg-[#2a3324]"
+                  >
+                    <SlidersHorizontal size={15} strokeWidth={2.3} className="text-[#7fbf45]" aria-hidden="true" />
+                    <span>Analyze</span>
+                  </button>
                   <MobileHeaderAction label="Open settings" onClick={() => openMorePage('settings')}>
                     <SettingsIcon size={21} />
                   </MobileHeaderAction>
                 </>
               ) : (
-                <>
-                  <MobileHeaderAction
-                    label={`Stockfish depth ${depthShown}`}
-                    onClick={() => openMorePage('settings')}
-                  >
-                    <span className="relative flex items-center justify-center">
-                      <Cpu size={21} strokeWidth={1.75} className="opacity-75" aria-hidden="true" />
-                      <span className="absolute rounded-[3px] bg-[#22211f] px-[2px] font-mono text-[9.5px] font-black leading-none text-ink tabular-nums">
-                        {depthShown}
-                      </span>
-                    </span>
-                  </MobileHeaderAction>
-                  <MobileHeaderAction label="Open settings" onClick={() => openMorePage('settings')}>
-                    <SettingsIcon size={21} />
-                  </MobileHeaderAction>
-                </>
+                <MobileHeaderAction label="Open settings" onClick={() => openMorePage('settings')}>
+                  <SettingsIcon size={21} />
+                </MobileHeaderAction>
               )
-            ) : view === 'play' ? (
+            ) : view === 'play' || view === 'puzzles' || view === 'openings' || view === 'lessons' ? (
               <MobileHeaderAction label="Open settings" onClick={() => openMorePage('settings')}>
                 <SettingsIcon size={21} />
               </MobileHeaderAction>
@@ -2275,6 +2425,38 @@ export function BrilliantApp() {
 
         {view === 'review' && game && isCompact && mobileSubMode === 'game-review' && (
           <div key="mobile-sub-review" className="pb-m3-fade-through flex min-h-0 flex-1 flex-col overflow-hidden">
+          {reviewError && (
+            <div className="shrink-0 border-b border-white/8 bg-[#262421] px-3 py-1.5">
+              <div
+                role="alert"
+                className="flex items-center justify-between gap-2 rounded-[8px] border border-[#ca3431]/50 bg-[#ca3431]/20 px-2.5 py-1.5 text-[11.5px] text-[#f5b4b2]"
+              >
+                <span className="min-w-0 flex-1 truncate">{reviewError}</span>
+                <button
+                  type="button"
+                  disabled={reviewing}
+                  onClick={() => void startGameReview()}
+                  className="relative shrink-0 rounded-[5px] border border-[#f5b4b2]/40 bg-[#ca3431]/30 px-2.5 py-1 text-[11px] font-bold text-[#fde4e3] before:absolute before:-inset-x-1 before:-inset-y-[10px] before:content-[''] active:bg-[#ca3431]/50 disabled:opacity-50"
+                >
+                  Try again
+                </button>
+              </div>
+            </div>
+          )}
+          {hasDepthMismatch && review && !reviewing && (
+            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/8 bg-[#22201d] px-3 py-1.5 text-[11px] text-ink-dim">
+              <span className="truncate font-mono tabular-nums">
+                Reviewed at depth {review.targetDepth}
+              </span>
+              <button
+                type="button"
+                onClick={() => void startGameReview()}
+                className="relative shrink-0 rounded-[6px] border border-[#7fbf45]/45 bg-[#2a3324] px-2.5 py-1 text-[11px] font-bold text-[#d9f0ba] before:absolute before:-inset-x-1 before:-inset-y-[10px] before:content-[''] active:bg-[#4f7f24]"
+              >
+                Re-run
+              </button>
+            </div>
+          )}
           <MobileReviewPlayer
             game={game}
             review={review}
@@ -2359,6 +2541,10 @@ export function BrilliantApp() {
               setRetrySolved(null);
               setRetryState('idle');
             }}
+            onFlip={() => setOrientation((o) => (o === 'white' ? 'black' : 'white'))}
+            isPlayingAuto={isPlayingAuto}
+            onToggleAutoPlay={() => setIsPlayingAuto((p) => !p)}
+            onOpenMore={() => setMobileReviewMoreOpen(true)}
             onStartReview={() => void startGameReview()}
             onCancelReview={cancelReview}
           />
@@ -2369,6 +2555,8 @@ export function BrilliantApp() {
           <div key="mobile-sub-analysis" className="pb-m3-fade-through flex min-h-0 flex-1 flex-col overflow-hidden">
           <MobileAnalysisView
             game={game}
+            orientation={orientation}
+            currentFen={activeFen}
             review={review}
             reviewing={reviewing}
             currentPly={currentPly}
@@ -2462,14 +2650,14 @@ export function BrilliantApp() {
                     <div className="truncate text-[13.5px] font-extrabold leading-tight tracking-[-0.015em] text-ink">
                       {game.opening?.name ?? 'Game Review'}
                     </div>
-                    <div className="mt-0.5 flex items-center gap-1.5 text-[10.5px] font-medium text-ink-dim">
+                    <div className="mt-0.5 flex items-center gap-1.5 text-[11px] font-medium text-ink-dim">
                       {game.opening?.eco && (
-                        <span className="shrink-0 rounded-[4px] bg-[#37342f] px-1.5 py-[1px] font-mono text-[9.5px] font-bold text-ink-muted">
+                        <span className="shrink-0 rounded-[4px] bg-[#37342f] px-1.5 py-[1px] font-mono text-[11px] font-bold text-ink-muted">
                           {game.opening.eco}
                         </span>
                       )}
                       {game.result !== '*' && (
-                        <span className="shrink-0 rounded-[4px] bg-[#1c1b19] px-1.5 py-[1px] font-mono text-[9.5px] font-bold text-ink-muted tabular-nums">
+                        <span className="shrink-0 rounded-[4px] bg-[#1c1b19] px-1.5 py-[1px] font-mono text-[11px] font-bold text-ink-muted tabular-nums">
                           {game.result}
                         </span>
                       )}
@@ -2478,62 +2666,18 @@ export function BrilliantApp() {
                   </div>
                 </div>
                 <div className="flex shrink-0 items-center gap-1">
-                  {review && !reviewing && keyMoments.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => setGuidedKeyMoments((v) => !v)}
-                      aria-pressed={guidedKeyMoments}
-                      aria-label="Toggle guided Key Moments"
-                      title={guidedKeyMoments ? 'Guided Key Moments (On)' : 'Guided Key Moments (Off)'}
-                      className={`pb-btn-secondary flex h-8 w-8 items-center justify-center rounded-[8px] ${
-                        guidedKeyMoments
-                          ? '!border-[#7fbf45]/60 !bg-[#2e3a24] !text-[#d9f0ba]'
-                          : ''
-                      }`}
-                    >
-                      <Crosshair size={16} />
-                    </button>
-                  )}
                   {review && !reviewing && (
                     <button
                       type="button"
                       onClick={() => setDesktopSummaryOpen(true)}
                       title="View Game Review Summary"
                       aria-label="View Game Review Summary"
-                      className="pb-btn-secondary flex h-8 w-8 items-center justify-center rounded-[8px]"
+                      className="pb-btn-secondary flex h-8 items-center gap-1.5 rounded-[8px] px-2.5 text-[11.5px] font-bold"
                     >
-                      <BarChart3 size={16} />
+                      <BarChart3 size={14} aria-hidden="true" />
+                      <span>Summary</span>
                     </button>
                   )}
-                  {review && !reviewing && (
-                    <button
-                      type="button"
-                      onClick={() => void startGameReview()}
-                      title="Re-run Game Review"
-                      aria-label="Re-run Game Review"
-                      className="pb-btn-secondary flex h-8 w-8 items-center justify-center rounded-[8px]"
-                    >
-                      <GameReviewCtaIcon size={17} />
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => openMorePage('import')}
-                    title="Import another game"
-                    aria-label="Import another game"
-                    className="pb-btn-secondary flex h-8 w-8 items-center justify-center rounded-[8px]"
-                  >
-                    <ImportIcon size={16} />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setShortcutsOpen(true)}
-                    title="Keyboard shortcuts (?)"
-                    aria-label="Keyboard shortcuts"
-                    className="pb-btn-secondary flex h-8 w-8 items-center justify-center rounded-[8px] text-ink-muted hover:text-white"
-                  >
-                    <Keyboard size={16} />
-                  </button>
                   <button
                     type="button"
                     onClick={() => setOrientation((o) => (o === 'white' ? 'black' : 'white'))}
@@ -2541,16 +2685,128 @@ export function BrilliantApp() {
                     aria-label="Flip board"
                     className="pb-btn-secondary flex h-8 w-8 items-center justify-center rounded-[8px] text-ink hover:text-white"
                   >
-                    <FlipBoardIcon size={17} />
+                    <FlipBoardIcon size={17} aria-hidden="true" />
                   </button>
+                  <div ref={reviewMoreRef} className="relative">
+                    <button
+                      ref={reviewMoreButtonRef}
+                      type="button"
+                      onClick={() => setReviewMoreOpen((v) => !v)}
+                      aria-haspopup="menu"
+                      aria-expanded={reviewMoreOpen}
+                      aria-controls="review-header-more-menu"
+                      aria-label="More review actions"
+                      title="More review actions"
+                      className="pb-btn-secondary flex h-8 w-8 items-center justify-center rounded-[8px] text-ink-muted hover:text-white"
+                    >
+                      <MoreHorizontal size={16} aria-hidden="true" />
+                    </button>
+                    {reviewMoreOpen && (
+                      <div
+                        id="review-header-more-menu"
+                        role="menu"
+                        aria-label="Review actions"
+                        className="absolute right-0 top-[calc(100%+6px)] z-30 w-56 rounded-[10px] border border-white/12 bg-[#2b2926] p-1 shadow-[0_12px_28px_rgba(0,0,0,0.45)]"
+                      >
+                        {review && !reviewing && keyMoments.length > 0 && (
+                          <button
+                            type="button"
+                            role="menuitemcheckbox"
+                            aria-checked={guidedKeyMoments}
+                            onClick={() => {
+                              setGuidedKeyMoments((v) => !v);
+                              setReviewMoreOpen(false);
+                            }}
+                            className="flex w-full items-center justify-between gap-2 rounded-[7px] px-2.5 py-2 text-left text-[12px] font-semibold text-ink transition-colors hover:bg-white/8 focus-visible:bg-white/10 focus-visible:outline-none"
+                          >
+                            <span className="flex items-center gap-2">
+                              <Crosshair size={14} className={guidedKeyMoments ? 'text-[#a3d46d]' : 'text-ink-muted'} aria-hidden="true" />
+                              <span>Guided Key Moments</span>
+                            </span>
+                            <span className="font-mono text-[11px] font-bold uppercase text-ink-dim">
+                              {guidedKeyMoments ? 'On' : 'Off'}
+                            </span>
+                          </button>
+                        )}
+                        {review && !reviewing && (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              setReviewMoreOpen(false);
+                              void startGameReview();
+                            }}
+                            className="flex w-full items-center gap-2 rounded-[7px] px-2.5 py-2 text-left text-[12px] font-semibold text-ink transition-colors hover:bg-white/8 focus-visible:bg-white/10 focus-visible:outline-none"
+                          >
+                            <GameReviewCtaIcon size={15} aria-hidden="true" />
+                            <span>Re-run Game Review</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setReviewMoreOpen(false);
+                            openMorePage('import');
+                          }}
+                          className="flex w-full items-center gap-2 rounded-[7px] px-2.5 py-2 text-left text-[12px] font-semibold text-ink transition-colors hover:bg-white/8 focus-visible:bg-white/10 focus-visible:outline-none"
+                        >
+                          <ImportIcon size={14} aria-hidden="true" />
+                          <span>Import another game</span>
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setReviewMoreOpen(false);
+                            setShortcutsOpen(true);
+                          }}
+                          className="flex w-full items-center justify-between gap-2 rounded-[7px] px-2.5 py-2 text-left text-[12px] font-semibold text-ink transition-colors hover:bg-white/8 focus-visible:bg-white/10 focus-visible:outline-none"
+                        >
+                          <span className="flex items-center gap-2">
+                            <Keyboard size={14} className="text-ink-muted" aria-hidden="true" />
+                            <span>Shortcuts</span>
+                          </span>
+                          <span className="font-mono text-[11px] font-bold text-ink-dim">?</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 </div>
               </div>
+
+              {/* Depth mismatch indicator */}
+              {hasDepthMismatch && review && (
+                <div className="flex items-center justify-between gap-2 border-b border-white/8 bg-[#22201d] px-4 py-1.5 text-[11px] text-ink-dim">
+                  <span className="truncate font-mono tabular-nums">
+                    Depth {review.targetDepth} · Settings: {settingsDepth}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void startGameReview()}
+                    className="shrink-0 rounded-[5px] border border-white/12 bg-white/5 px-2 py-0.5 text-[11px] font-bold text-ink-muted transition-colors hover:border-white/25 hover:bg-white/10 hover:text-ink"
+                  >
+                    Re-run
+                  </button>
+                </div>
+              )}
 
               {/* Review error */}
               {reviewError && (
                 <div className="border-b border-white/8 bg-[#262421] px-4 py-2">
-                  <div className="rounded-[7px] border border-[#ca3431]/50 bg-[#ca3431]/20 px-3 py-2 text-[12px] text-[#f5b4b2]">
-                    {reviewError}
+                  <div
+                    role="alert"
+                    className="flex items-center justify-between gap-2 rounded-[7px] border border-[#ca3431]/50 bg-[#ca3431]/20 px-3 py-2 text-[12px] text-[#f5b4b2]"
+                  >
+                    <span className="min-w-0 flex-1">{reviewError}</span>
+                    <button
+                      type="button"
+                      disabled={reviewing}
+                      onClick={() => void startGameReview()}
+                      className="shrink-0 rounded-[5px] border border-[#f5b4b2]/40 bg-[#ca3431]/30 px-2.5 py-1 text-[11px] font-bold text-[#fde4e3] transition-colors hover:bg-[#ca3431]/50 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      Try again
+                    </button>
                   </div>
                 </div>
               )}
@@ -2776,7 +3032,7 @@ export function BrilliantApp() {
                             ? `Key moment ${currentKeyIndex + 1} of ${keyMoments.length}`
                             : `${keyMoments.length} key moments`}
                         </div>
-                        <p className="truncate text-[10.5px] text-ink-dim">
+                        <p className="truncate text-[11px] text-ink-dim">
                           {activeKeyMoment
                             ? `${activeKeyMoment.san} · ${CLASSIFICATION_META[activeKeyMoment.classification].label}`
                             : 'Step through the moves that decided this game'}
@@ -2832,10 +3088,13 @@ export function BrilliantApp() {
                       <caption className="sr-only">Move classification counts by player</caption>
                       <thead>
                         <tr>
-                          <th className="w-[78px] text-left" />
+                          <th className="w-[78px] text-left">
+                            <span className="sr-only">Player</span>
+                          </th>
                           {summaryColumns.map((k) => (
                             <th key={k} className="pb-1 text-center" title={CLASSIFICATION_META[k].label}>
-                              <span className="inline-flex justify-center">
+                              <span className="sr-only">{CLASSIFICATION_META[k].label}</span>
+                              <span className="inline-flex justify-center" aria-hidden="true">
                                 <ClassificationBadge classification={k} size="sm" />
                               </span>
                             </th>
@@ -2851,7 +3110,7 @@ export function BrilliantApp() {
                         ).map((row) => (
                           <tr key={row.name}>
                             <td
-                              className="truncate pr-1 text-[10px] font-extrabold uppercase tracking-[0.06em] text-ink-dim"
+                              className="truncate pr-1 text-[11px] font-extrabold uppercase tracking-[0.06em] text-ink-dim"
                               title={row.name}
                             >
                               {row.name}
@@ -2946,6 +3205,7 @@ export function BrilliantApp() {
             prefs={prefs}
             onAnalyzeGame={(g) => handleLoadGame(g, true)}
             onOpenSettings={() => openMorePage('settings')}
+            onImmersiveChange={setOpeningsImmersive}
           />
         )}
 
@@ -2970,12 +3230,12 @@ export function BrilliantApp() {
           aria-modal="true"
           aria-label="Game Review Summary"
           onPointerDown={() => setDesktopSummaryOpen(false)}
-          className="pb-backdrop-enter fixed inset-0 z-[60] flex items-center justify-center bg-black/76 p-4 md:backdrop-blur-[2px]"
+          className="pb-backdrop-enter fixed inset-0 z-[60] flex items-end justify-center bg-black/76 p-0 sm:items-center sm:p-4 md:backdrop-blur-[2px]"
         >
           <div
             ref={desktopSummaryRef}
             onPointerDown={(e) => e.stopPropagation()}
-            className="pb-dialog-enter flex max-h-[88vh] w-full max-w-[560px] flex-col overflow-hidden rounded-[18px] border border-white/10 bg-[#262421] shadow-[0_24px_60px_rgba(0,0,0,0.65)]"
+            className="pb-dialog-enter flex max-h-[88dvh] w-full max-w-[560px] flex-col overflow-hidden rounded-t-[28px] border border-white/10 bg-[#262421] pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_24px_60px_rgba(0,0,0,0.65)] sm:rounded-[18px] sm:pb-0"
           >
             <div className="flex h-12 shrink-0 items-center justify-between border-b border-white/8 px-4">
               <h2 className="text-[14px] font-extrabold tracking-[-0.015em] text-ink">
@@ -2986,7 +3246,7 @@ export function BrilliantApp() {
                 onClick={() => setDesktopSummaryOpen(false)}
                 aria-label="Close Game Review Summary"
                 data-autofocus
-                className="pb-btn-ghost flex h-9 w-9 items-center justify-center rounded-[8px]"
+                className="pb-btn-ghost flex h-11 w-11 items-center justify-center rounded-[10px]"
               >
                 <CloseIcon size={18} />
               </button>
@@ -3029,12 +3289,12 @@ export function BrilliantApp() {
           aria-modal="true"
           aria-label="Keyboard shortcuts"
           onPointerDown={() => setShortcutsOpen(false)}
-          className="pb-backdrop-enter fixed inset-0 z-[60] flex items-center justify-center bg-black/76 p-4 md:backdrop-blur-[2px]"
+          className="pb-backdrop-enter fixed inset-0 z-[60] flex items-end justify-center bg-black/76 p-0 sm:items-center sm:p-4 md:backdrop-blur-[2px]"
         >
           <div
             ref={shortcutsRef}
             onPointerDown={(e) => e.stopPropagation()}
-            className="pb-dialog-enter w-full max-w-[380px] overflow-hidden rounded-[18px] border border-white/10 bg-[#262421] shadow-[0_24px_60px_rgba(0,0,0,0.65)]"
+            className="pb-dialog-enter max-h-[88dvh] w-full max-w-[380px] overflow-y-auto rounded-t-[28px] border border-white/10 bg-[#262421] pb-[max(1rem,env(safe-area-inset-bottom))] shadow-[0_24px_60px_rgba(0,0,0,0.65)] sm:rounded-[18px] sm:pb-0"
           >
             <div className="flex h-12 items-center justify-between border-b border-white/8 px-4">
               <h2 className="flex items-center gap-2 text-[14px] font-extrabold text-ink">
@@ -3046,7 +3306,7 @@ export function BrilliantApp() {
                 onClick={() => setShortcutsOpen(false)}
                 aria-label="Close keyboard shortcuts"
                 data-autofocus
-                className="pb-btn-ghost flex h-9 w-9 items-center justify-center rounded-[8px]"
+                className="pb-btn-ghost flex h-11 w-11 items-center justify-center rounded-[10px]"
               >
                 <CloseIcon size={18} />
               </button>
@@ -3074,6 +3334,117 @@ export function BrilliantApp() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* Mobile Review Options Bottom Sheet */}
+      {isCompact && view === 'review' && game && (
+        <MobileBottomSheet
+          open={mobileReviewMoreOpen}
+          onClose={() => setMobileReviewMoreOpen(false)}
+          title="Review options"
+        >
+          <div className="divide-y divide-white/[0.06] px-2">
+            <button
+              type="button"
+              onClick={() => {
+                setOrientation((o) => (o === 'white' ? 'black' : 'white'));
+                setMobileReviewMoreOpen(false);
+              }}
+              className="flex min-h-[52px] w-full items-center gap-3.5 rounded-[12px] px-3 text-left text-[14.5px] font-bold text-ink active:bg-white/[0.06]"
+            >
+              <span className="shrink-0 text-ink-muted" aria-hidden="true">
+                <FlipBoardIcon size={20} />
+              </span>
+              <span>Flip board</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={reviewing || inVariation || currentPly >= game.moves.length}
+              onClick={() => {
+                setIsPlayingAuto((p) => !p);
+                setMobileReviewMoreOpen(false);
+              }}
+              className="flex min-h-[52px] w-full items-center gap-3.5 rounded-[12px] px-3 text-left text-[14.5px] font-bold text-ink active:bg-white/[0.06] disabled:opacity-40"
+            >
+              <span className={`shrink-0 ${isPlayingAuto ? 'text-[#7fbf45]' : 'text-ink-muted'}`} aria-hidden="true">
+                {isPlayingAuto ? <PauseGlyphIcon size={20} /> : <PlayGlyphIcon size={20} />}
+              </span>
+              <span>{isPlayingAuto ? 'Pause auto-play' : 'Auto-play replay'}</span>
+            </button>
+
+            <button
+              type="button"
+              role="switch"
+              aria-checked={prefs.ttsEnabled}
+              onClick={() => {
+                const next = !prefs.ttsEnabled;
+                if (!next) stopSpeak();
+                updatePrefs({ ttsEnabled: next });
+              }}
+              className="flex min-h-[52px] w-full items-center justify-between gap-3 rounded-[12px] px-3 text-left text-[14.5px] font-bold text-ink active:bg-white/[0.06]"
+            >
+              <span className="flex items-center gap-3.5">
+                {prefs.ttsEnabled ? (
+                  <Volume2 size={20} className="shrink-0 text-[#7fbf45]" aria-hidden="true" />
+                ) : (
+                  <VolumeX size={20} className="shrink-0 text-ink-muted" aria-hidden="true" />
+                )}
+                <span>Voiceover</span>
+              </span>
+              <span
+                className={`rounded-full px-2.5 py-0.5 font-mono text-[11px] font-bold uppercase ${
+                  prefs.ttsEnabled ? 'bg-[#2a3324] text-[#a9d874]' : 'bg-white/[0.07] text-ink-dim'
+                }`}
+              >
+                {prefs.ttsEnabled ? 'On' : 'Off'}
+              </span>
+            </button>
+
+            {review && !reviewing && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileReviewMoreOpen(false);
+                  void startGameReview();
+                }}
+                className="flex min-h-[52px] w-full items-center gap-3.5 rounded-[12px] px-3 text-left text-[14.5px] font-bold text-ink active:bg-white/[0.06]"
+              >
+                <span className="shrink-0 text-[#7fbf45]" aria-hidden="true">
+                  <GameReviewCtaIcon size={20} />
+                </span>
+                <span>Re-run Game Review</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => void handleSharePgn()}
+              className="flex min-h-[52px] w-full items-center gap-3.5 rounded-[12px] px-3 text-left text-[14.5px] font-bold text-ink active:bg-white/[0.06]"
+            >
+              {shareCopied ? (
+                <Check size={19} className="shrink-0 text-[#7fbf45]" aria-hidden="true" />
+              ) : (
+                <Copy size={19} className="shrink-0 text-ink-muted" aria-hidden="true" />
+              )}
+              <span>{shareCopied ? 'PGN copied' : 'Copy PGN'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setMobileReviewMoreOpen(false);
+                openMorePage('import');
+              }}
+              className="flex min-h-[52px] w-full items-center gap-3.5 rounded-[12px] px-3 text-left text-[14.5px] font-bold text-ink active:bg-white/[0.06]"
+            >
+              <span className="shrink-0 text-ink-muted" aria-hidden="true">
+                <ImportIcon size={19} />
+              </span>
+              <span>Import another game</span>
+            </button>
+          </div>
+        </MobileBottomSheet>
       )}
 
       {/* Mobile Bottom Tab Bar — in-flow at the bottom of the phone shell */}

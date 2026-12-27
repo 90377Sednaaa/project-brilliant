@@ -2,24 +2,28 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  CLASSIFICATION_META,
   type AnalyzedMove,
+  type Color,
   type EngineLine,
   type EngineScore,
   type GameReviewSummary,
   type ImportedGame,
   type ParsedMove,
 } from '@project-brilliant/chess-core';
-import { Compass, GitBranch, List, Loader2, Pencil, RotateCcw } from 'lucide-react';
+import { Check, Compass, Copy, GitBranch, List, Loader2, RotateCcw } from 'lucide-react';
 import { renderFigurineSan } from './ChessFigurine';
 import { ClassificationBadge } from './ClassificationBadge';
 import { HorizontalEvalBar } from './EvalBar';
 import { MobileBottomSheet } from './MobileBottomSheet';
 import { MobileFullPage } from './MobileFullPage';
 import {
+  FirstIcon,
   FlipBoardIcon,
   GameReviewCtaIcon,
   HistoryIcon,
   ImportIcon,
+  LastIcon,
   NextIcon,
   PlayIcon,
   PrevIcon,
@@ -37,6 +41,9 @@ export interface MobileAnalysisViewProps {
   currentScore: EngineScore;
   currentScoreLabel: string;
   hasEval: boolean;
+  orientation?: Color;
+  currentFen?: string;
+  pgnText?: string;
   isLiveEvalLoading?: boolean;
   liveLine?: EngineLine;
   inVariation?: boolean;
@@ -59,7 +66,7 @@ export interface MobileAnalysisViewProps {
 }
 
 const DOCK_BTN_BASE =
-  'pb-press flex h-12 min-w-0 flex-col items-center justify-center gap-[3px] rounded-[10px] px-1 text-[10.5px] font-semibold leading-none tracking-[0.01em] text-[#989795] transition-colors hover:bg-white/5 hover:text-ink disabled:cursor-not-allowed disabled:opacity-35';
+  'pb-press flex h-12 min-w-0 flex-col items-center justify-center gap-[3px] rounded-[10px] px-1 text-[11px] font-semibold leading-none tracking-[0.01em] text-[#989795] transition-colors hover:bg-white/5 hover:text-ink disabled:cursor-not-allowed disabled:opacity-35';
 
 /**
  * Chess.com-authentic Mobile Analysis View (zero page scroll inside 100dvh):
@@ -77,6 +84,9 @@ export function MobileAnalysisView({
   currentScore,
   currentScoreLabel,
   hasEval,
+  orientation = 'white',
+  currentFen,
+  pgnText,
   isLiveEvalLoading = false,
   liveLine,
   inVariation = false,
@@ -99,6 +109,7 @@ export function MobileAnalysisView({
 }: MobileAnalysisViewProps) {
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [summaryOpen, setSummaryOpen] = useState(false);
+  const [copiedKind, setCopiedKind] = useState<'fen' | 'pgn' | null>(null);
   const [boardPx, setBoardPx] = useState<number | null>(null);
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const activeRef = useRef<HTMLButtonElement | null>(null);
@@ -185,34 +196,83 @@ export function MobileAnalysisView({
     game.result !== '*' ? ` ${game.result}` : ''
   }`;
   const showResult = Boolean(game.result && game.result !== '*' && rows.length > 0);
-  const chromeOffset = pvMoves.length > 0 ? 318 : 292;
+  const resolvedFen =
+    currentFen ??
+    (currentPly > 0 ? game.moves[currentPly - 1]?.fenAfter : undefined) ??
+    game.initialFen;
+  const resolvedPgn = pgnText ?? game.pgn;
+
+  const copiedTimerRef = useRef<number | null>(null);
+  useEffect(
+    () => () => {
+      if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current);
+    },
+    []
+  );
+
+  const copyText = (kind: 'fen' | 'pgn', value: string) => {
+    if (!value || typeof document === 'undefined') return;
+    const markCopied = () => {
+      setCopiedKind(kind);
+      if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current);
+      copiedTimerRef.current = window.setTimeout(() => setCopiedKind(null), 1800);
+    };
+    const fallbackCopy = () => {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = value;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+        markCopied();
+      } catch {
+        // ignore clipboard errors
+      }
+    };
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(value).then(markCopied).catch(fallbackCopy);
+    } else {
+      fallbackCopy();
+    }
+  };
+
+  const chromeOffset = pvMoves.length > 0 ? 300 : 278;
 
   const renderMoveCell = (move?: ParsedMove) => {
     if (!move) return <div className="flex-1" />;
     const active = move.ply === currentPly;
     const analyzed = analyzedByPly.get(move.ply);
-    const showBadge =
-      analyzed &&
-      analyzed.classification !== 'good' &&
-      analyzed.classification !== 'excellent';
+    const classificationLabel = analyzed
+      ? `, ${CLASSIFICATION_META[analyzed.classification].label}`
+      : '';
 
     return (
       <button
         ref={active ? activeRef : undefined}
         type="button"
         onClick={() => onSelectPly(move.ply)}
-        aria-current={active ? 'true' : undefined}
-        aria-label={`Move ${move.moveNumber} ${move.color}: ${move.san}`}
-        className={`flex flex-1 items-center gap-1.5 rounded-[5px] px-2 py-[4px] text-left transition-colors ${
+        aria-current={active ? 'step' : undefined}
+        aria-label={`Move ${move.moveNumber} ${move.color}: ${move.san}${classificationLabel}`}
+        className={`relative flex min-h-[44px] flex-1 items-center gap-1.5 rounded-[5px] px-2 py-2.5 text-left transition-colors ${
           active
             ? 'bg-[#4a4742] text-white ring-1 ring-white/25'
             : 'text-[#dedad1] hover:bg-white/[0.05]'
         }`}
       >
-        {showBadge && analyzed ? (
-          <ClassificationBadge classification={analyzed.classification} size="sm" />
+        {active && (
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-y-[5px] left-0 w-[2.5px] rounded-r-full bg-[#81b64c]"
+          />
+        )}
+        {analyzed ? (
+          <ClassificationBadge classification={analyzed.classification} size="xs" />
         ) : (
-          <span aria-hidden="true" className="h-[22px] w-[22px] shrink-0" />
+          <span aria-hidden="true" className="h-[18px] w-[18px] shrink-0" />
         )}
         <span
           className={`truncate text-[13.5px] leading-tight tracking-[-0.01em] tabular-nums ${
@@ -234,30 +294,34 @@ export function MobileAnalysisView({
         </span>
         <button
           type="button"
-          onClick={onOpenImport}
-          aria-label="Import or edit game"
-          title="Import game"
-          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[6px] text-ink-muted transition-colors hover:bg-white/[0.06] hover:text-ink"
+          onClick={onFlipBoard}
+          aria-label="Flip board"
+          aria-pressed={orientation === 'black'}
+          title="Flip board"
+          className="group relative z-10 -my-2 -mr-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-[10px] text-ink-muted transition-colors hover:text-ink"
         >
-          <Pencil size={14} />
+          <span className="flex h-7 w-7 items-center justify-center rounded-[6px] transition-colors group-hover:bg-white/[0.06]">
+            <FlipBoardIcon size={15} />
+          </span>
         </button>
       </div>
 
-      {/* 2. Embedded Full-Width Horizontal Stockfish Eval Bar (26px incl. padding, ZERO cyan) */}
-      <div className="shrink-0 px-2 pb-1">
+      {/* 2. Embedded Full-Width Horizontal Stockfish Eval Bar (24px incl. padding, ZERO cyan) */}
+      <div className="shrink-0 px-3 pb-0.5">
         <HorizontalEvalBar
           score={currentScore}
+          orientation={orientation}
           isAnalyzing={reviewing || isLiveEvalLoading}
           hasEval={hasEval}
           variant="embedded"
         />
       </div>
 
-      {/* 3. Optional Compact Engine PV Row (26px when available) */}
+      {/* 3. Optional Compact Engine PV Row (22px when available) */}
       {pvMoves.length > 0 && (
-        <div className="flex h-[26px] shrink-0 items-center gap-2 overflow-hidden px-2.5 pb-1">
+        <div className="flex h-[22px] shrink-0 items-center gap-2 overflow-hidden px-3 pb-0.5">
           <span
-            className={`shrink-0 rounded-[4px] px-1.5 py-[2px] font-mono text-[10.5px] font-extrabold leading-none tabular-nums ${
+            className={`shrink-0 rounded-[4px] px-1.5 py-[2px] font-mono text-[11px] font-extrabold leading-none tabular-nums ${
               whiteAhead
                 ? 'bg-[#f0eee9] text-[#1f1e1c]'
                 : 'bg-[#403d39] text-[#f0eee9]'
@@ -288,7 +352,7 @@ export function MobileAnalysisView({
       </div>
 
       {/* 5. Centered Opening Name Strip (or What-If branch bar when exploring) */}
-      <div className="flex h-7 shrink-0 items-center justify-center border-y border-white/[0.06] bg-[#262421] px-3">
+      <div className="flex h-6 shrink-0 items-center justify-center border-y border-white/[0.06] bg-[#262421] px-3">
         {inVariation ? (
           <div className="flex w-full min-w-0 items-center justify-between gap-2">
             <div className="flex min-w-0 items-center gap-1.5">
@@ -303,7 +367,7 @@ export function MobileAnalysisView({
               <button
                 type="button"
                 onClick={onExitVariation}
-                className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#364429] px-2 py-0.5 text-[10.5px] font-extrabold text-[#d9f0ba] hover:bg-[#445634]"
+                className="relative inline-flex shrink-0 items-center gap-1 rounded-full bg-[#364429] px-2.5 py-1 text-[11px] font-extrabold text-[#d9f0ba] before:absolute before:-inset-x-2 before:-inset-y-3 before:content-[''] hover:bg-[#445634]"
               >
                 <RotateCcw size={10} />
                 <span>Resume</span>
@@ -320,11 +384,11 @@ export function MobileAnalysisView({
       {/* 6. Independently Scrollable 2-Column Move List (fills remaining 100dvh height) */}
       <div
         ref={scrollerRef}
-        className="pb-move-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 py-1"
+        className="pb-move-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-0.5"
       >
         {rows.length === 0 ? (
           <div className="flex h-full items-center justify-center px-4 text-center text-[12px] text-ink-muted">
-            No moves loaded yet. Tap the pencil icon to import a game.
+            No moves loaded yet. Open Options to import a game.
           </div>
         ) : (
           <div className="space-y-[1px]">
@@ -352,7 +416,7 @@ export function MobileAnalysisView({
       </div>
 
       {/* 7. Bottom 5-Slot Analysis Dock (62px + safe-area-inset-bottom) */}
-      <div className="grid h-[calc(62px+env(safe-area-inset-bottom))] shrink-0 grid-cols-5 items-end gap-0.5 border-t border-white/10 bg-[#1f1e1c] px-1.5 pb-[calc(4px+env(safe-area-inset-bottom))]">
+      <div className="grid h-[calc(62px+var(--pb-safe-bottom,env(safe-area-inset-bottom)))] shrink-0 grid-cols-5 items-end gap-0.5 border-t border-white/10 bg-[#1f1e1c] px-1.5 pb-[calc(4px+var(--pb-safe-bottom,env(safe-area-inset-bottom)))]">
         <button
           type="button"
           onClick={() => setOptionsOpen(true)}
@@ -382,7 +446,7 @@ export function MobileAnalysisView({
             disabled={game.moves.length === 0}
             aria-label={review ? 'Open Game Review' : 'Start Game Review'}
             title={review ? 'Open Game Review' : 'Start Game Review'}
-            className="pb-press -mt-2.5 flex h-[50px] w-full max-w-[66px] items-center justify-center rounded-[12px] border-0 bg-[#81b64c] text-white shadow-[0_4px_0_#537133] transition-[transform,background-color] hover:bg-[#90c45c] active:translate-y-[2px] disabled:opacity-40"
+            className="pb-press -mt-2.5 flex h-[50px] w-full max-w-[66px] items-center justify-center rounded-[12px] border-0 bg-[#4f7f24] text-white shadow-[0_4px_0_#345516] transition-[transform,background-color] hover:bg-[#5c922c] active:translate-y-[2px] disabled:opacity-40"
           >
             {reviewing ? (
               <Loader2 size={22} className="animate-spin" />
@@ -415,6 +479,16 @@ export function MobileAnalysisView({
         </button>
       </div>
 
+      {copiedKind && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="pointer-events-none fixed bottom-[calc(76px+var(--pb-safe-bottom,env(safe-area-inset-bottom)))] left-1/2 z-40 -translate-x-1/2 rounded-full border border-[#7fbf45]/45 bg-[#242c1d]/95 px-3.5 py-1.5 text-[12px] font-bold text-[#d9f0ba] shadow-lg"
+        >
+          {copiedKind === 'fen' ? 'FEN copied' : 'PGN copied'}
+        </div>
+      )}
+
       {/* Options Bottom Sheet */}
       <MobileBottomSheet
         open={optionsOpen}
@@ -424,22 +498,46 @@ export function MobileAnalysisView({
       >
         <div className="space-y-1.5 p-3">
           {[
-            { label: 'Flip Board', icon: <FlipBoardIcon size={19} />, action: onFlipBoard },
-            { label: 'Import Game', icon: <ImportIcon size={19} />, action: onOpenImport },
-            { label: 'Game History', icon: <HistoryIcon size={20} />, action: onOpenHistory },
-            { label: 'Play Bots', icon: <PlayIcon size={22} />, action: onOpenPlay },
-            { label: 'Board Themes', icon: <ThemesIcon size={19} />, action: onOpenThemes },
-            { label: 'Settings', icon: <SettingsIcon size={19} />, action: onOpenSettings },
+            {
+              label: 'Jump to Start',
+              icon: <FirstIcon size={19} />,
+              action: () => onSelectPly(0),
+              disabled: currentPly === 0 && !inVariation,
+            },
+            {
+              label: 'Jump to End',
+              icon: <LastIcon size={19} />,
+              action: () => onSelectPly(game.moves.length),
+              disabled: currentPly >= game.moves.length && !inVariation,
+            },
+            {
+              label: copiedKind === 'fen' ? 'FEN Copied' : 'Copy FEN',
+              icon: copiedKind === 'fen' ? <Check size={18} className="text-[#a3dd63]" /> : <Copy size={18} />,
+              action: () => copyText('fen', resolvedFen),
+              disabled: !resolvedFen,
+            },
+            {
+              label: copiedKind === 'pgn' ? 'PGN Copied' : 'Copy PGN',
+              icon: copiedKind === 'pgn' ? <Check size={18} className="text-[#a3dd63]" /> : <Copy size={18} />,
+              action: () => copyText('pgn', resolvedPgn),
+              disabled: !resolvedPgn,
+            },
+            { label: 'Import Game', icon: <ImportIcon size={19} />, action: onOpenImport, disabled: false },
+            { label: 'Game History', icon: <HistoryIcon size={20} />, action: onOpenHistory, disabled: false },
+            { label: 'Play Bots', icon: <PlayIcon size={22} />, action: onOpenPlay, disabled: false },
+            { label: 'Board Themes', icon: <ThemesIcon size={19} />, action: onOpenThemes, disabled: false },
+            { label: 'Settings', icon: <SettingsIcon size={19} />, action: onOpenSettings, disabled: false },
           ].map((item, idx) => (
             <button
               key={item.label}
               type="button"
+              disabled={item.disabled}
               style={{ animationDelay: `${idx * 25}ms` }}
               onClick={() => {
                 setOptionsOpen(false);
                 item.action();
               }}
-              className="pb-sheet-item pb-m3-state flex w-full items-center gap-3 rounded-[14px] bg-[#302e2b] px-4 py-3 text-left text-[13.5px] font-bold text-ink hover:bg-[#3a3733]"
+              className="pb-sheet-item pb-m3-state flex w-full items-center gap-3 rounded-[14px] bg-[#302e2b] px-4 py-3 text-left text-[13.5px] font-bold text-ink hover:bg-[#3a3733] disabled:cursor-not-allowed disabled:opacity-40"
             >
               <span className="flex h-6 w-6 items-center justify-center">{item.icon}</span>
               <span>{item.label}</span>

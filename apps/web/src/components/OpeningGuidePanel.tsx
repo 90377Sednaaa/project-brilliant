@@ -147,21 +147,21 @@ export function OpeningGuideCatalog({
             onChange={(e) => setQuery(e.target.value)}
             placeholder={`Search ${OPENING_LESSONS.length} openings & gambits…`}
             aria-label="Search openings"
-            className="h-8 w-full rounded-[8px] border border-white/[0.07] bg-[#1b1a18] pl-8 pr-[78px] text-[12px] font-medium text-ink placeholder:text-ink-dim transition-colors focus:border-white/20 focus:outline-none"
+            className="h-11 w-full rounded-[8px] border border-white/[0.07] bg-[#1b1a18] pl-8 pr-[78px] text-[16px] font-medium text-ink placeholder:text-ink-dim transition-colors focus:border-white/20 focus:outline-none sm:h-8 sm:text-[12px]"
           />
           {query ? (
             <button
               type="button"
               onClick={() => setQuery('')}
               aria-label="Clear search"
-              className="absolute right-1.5 top-1/2 inline-flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded-[5px] text-ink-dim hover:bg-white/[0.08] hover:text-ink"
+              className="absolute right-0.5 top-1/2 inline-flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-[6px] text-ink-dim hover:bg-white/[0.08] hover:text-ink sm:right-1.5 sm:h-5 sm:w-5"
             >
               <X size={12} />
             </button>
           ) : (
             <span
               title={`${totalChallengesCleared} of ${TOTAL_OPENING_CHALLENGES} challenges cleared`}
-              className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 font-mono text-[10px] font-semibold tabular-nums text-ink-dim"
+              className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 font-mono text-[11px] font-semibold tabular-nums text-ink-dim"
             >
               ★ {totalChallengesCleared}/{TOTAL_OPENING_CHALLENGES}
             </span>
@@ -209,7 +209,7 @@ export function OpeningGuideCatalog({
                       role="tab"
                       aria-selected={active}
                       onClick={() => onChangeCategoryFilter(cat.id)}
-                      className={`group relative z-10 inline-flex h-8 min-w-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-[7px] px-1.5 text-[11.5px] font-bold leading-none transition-[color,scale] duration-200 active:scale-[0.97] motion-reduce:transition-none ${
+                      className={`group relative z-10 inline-flex min-h-[44px] min-w-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-[7px] px-1.5 text-[11.5px] font-bold leading-none transition-[color,scale] duration-200 active:scale-[0.97] motion-reduce:transition-none sm:h-8 sm:min-h-0 ${
                         active
                           ? isGambit
                             ? 'text-[#f8d08d]'
@@ -231,7 +231,7 @@ export function OpeningGuideCatalog({
                       )}
                       <span>{cat.label}</span>
                       <span
-                        className={`inline-flex h-[17px] min-w-[20px] shrink-0 items-center justify-center rounded-[5px] px-1 text-[10px] font-bold leading-none tabular-nums transition-[background-color,color] duration-200 ${
+                        className={`inline-flex h-[17px] min-w-[20px] shrink-0 items-center justify-center rounded-[5px] px-1 text-[11px] font-bold leading-none tabular-nums transition-[background-color,color] duration-200 ${
                           active
                             ? isGambit
                               ? 'bg-[#e5a349]/20 text-[#f5c879]'
@@ -312,14 +312,14 @@ export function OpeningGuideCatalog({
                       )}
                     </div>
                     <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
-                      <span className="font-mono text-[10px] font-bold text-ink-dim">
+                      <span className="font-mono text-[11px] font-bold text-ink-dim">
                         {opening.eco}
                       </span>
-                      <span className={`rounded-[4px] px-1.5 py-[1px] text-[9.5px] font-extrabold ${diff.className}`}>
+                      <span className={`rounded-[4px] px-1.5 py-[1px] text-[11px] font-extrabold ${diff.className}`}>
                         {diff.label}
                       </span>
                       {isGambit && (
-                        <span className="inline-flex items-center gap-0.5 rounded-[4px] bg-[#3b2a16] px-1.5 py-[1px] text-[9.5px] font-extrabold text-[#f6cb85]">
+                        <span className="inline-flex items-center gap-0.5 rounded-[4px] bg-[#3b2a16] px-1.5 py-[1px] text-[11px] font-extrabold text-[#f6cb85]">
                           <Flame size={9} aria-hidden="true" />
                           Gambit
                         </span>
@@ -335,10 +335,10 @@ export function OpeningGuideCatalog({
 
               <p className="text-[12px] leading-snug text-ink-muted">{opening.tagline}</p>
               <div className="flex items-center justify-between gap-2 border-t border-white/[0.06] pt-1.5">
-                <span className="truncate font-mono text-[10.5px] font-semibold text-ink-dim">
+                <span className="truncate font-mono text-[11px] font-semibold text-ink-dim">
                   {preview}
                 </span>
-                <span className="flex shrink-0 items-center gap-2 font-mono text-[10px] font-semibold text-ink-dim">
+                <span className="flex shrink-0 items-center gap-2 font-mono text-[11px] font-semibold text-ink-dim">
                   {chScore > 0 && (
                     <span
                       title={`${chScore}/${CHALLENGES_PER_OPENING} challenges cleared`}
@@ -446,17 +446,17 @@ export function OpeningLessonPlayerPanel({
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {/* Lesson header + Back */}
-      <div className="shrink-0 space-y-2 border-b border-white/8 px-4 py-2.5">
+      <div className="shrink-0 space-y-1.5 border-b border-white/8 px-3 py-2 md:space-y-2 md:px-4 md:py-2.5">
         <div className="flex items-center justify-between gap-2">
           <button
             type="button"
             onClick={onBack}
-            className="inline-flex items-center gap-1 rounded-[7px] px-1.5 py-1 text-[12px] font-bold text-ink-muted transition-colors hover:bg-white/[0.06] hover:text-ink"
+            className="hidden items-center gap-1 rounded-[7px] px-1.5 py-1 text-[12px] font-bold text-ink-muted transition-colors hover:bg-white/[0.06] hover:text-ink md:inline-flex"
           >
             <ArrowLeft size={14} />
             <span>Openings</span>
           </button>
-          <span className="inline-flex items-center gap-1.5 rounded-[6px] bg-white/[0.06] px-2 py-0.5 text-[10.5px] font-bold text-ink-muted">
+          <span className="inline-flex items-center gap-1.5 rounded-[6px] bg-white/[0.06] px-2 py-0.5 text-[11px] font-bold text-ink-muted">
             <img
               src={getPieceAssetUrl(pieceSetId, lesson.side === 'white' ? 'wK' : 'bK')}
               alt=""
@@ -468,15 +468,18 @@ export function OpeningLessonPlayerPanel({
             <span className="capitalize">For {lesson.side}</span>
             <span className="font-mono text-ink-dim">· {lesson.eco}</span>
           </span>
+          <span className="shrink-0 font-mono text-[11px] font-bold tabular-nums text-ink-dim md:hidden">
+            {Math.min(currentProgressIdx, totalCount)}/{totalCount}
+          </span>
         </div>
 
-        <div className="flex items-center justify-between gap-2">
+        <div className="hidden items-center justify-between gap-2 md:flex">
           <div className="flex min-w-0 items-center gap-2">
             <h2 className="truncate text-[15.5px] font-extrabold tracking-[-0.015em] text-ink">
               {lesson.name}
             </h2>
             {lesson.category === 'gambit' && (
-              <span className="inline-flex shrink-0 items-center gap-0.5 rounded-[5px] bg-[#3b2a16] px-1.5 py-0.5 text-[9.5px] font-extrabold text-[#f6cb85]">
+              <span className="inline-flex shrink-0 items-center gap-0.5 rounded-[5px] bg-[#3b2a16] px-1.5 py-0.5 text-[11px] font-extrabold text-[#f6cb85]">
                 <Flame size={10} aria-hidden="true" />
                 Gambit
               </span>
@@ -506,7 +509,7 @@ export function OpeningLessonPlayerPanel({
             role="tab"
             aria-selected={mode === 'learn'}
             onClick={() => onChangeMode('learn')}
-            className={`inline-flex items-center justify-center gap-1 rounded-[6px] py-1.5 text-[11.5px] font-extrabold transition-[background-color,color] duration-200 ${
+            className={`inline-flex min-h-[44px] items-center justify-center gap-1 rounded-[6px] py-1.5 text-[11.5px] font-extrabold transition-[background-color,color] duration-200 md:min-h-0 ${
               mode === 'learn' ? 'bg-[#3b3833] text-ink' : 'text-ink-muted hover:text-ink'
             }`}
           >
@@ -518,7 +521,7 @@ export function OpeningLessonPlayerPanel({
             role="tab"
             aria-selected={mode === 'practice'}
             onClick={() => onChangeMode('practice')}
-            className={`inline-flex items-center justify-center gap-1 rounded-[6px] py-1.5 text-[11.5px] font-extrabold transition-[background-color,color] duration-200 ${
+            className={`inline-flex min-h-[44px] items-center justify-center gap-1 rounded-[6px] py-1.5 text-[11.5px] font-extrabold transition-[background-color,color] duration-200 md:min-h-0 ${
               mode === 'practice' ? 'bg-[#3b3833] text-ink' : 'text-ink-muted hover:text-ink'
             }`}
           >
@@ -530,7 +533,7 @@ export function OpeningLessonPlayerPanel({
             role="tab"
             aria-selected={mode === 'challenge'}
             onClick={() => onChangeMode('challenge')}
-            className={`inline-flex items-center justify-center gap-1 rounded-[6px] py-1.5 text-[11.5px] font-extrabold transition-[background-color,color] duration-200 ${
+            className={`inline-flex min-h-[44px] items-center justify-center gap-1 rounded-[6px] py-1.5 text-[11.5px] font-extrabold transition-[background-color,color] duration-200 md:min-h-0 ${
               mode === 'challenge' ? 'bg-[#3b3833] text-[#f6cb85]' : 'text-ink-muted hover:text-ink'
             }`}
           >
@@ -564,11 +567,11 @@ export function OpeningLessonPlayerPanel({
                 {challengeCleanCount}/{challenges.length} solved cleanly on the first try in the {lesson.name}.
               </p>
             </div>
-            <div className="grid grid-cols-2 gap-2 pt-1">
+            <div className="grid grid-cols-3 gap-2 pt-1">
               <button
                 type="button"
                 onClick={onRetryChallenges}
-                className="pb-btn-secondary inline-flex h-10 items-center justify-center gap-1.5 rounded-[9px] text-[12.5px] font-bold"
+                className="pb-btn-secondary inline-flex h-10 items-center justify-center gap-1 rounded-[9px] text-[12px] font-bold"
               >
                 <RotateCcw size={14} />
                 <span>Retry</span>
@@ -576,10 +579,18 @@ export function OpeningLessonPlayerPanel({
               <button
                 type="button"
                 onClick={onOpenExplorerHere}
-                className="pb-btn-secondary inline-flex h-10 items-center justify-center gap-1.5 rounded-[9px] text-[12.5px] font-bold"
+                className="pb-btn-secondary inline-flex h-10 items-center justify-center gap-1 rounded-[9px] text-[12px] font-bold"
               >
                 <BarChart2 size={14} />
-                <span>Live Stats</span>
+                <span>Stats</span>
+              </button>
+              <button
+                type="button"
+                onClick={onOpenReview}
+                className="pb-btn-secondary inline-flex h-10 items-center justify-center gap-1 rounded-[9px] text-[12px] font-bold"
+              >
+                <GameReviewIcon size={14} />
+                <span>Review</span>
               </button>
             </div>
             {hasNextOpening && (
@@ -610,22 +621,30 @@ export function OpeningLessonPlayerPanel({
               <Target size={16} />
               <span>Take Challenges</span>
             </button>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-3 gap-2">
               <button
                 type="button"
                 onClick={onRetryPractice}
-                className="pb-btn-secondary inline-flex h-10 items-center justify-center gap-1.5 rounded-[9px] text-[12.5px] font-bold"
+                className="pb-btn-secondary inline-flex h-10 items-center justify-center gap-1 rounded-[9px] text-[12px] font-bold"
               >
                 <RotateCcw size={14} />
-                <span>Practice Again</span>
+                <span>Retry</span>
               </button>
               <button
                 type="button"
                 onClick={onOpenExplorerHere}
-                className="pb-btn-secondary inline-flex h-10 items-center justify-center gap-1.5 rounded-[9px] text-[12.5px] font-bold"
+                className="pb-btn-secondary inline-flex h-10 items-center justify-center gap-1 rounded-[9px] text-[12px] font-bold"
               >
                 <BarChart2 size={14} />
-                <span>Live Stats</span>
+                <span>Stats</span>
+              </button>
+              <button
+                type="button"
+                onClick={onOpenReview}
+                className="pb-btn-secondary inline-flex h-10 items-center justify-center gap-1 rounded-[9px] text-[12px] font-bold"
+              >
+                <GameReviewIcon size={14} />
+                <span>Review</span>
               </button>
             </div>
           </div>
@@ -637,7 +656,7 @@ export function OpeningLessonPlayerPanel({
                   <Target size={13} />
                   <span>Challenge {challengeIndex + 1} of {challenges.length}</span>
                 </span>
-                <span className="font-mono text-[10.5px] font-bold tabular-nums text-ink-dim">
+                <span className="font-mono text-[11px] font-bold tabular-nums text-ink-dim">
                   {challengeCleanCount}/{challenges.length} ★
                 </span>
               </div>
@@ -674,7 +693,7 @@ export function OpeningLessonPlayerPanel({
                 >
                   <div className="flex flex-wrap items-center gap-1.5">
                     {(challengeStatus === 'solved' || challengeStatus === 'revealed') && (
-                      <span className="inline-flex shrink-0 items-center rounded-[4px] bg-[#e7f2dc] px-1.5 py-[2px] font-mono text-[10.5px] font-extrabold leading-none text-[#2c5611] ring-1 ring-[#6c9c43]/25">
+                      <span className="inline-flex shrink-0 items-center rounded-[4px] bg-[#e7f2dc] px-1.5 py-[2px] font-mono text-[11px] font-extrabold leading-none text-[#2c5611] ring-1 ring-[#6c9c43]/25">
                         {activeChallenge.moveNumber}
                         {activeChallenge.color === 'white' ? '.' : '...'} {activeChallenge.san}
                       </span>
@@ -700,7 +719,7 @@ export function OpeningLessonPlayerPanel({
               <div className="space-y-2.5 rounded-[11px] border border-white/[0.08] bg-[#1f1e1c] p-3">
                 {activeChallenge.followUp && (
                   <div>
-                    <h3 className="text-[10px] font-extrabold uppercase tracking-[0.06em] text-[#a9d874]">
+                    <h3 className="text-[11px] font-extrabold uppercase tracking-[0.06em] text-[#a9d874]">
                       Typical Continuation
                     </h3>
                     <p className="mt-1 rounded-[7px] bg-[#151412] px-2.5 py-1.5 font-mono text-[11.5px] font-semibold leading-snug text-[#ece8df]">
@@ -721,16 +740,16 @@ export function OpeningLessonPlayerPanel({
               <div className="space-y-2.5 rounded-[11px] border border-white/[0.08] bg-[#1f1e1c] p-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="inline-flex items-center gap-1 rounded-[5px] bg-[#3b2a16] px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-[0.04em] text-[#f8d08d]">
+                    <span className="inline-flex items-center gap-1 rounded-[5px] bg-[#3b2a16] px-2 py-0.5 text-[11px] font-extrabold uppercase tracking-[0.04em] text-[#f8d08d]">
                       {activeChallenge.tag}
                     </span>
                     {activeChallenge.rating && (
-                      <span className="inline-flex items-center rounded-[5px] bg-[#232b32] px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums text-[#8bc5e0]">
+                      <span className="inline-flex items-center rounded-[5px] bg-[#232b32] px-1.5 py-0.5 font-mono text-[11px] font-bold tabular-nums text-[#8bc5e0]">
                         ~{activeChallenge.rating}
                       </span>
                     )}
                   </div>
-                  <span className="inline-flex items-center gap-1 rounded-[5px] bg-white/[0.06] px-2 py-0.5 font-mono text-[10.5px] font-bold tabular-nums text-[#d8d3c8]">
+                  <span className="inline-flex items-center gap-1 rounded-[5px] bg-white/[0.06] px-2 py-0.5 font-mono text-[11px] font-bold tabular-nums text-[#d8d3c8]">
                     Move {activeChallenge.moveNumber}
                     {activeChallenge.lastOppSan
                       ? ` · after ${activeChallenge.color === 'white' ? '...' : ''}${activeChallenge.lastOppSan}`
@@ -738,7 +757,7 @@ export function OpeningLessonPlayerPanel({
                   </span>
                 </div>
                 <div>
-                  <h3 className="text-[10px] font-extrabold uppercase tracking-[0.06em] text-ink-dim">
+                  <h3 className="text-[11px] font-extrabold uppercase tracking-[0.06em] text-ink-dim">
                     Game Scenario
                   </h3>
                   <p className="mt-1 text-[12px] leading-relaxed text-[#e3dfd7]">
@@ -756,7 +775,7 @@ export function OpeningLessonPlayerPanel({
                 {mode === 'learn' && activeStep ? (
                   <div key={`${lesson.id}-l-${learnIndex}`} className="pb-bubble-swap">
                     <div className="flex items-center gap-1.5">
-                      <span className="inline-flex shrink-0 items-center rounded-[4px] bg-[#e7f2dc] px-1.5 py-[2px] font-mono text-[10.5px] font-extrabold leading-none text-[#2c5611] ring-1 ring-[#6c9c43]/25">
+                      <span className="inline-flex shrink-0 items-center rounded-[4px] bg-[#e7f2dc] px-1.5 py-[2px] font-mono text-[11px] font-extrabold leading-none text-[#2c5611] ring-1 ring-[#6c9c43]/25">
                         {Math.ceil(activeStep.ply / 2)}
                         {activeStep.color === 'white' ? '.' : '...'} {activeStep.san}
                       </span>
@@ -822,14 +841,14 @@ export function OpeningLessonPlayerPanel({
             {/* How to use this opening */}
             <div className="space-y-2.5 rounded-[11px] border border-white/[0.07] bg-[#1f1e1c] p-3">
               <div>
-                <h3 className="text-[10.5px] font-extrabold uppercase tracking-[0.06em] text-[#a9d874]">
+                <h3 className="text-[11px] font-extrabold uppercase tracking-[0.06em] text-[#a9d874]">
                   Key Idea
                 </h3>
                 <p className="mt-1 text-[12px] leading-snug text-[#e2dfd8]">{lesson.keyIdea}</p>
               </div>
 
               <div className="border-t border-white/[0.07] pt-2.5">
-                <h3 className="text-[10.5px] font-extrabold uppercase tracking-[0.06em] text-ink-dim">
+                <h3 className="text-[11px] font-extrabold uppercase tracking-[0.06em] text-ink-dim">
                   How to Play It
                 </h3>
                 <ul className="mt-1.5 space-y-1.5">
@@ -855,52 +874,81 @@ export function OpeningLessonPlayerPanel({
 
       {/* Footer actions */}
       {!(mode === 'practice' && practiceStatus === 'mastered') && !isChallengeDone && (
-        <div className="shrink-0 space-y-2 border-t border-white/8 bg-[#22211f] px-4 pt-3 pb-[max(1.25rem,env(safe-area-inset-bottom))] md:pb-5">
+        <div className="shrink-0 space-y-2 border-t border-white/8 bg-[#22211f] px-4 pt-3 pb-[max(1.25rem,var(--pb-safe-bottom,env(safe-area-inset-bottom)))] md:pb-5">
           {mode === 'challenge' ? (
-            isChallengeSolvedOrRevealed ? (
-              <button
-                type="button"
-                onClick={onNextChallenge}
-                className="pb-btn-primary inline-flex h-[48px] w-full items-center justify-center gap-2 rounded-[10px] px-4 text-[15px] font-black"
-              >
-                <span>{isLastChallenge ? 'Finish Challenges' : 'Next Challenge'}</span>
-                <ArrowRight size={17} />
-              </button>
-            ) : (
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={onHint}
-                  className="pb-btn-secondary inline-flex h-11 items-center justify-center gap-1.5 rounded-[9px] text-[13px] font-bold"
-                >
-                  <HintIcon size={17} />
-                  <span>Hint</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={onRevealChallenge}
-                  className="pb-btn-secondary inline-flex h-11 items-center justify-center gap-1.5 rounded-[9px] text-[13px] font-bold"
-                >
-                  <Eye size={16} />
-                  <span>Show Answer</span>
-                </button>
-              </div>
-            )
-          ) : mode === 'learn' ? (
             <>
               <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
-                  onClick={onOpenExplorerHere}
+                  onClick={onRetryChallenges}
                   className="pb-btn-secondary inline-flex h-10 items-center justify-center gap-1.5 rounded-[9px] text-[12px] font-bold"
                 >
-                  <BarChart2 size={14} />
-                  <span>Live Stats</span>
+                  <RotateCcw size={14} />
+                  <span>Reset</span>
                 </button>
                 <button
                   type="button"
                   onClick={onOpenReview}
                   className="pb-btn-secondary inline-flex h-10 items-center justify-center gap-1.5 rounded-[9px] text-[12px] font-bold"
+                >
+                  <GameReviewIcon size={15} />
+                  <span>Review</span>
+                </button>
+              </div>
+              {isChallengeSolvedOrRevealed ? (
+                <button
+                  type="button"
+                  onClick={onNextChallenge}
+                  className="pb-btn-primary inline-flex h-[48px] w-full items-center justify-center gap-2 rounded-[10px] px-4 text-[15px] font-black"
+                >
+                  <span>{isLastChallenge ? 'Finish Challenges' : 'Next Challenge'}</span>
+                  <ArrowRight size={17} />
+                </button>
+              ) : (
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={onHint}
+                    className="pb-btn-secondary inline-flex h-11 items-center justify-center gap-1.5 rounded-[9px] text-[13px] font-bold"
+                  >
+                    <HintIcon size={17} />
+                    <span>Hint</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onRevealChallenge}
+                    className="pb-btn-secondary inline-flex h-11 items-center justify-center gap-1.5 rounded-[9px] text-[13px] font-bold"
+                  >
+                    <Eye size={16} />
+                    <span>Show Answer</span>
+                  </button>
+                </div>
+              )}
+            </>
+          ) : mode === 'learn' ? (
+            <>
+              <div className="grid grid-cols-3 gap-2">
+                <button
+                  type="button"
+                  disabled={learnIndex <= 0}
+                  onClick={() => onJumpLearnIndex(0)}
+                  className="pb-btn-secondary inline-flex h-10 items-center justify-center gap-1 rounded-[9px] text-[12px] font-bold disabled:opacity-35"
+                >
+                  <RotateCcw size={14} />
+                  <span>Reset</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onOpenExplorerHere}
+                  className="pb-btn-secondary inline-flex h-10 items-center justify-center gap-1 rounded-[9px] text-[12px] font-bold"
+                >
+                  <BarChart2 size={14} />
+                  <span>Stats</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onOpenReview}
+                  className="pb-btn-secondary inline-flex h-10 items-center justify-center gap-1 rounded-[9px] text-[12px] font-bold"
                 >
                   <GameReviewIcon size={15} />
                   <span>Review</span>
@@ -936,31 +984,39 @@ export function OpeningLessonPlayerPanel({
               </div>
             </>
           ) : (
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-4 gap-1.5">
               <button
                 type="button"
                 onClick={onHint}
-                disabled={practiceStatus === 'setup'}
-                className="pb-btn-secondary inline-flex h-11 items-center justify-center gap-1.5 rounded-[9px] text-[13px] font-bold disabled:opacity-40"
+                disabled={practiceStatus === 'setup' || practiceStatus === 'correct'}
+                className="pb-btn-secondary inline-flex h-11 items-center justify-center gap-1 rounded-[9px] text-[11.5px] font-bold disabled:opacity-40"
               >
-                <HintIcon size={17} />
+                <HintIcon size={15} />
                 <span>Hint</span>
               </button>
               <button
                 type="button"
                 onClick={onRetryPractice}
-                className="pb-btn-secondary inline-flex h-11 items-center justify-center gap-1.5 rounded-[9px] text-[13px] font-bold"
+                className="pb-btn-secondary inline-flex h-11 items-center justify-center gap-1 rounded-[9px] text-[11.5px] font-bold"
               >
-                <RotateCcw size={15} />
-                <span>Restart</span>
+                <RotateCcw size={14} />
+                <span>Reset</span>
               </button>
               <button
                 type="button"
                 onClick={onOpenExplorerHere}
-                className="pb-btn-secondary inline-flex h-11 items-center justify-center gap-1.5 rounded-[9px] text-[13px] font-bold"
+                className="pb-btn-secondary inline-flex h-11 items-center justify-center gap-1 rounded-[9px] text-[11.5px] font-bold"
               >
-                <BarChart2 size={15} />
+                <BarChart2 size={14} />
                 <span>Stats</span>
+              </button>
+              <button
+                type="button"
+                onClick={onOpenReview}
+                className="pb-btn-secondary inline-flex h-11 items-center justify-center gap-1 rounded-[9px] text-[11.5px] font-bold"
+              >
+                <GameReviewIcon size={14} />
+                <span>Review</span>
               </button>
             </div>
           )}

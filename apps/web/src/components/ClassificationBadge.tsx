@@ -5,7 +5,7 @@ import { CLASSIFICATION_META, type MoveClassification } from '@project-brilliant
 
 interface ClassificationBadgeProps {
   classification: MoveClassification;
-  size?: 'sm' | 'md' | 'lg';
+  size?: 'xs' | 'sm' | 'md' | 'lg';
   /** Explicit pixel size (overrides `size`) — used for board badges that scale with the square. */
   sizePx?: number;
   className?: string;
@@ -15,6 +15,7 @@ interface ClassificationBadgeProps {
 }
 
 const SIZE_PX = {
+  xs: 18,
   sm: 22,
   md: 28,
   lg: 40,

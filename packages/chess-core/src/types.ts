@@ -102,6 +102,13 @@ export interface EngineScore {
   value: number;
 }
 
+export interface EngineWdl {
+  /** Per-mille [0..1000] normalized to White's perspective. */
+  win: number;
+  draw: number;
+  loss: number;
+}
+
 export interface EngineLine {
   multipv: number;
   depth: number;
@@ -109,6 +116,7 @@ export interface EngineLine {
   pv: string[]; // UCI moves
   pvSan?: string[];
   nodes?: number;
+  wdl?: EngineWdl;
 }
 
 export interface EngineEvalResult {
@@ -141,12 +149,54 @@ export type MoveClassification =
   | 'miss'
   | 'blunder';
 
+export type TacticalMotifKind =
+  | 'checkmate'
+  | 'allows_mate'
+  | 'missed_mate'
+  | 'double_check'
+  | 'discovered_check'
+  | 'discovered_attack'
+  | 'fork'
+  | 'skewer'
+  | 'pin_absolute'
+  | 'pin_relative'
+  | 'trapped_piece'
+  | 'hanging_piece'
+  | 'back_rank'
+  | 'overloaded_defender'
+  | 'deflection'
+  | 'attack_f2_f7'
+  | 'passed_pawn'
+  | 'open_file'
+  | 'castling'
+  | 'development'
+  | 'center_control'
+  | 'simplification';
+
+export type MotifSource = 'played' | 'refutation' | 'best';
+
+export interface TacticalMotif {
+  kind: TacticalMotifKind;
+  source: MotifSource;
+  priority: number;
+  summary: string;
+  attackerSq?: string;
+  targetSqs?: string[];
+  piece?: PieceRole;
+  targetPieces?: PieceRole[];
+  arrows?: Array<{ orig: string; dest: string; brush: ArrowBrush }>;
+}
+
 export interface CoachFeedback {
   headline: string;
   explanation: string;
   tacticalTag?: string;
   bestMoveSan?: string;
   bestLineSan: string[];
+  refutationLineSan?: string[];
+  motifs?: TacticalMotif[];
+  motifArrows?: Array<{ orig: string; dest: string; brush: ArrowBrush }>;
+  clockNote?: string;
   spokenText: string;
 }
 
@@ -159,6 +209,8 @@ export interface AnalyzedMove {
   from: string;
   to: string;
   classification: MoveClassification;
+  /** True when a recognized opening book move objectively drops > 4% win probability (e.g., speculative gambits). */
+  isDubiousBook?: boolean;
   evalBefore: EngineScore;
   evalAfter: EngineScore;
   winProbBefore: number; // White 0-100
@@ -189,6 +241,8 @@ export interface GameReviewSummary {
   whiteCounts: ClassificationCounts;
   blackCounts: ClassificationCounts;
   keyMomentPlies: number[];
+  /** Concise deterministic summary of how the game unfolded. */
+  gameNarrative?: string;
   evalSeries: Array<{
     ply: number;
     score: EngineScore;
@@ -346,7 +400,15 @@ export interface TtsAdapter {
   stop(): void;
 }
 
-export type ArrowBrush = 'best' | 'whatif' | 'threat';
+export type ArrowBrush =
+  | 'best'
+  | 'whatif'
+  | 'threat'
+  | 'user'
+  | 'mod-green'
+  | 'mod-red'
+  | 'mod-blue'
+  | 'mod-orange';
 
 export type BoardThemeId =
   | 'classic-green'

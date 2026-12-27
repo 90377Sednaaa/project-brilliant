@@ -75,7 +75,7 @@ export function MobileTabBar({ activeTab, onSelect }: MobileTabBarProps) {
   return (
     <nav
       aria-label="Mobile navigation"
-      className="shrink-0 border-t border-white/[0.07] bg-[#1b1a18] pb-[env(safe-area-inset-bottom)] md:hidden"
+      className="shrink-0 border-t border-white/[0.07] bg-[#1b1a18] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] md:hidden"
     >
       <div className="grid h-[58px] grid-cols-5 items-stretch px-1">
         {TABS.map((tab) => {
@@ -87,7 +87,7 @@ export function MobileTabBar({ activeTab, onSelect }: MobileTabBarProps) {
               onClick={() => onSelect(tab.id)}
               aria-current={active ? 'page' : undefined}
               aria-label={tab.label}
-              className={`pb-press flex min-w-0 flex-col items-center justify-center gap-[3px] rounded-[12px] text-[10.5px] font-bold leading-none tracking-[0.01em] transition-colors [-webkit-tap-highlight-color:transparent] ${
+              className={`pb-press flex min-w-0 flex-col items-center justify-center gap-[3px] rounded-[12px] text-[11px] font-bold leading-none tracking-[0.01em] transition-colors [-webkit-tap-highlight-color:transparent] ${
                 active ? 'text-[#d9f0ba]' : 'text-[#8f8a82] active:text-ink'
               }`}
             >

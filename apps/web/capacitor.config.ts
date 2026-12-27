@@ -5,6 +5,16 @@ const config = {
   server: {
     androidScheme: 'https',
   },
+  plugins: {
+    Keyboard: {
+      resize: 'body',
+      resizeOnFullScreen: true,
+    },
+    SplashScreen: {
+      backgroundColor: '#1b1a18',
+      showSpinner: false,
+    },
+  },
 };
 
 export default config;

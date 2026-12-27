@@ -95,7 +95,7 @@ export const MoveList = React.memo(function MoveList({
         onClick={() => onSelectPly(move.ply)}
         aria-current={active ? 'step' : undefined}
         aria-label={`Move ${move.moveNumber} ${move.color}: ${move.san}${classificationLabel}`}
-        className={`group relative flex min-h-[40px] flex-1 items-center gap-2 rounded-[6px] border px-2.5 py-[6px] text-left transition-[background-color,border-color,color] duration-150 ${
+        className={`group relative flex min-h-[40px] flex-1 items-center gap-1.5 rounded-[6px] border px-2.5 py-[6px] text-left transition-[background-color,border-color,color] duration-150 ${
           active
             ? 'pb-active-ply border-white/20 bg-[#524f49] text-white'
             : 'border-transparent text-[#dedad1] hover:bg-white/[0.065]'
@@ -108,9 +108,9 @@ export const MoveList = React.memo(function MoveList({
           />
         )}
         {analyzed ? (
-          <ClassificationBadge classification={analyzed.classification} size="sm" animate={active} />
+          <ClassificationBadge classification={analyzed.classification} size="xs" animate={active} />
         ) : (
-          <span aria-hidden="true" className="h-[22px] w-[22px] shrink-0" />
+          <span aria-hidden="true" className="h-[18px] w-[18px] shrink-0" />
         )}
         <span className={`truncate text-[14.5px] leading-tight tracking-[-0.015em] tabular-nums ${active ? 'font-extrabold' : 'font-semibold'}`}>
           {renderFigurineSan(move.san, move.color)}
@@ -124,10 +124,10 @@ export const MoveList = React.memo(function MoveList({
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
       <div className="flex items-center justify-between border-b border-white/[0.05] px-3.5 pt-2 pb-1.5">
-        <span className="text-[10.5px] font-bold uppercase tracking-[0.1em] text-ink-dim">
+        <span className="text-[11px] font-bold uppercase tracking-[0.1em] text-ink-dim">
           Moves
         </span>
-        <span className="font-mono text-[10.5px] font-semibold tabular-nums text-ink-dim">
+        <span className="font-mono text-[11px] font-semibold tabular-nums text-ink-dim">
           {rows.length} {rows.length === 1 ? 'move' : 'moves'}
         </span>
       </div>
@@ -165,7 +165,7 @@ export const MoveList = React.memo(function MoveList({
                     <div
                       title="Time spent on each move (White above, Black below)"
                       aria-hidden="true"
-                      className="hidden w-[54px] shrink-0 flex-col items-end justify-center gap-[3px] pl-1 pr-0.5 sm:flex"
+                      className="hidden w-[60px] shrink-0 flex-col items-end justify-center gap-[3px] pl-1 pr-0.5 sm:flex"
                     >
                       <div className="flex h-[11px] w-full items-center justify-end gap-1">
                         {wValid && (
@@ -179,7 +179,7 @@ export const MoveList = React.memo(function MoveList({
                                     : '0px',
                               }}
                             />
-                            <span className="w-[27px] text-right font-mono text-[9.5px] font-semibold tabular-nums text-ink-dim">
+                            <span className="w-[32px] text-right font-mono text-[11px] font-semibold tabular-nums text-ink-dim">
                               {formatElapsed(wClk)}
                             </span>
                           </>
@@ -197,7 +197,7 @@ export const MoveList = React.memo(function MoveList({
                                     : '0px',
                               }}
                             />
-                            <span className="w-[27px] text-right font-mono text-[9.5px] font-semibold tabular-nums text-ink-dim">
+                            <span className="w-[32px] text-right font-mono text-[11px] font-semibold tabular-nums text-ink-dim">
                               {formatElapsed(bClk)}
                             </span>
                           </>

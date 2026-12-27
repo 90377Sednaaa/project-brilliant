@@ -71,22 +71,46 @@ export function moveSpeedToDurationMs(speed?: 'instant' | 'fast' | 'normal'): nu
   return 170;
 }
 
+type HighlightColor = 'red' | 'orange' | 'blue' | 'green';
+type UserArrowBrush = 'user' | 'mod-red' | 'mod-blue' | 'mod-green' | 'mod-orange';
+
+const HIGHLIGHT_CLASS_MAP: Record<HighlightColor, string> = {
+  red: 'rc-highlight',
+  orange: 'rc-highlight-orange',
+  blue: 'rc-highlight-blue',
+  green: 'rc-highlight-green',
+};
+
+function resolveAnnotationStyle(e: {
+  ctrlKey: boolean;
+  altKey: boolean;
+  shiftKey: boolean;
+}): { brush: UserArrowBrush; highlightColor: HighlightColor } {
+  if (e.ctrlKey) return { brush: 'mod-red', highlightColor: 'orange' };
+  if (e.altKey) return { brush: 'mod-blue', highlightColor: 'blue' };
+  if (e.shiftKey) return { brush: 'mod-green', highlightColor: 'green' };
+  return { brush: 'user', highlightColor: 'red' };
+}
+
 interface BoardAnnotations {
-  highlights: string[];
+  highlights: Record<string, HighlightColor>;
   arrows: CustomBoardArrow[];
 }
 
-const EMPTY_ANNOTATIONS: BoardAnnotations = { highlights: [], arrows: [] };
+const EMPTY_ANNOTATIONS: BoardAnnotations = { highlights: {}, arrows: [] };
 
 interface AnnotationDraft {
   orig: string;
   dest: string | null;
+  brush: UserArrowBrush;
 }
 
 interface AnnotationDrag {
   pointerId: number;
   orig: string;
   hover: string | null;
+  brush: UserArrowBrush;
+  highlightColor: HighlightColor;
 }
 
 interface ChessBoardStageProps {
@@ -172,7 +196,9 @@ function findChessgroundPieceEl(boardEl: HTMLElement | null | undefined, key: st
 
 function squareToPercentPosition(
   square: string,
-  orientation: Color
+  orientation: Color,
+  squarePx = 0,
+  badgeSizePx = 0
 ): { left: string; top: string; translateX: string; translateY: string } | null {
   if (square.length < 2) return null;
   const file = square.charCodeAt(0) - 97;
@@ -182,12 +208,14 @@ function squareToPercentPosition(
   const col = orientation === 'white' ? file : 7 - file;
   const row = orientation === 'white' ? 7 - rank : rank;
 
-  // Seat the medallion near the square's top-right corner, slightly inset from the
-  // vertex so it reads as attached to the destination square without straddling four
-  // squares or overlapping the piece (Chess.com style). On the board's outer edges
-  // (col 7 / row 0), nudge it further in so it never clips the board frame.
-  const xInSquare = col === 7 ? 0.80 : 0.91;
-  const yInSquare = row === 0 ? 0.20 : 0.09;
+  // Seat the medallion near the square's top-right corner (Chess.com's .effect
+  // anchor at 94%, 6%). On the board's outer edges (col 7 / row 0), dynamically
+  // clamp based on the visible circle radius (100/108 of the SVG viewBox) so
+  // the circle edge sits 2% of a square inside the board frame.
+  const edgeMargin = 0.02;
+  const visibleHalfRatio = squarePx > 0 ? (badgeSizePx * (100 / 108)) / (2 * squarePx) : 0.19;
+  const xInSquare = col === 7 ? Math.min(0.94, 1 - edgeMargin - visibleHalfRatio) : 0.94;
+  const yInSquare = row === 0 ? Math.max(0.06, edgeMargin + visibleHalfRatio) : 0.06;
   return {
     left: `${(col + xInSquare) * 12.5}%`,
     top: `${(row + yInSquare) * 12.5}%`,
@@ -280,16 +308,15 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
   const boardStyle = useMemo<React.CSSProperties>(() => {
     const light = useCustomBoardColors ? customLightHex : theme.lightSquare;
     const dark = useCustomBoardColors ? customDarkHex : theme.darkSquare;
+    const rcAlpha = highlightAlphaForOpacity(highlightOpacity);
     return {
       ['--board-light' as string]: light,
       ['--board-dark' as string]: dark,
       ['--board-last-light' as string]: theme.lastMoveLight,
       ['--board-last-dark' as string]: theme.lastMoveDark,
       ['--board-selected' as string]: theme.selected,
-      ['--board-rc-color' as string]: hexWithAlpha(
-        HIGHLIGHT_RED_HEX,
-        highlightAlphaForOpacity(highlightOpacity)
-      ),
+      ['--board-rc-alpha' as string]: String(rcAlpha),
+      ['--board-rc-color' as string]: hexWithAlpha(HIGHLIGHT_RED_HEX, rcAlpha),
       ['--coord-light' as string]: useCustomBoardColors ? dark : theme.coordLight,
       ['--coord-dark' as string]: useCustomBoardColors ? light : theme.coordDark,
       ['--piece-wp' as string]: `url('${getPieceAssetUrl(pieceSetId, 'wP')}')`,
@@ -664,10 +691,12 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
     const turnColor: Color = fen.split(' ')[1] === 'b' ? 'black' : 'white';
     const destsMap: Map<Key, Key[]> =
       interactive && dests ? (dests as Map<Key, Key[]>) : new Map();
-    // Right-click red tiles are native Chessground <square> highlights so they sit
+    // Right-click tiles are native Chessground <square> highlights so they sit
     // on the exact square geometry underneath pieces (never tinting the piece).
     const customSquares = new Map<Key, string>();
-    for (const sq of renderedHighlights) customSquares.set(sq as Key, 'rc-highlight');
+    for (const [sq, color] of Object.entries(renderedHighlights)) {
+      customSquares.set(sq as Key, HIGHLIGHT_CLASS_MAP[color]);
+    }
     const config: Config = {
       fen,
       orientation,
@@ -844,10 +873,12 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
   }, []);
 
   // Escape clears temporary annotations or an active right-click draft.
+  const highlightCount = Object.keys(annotations.highlights).length;
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
-      if (annotationDragRef.current || annotations.highlights.length > 0 || annotations.arrows.length > 0) {
+      if (annotationDragRef.current || highlightCount > 0 || annotations.arrows.length > 0) {
         annotationDragRef.current = null;
         setDraftAnnotation(null);
         setAnnotations(EMPTY_ANNOTATIONS);
@@ -855,7 +886,7 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [annotations.highlights.length, annotations.arrows.length]);
+  }, [highlightCount, annotations.arrows.length]);
 
   const refreshBoardRect = () => {
     const host = hostRef.current;
@@ -889,7 +920,7 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
     const rect = refreshBoardRect();
     // A normal left click clears temporary annotations, like a standard board.
     if (e.button === 0) {
-      if (annotations.highlights.length > 0 || annotations.arrows.length > 0) {
+      if (highlightCount > 0 || annotations.arrows.length > 0) {
         setAnnotations(EMPTY_ANNOTATIONS);
       }
       // Visual-only drag/hold feedback when grabbing a piece that cannot currently be moved
@@ -969,8 +1000,15 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
     const square = squareFromPoint(e.clientX, e.clientY);
     if (!square) return;
     e.preventDefault();
-    annotationDragRef.current = { pointerId: e.pointerId, orig: square, hover: square };
-    setDraftAnnotation({ orig: square, dest: null });
+    const { brush, highlightColor } = resolveAnnotationStyle(e);
+    annotationDragRef.current = {
+      pointerId: e.pointerId,
+      orig: square,
+      hover: square,
+      brush,
+      highlightColor,
+    };
+    setDraftAnnotation({ orig: square, dest: null, brush });
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
     } catch {
@@ -987,6 +1025,7 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
       setDraftAnnotation({
         orig: drag.orig,
         dest: square && square !== drag.orig ? square : null,
+        brush: drag.brush,
       });
       return;
     }
@@ -1026,23 +1065,31 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
 
     if (hover !== orig) {
       setAnnotations((prev) => {
-        const exists = prev.arrows.some((a) => a.orig === orig && a.dest === hover);
+        const withoutSameSegment = prev.arrows.filter(
+          (a) => !(a.orig === orig && a.dest === hover)
+        );
+        const sameBrushExists = prev.arrows.some(
+          (a) => a.orig === orig && a.dest === hover && a.brush === drag.brush
+        );
         return {
           ...prev,
-          arrows: exists
-            ? prev.arrows.filter((a) => !(a.orig === orig && a.dest === hover))
-            : [...prev.arrows, { orig, dest: hover, brush: 'best', isDraft: true }],
+          arrows: sameBrushExists
+            ? withoutSameSegment
+            : [...withoutSameSegment, { orig, dest: hover, brush: drag.brush, isDraft: true }],
         };
       });
       return;
     }
 
-    setAnnotations((prev) => ({
-      ...prev,
-      highlights: prev.highlights.includes(orig)
-        ? prev.highlights.filter((sq) => sq !== orig)
-        : [...prev.highlights, orig],
-    }));
+    setAnnotations((prev) => {
+      const nextHighlights = { ...prev.highlights };
+      if (nextHighlights[orig] === drag.highlightColor) {
+        delete nextHighlights[orig];
+      } else {
+        nextHighlights[orig] = drag.highlightColor;
+      }
+      return { ...prev, highlights: nextHighlights };
+    });
   };
 
   const cancelAnnotationDrag = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -1055,7 +1102,14 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
   const renderedArrows = useMemo<CustomBoardArrow[]>(() => {
     const draft =
       draftAnnotation && draftAnnotation.dest
-        ? [{ orig: draftAnnotation.orig, dest: draftAnnotation.dest, brush: 'best' as const, isDraft: true }]
+        ? [
+            {
+              orig: draftAnnotation.orig,
+              dest: draftAnnotation.dest,
+              brush: draftAnnotation.brush,
+              isDraft: true,
+            },
+          ]
         : [];
     const seen = new Set<string>();
     const out: CustomBoardArrow[] = [];
@@ -1072,12 +1126,12 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
   // dragging. A plain right-click (no drag) toggles the red tile on release
   // (applied via Chessground's native highlight.custom squares above).
 
-  const badgePos = badge ? squareToPercentPosition(badge.square, orientation) : null;
-  // Board medallion scales proportionally with the square (~40% of square width,
-  // matching the Chess.com reference: ~19px on a 372px phone board, ~34px on an
-  // 84px square, ~41px on a 102px square, capped at 44px).
+  // Board medallion scales proportionally with the square (41.5% of square width
+  // to compensate for the 4/108 SVG transparent padding -> ~38.4% visible circle,
+  // floored at 16px for small phones and capped at 44px on large desktops).
   const squarePx = boardBox ? boardBox.width / 8 : 0;
-  const badgeSizePx = squarePx > 0 ? Math.max(20, Math.min(44, Math.round(squarePx * 0.40))) : 34;
+  const badgeSizePx = squarePx > 0 ? Math.max(16, Math.min(44, Math.round(squarePx * 0.415))) : 34;
+  const badgePos = badge ? squareToPercentPosition(badge.square, orientation, squarePx, badgeSizePx) : null;
 
   return (
     <div
@@ -1096,8 +1150,8 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
       }}
       onPointerLeave={() => setDropHoverSquare(null)}
       onContextMenu={(e) => e.preventDefault()}
-      className={`pb-board-wrap pb-board-shell relative aspect-square w-full h-full select-none${
-        peekDrag && !peekDrag.snapping ? ' cursor-grabbing touch-none' : ''
+      className={`pb-board-wrap pb-board-shell relative aspect-square w-full h-full select-none touch-none${
+        peekDrag && !peekDrag.snapping ? ' cursor-grabbing' : ''
       }${
         tabletopMirrored
           ? orientation === 'black'
@@ -1189,7 +1243,7 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
             />
           ) : (
             kingBadges.map((kb) => {
-            const kbPos = squareToPercentPosition(kb.square, orientation);
+            const kbPos = squareToPercentPosition(kb.square, orientation, squarePx, badgeSizePx);
             if (!kbPos) return null;
             const bg = kb.kind === 'win' ? '#81b64c' : kb.kind === 'loss' ? '#ca3431' : '#6b6862';
             const symbol = kb.kind === 'win' ? (

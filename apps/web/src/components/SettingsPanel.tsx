@@ -10,6 +10,7 @@ import {
 import {
   AlertTriangle,
   Check,
+  ChevronDown,
   Cpu,
   Database,
   Download,
@@ -128,7 +129,7 @@ function ToggleRow({
 function StatusChip({ children, tone = 'neutral' }: { children: React.ReactNode; tone?: 'neutral' | 'teal' }) {
   return (
     <span
-      className={`inline-flex items-center rounded-[6px] px-2 py-1 font-mono text-[10.5px] font-semibold ${
+      className={`inline-flex items-center rounded-[6px] px-2 py-1 font-mono text-[11px] font-semibold ${
         tone === 'teal' ? 'bg-[#2a3324] text-[#a9d874]' : 'bg-[#34312d] text-ink-muted'
       }`}
     >
@@ -163,6 +164,16 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
   const [dataNotice, setDataNotice] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
   const [byokTest, setByokTest] = useState<{ busy: boolean; ok?: boolean; text: string } | null>(null);
   const [activeTab, setActiveTab] = useState<'engine' | 'voice' | 'coach' | 'data'>('engine');
+  const [cloudTtsOpen, setCloudTtsOpen] = useState(
+    () => prefs.ttsTier === 'byok' || Boolean(prefs.byokTts?.apiKey?.trim())
+  );
+  const cloudTtsSyncedRef = useRef(false);
+  useEffect(() => {
+    if (!cloudTtsSyncedRef.current && (prefs.ttsTier === 'byok' || Boolean(prefs.byokTts?.apiKey?.trim()))) {
+      cloudTtsSyncedRef.current = true;
+      setCloudTtsOpen(true);
+    }
+  }, [prefs.ttsTier, prefs.byokTts?.apiKey]);
   const [updateCheck, setUpdateCheck] = useState<{
     busy: boolean;
     result?: AppUpdateCheckResult;
@@ -175,10 +186,11 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
   useDialogFocusTrap(clearDialogRef, clearDialogOpen);
 
   useEffect(() => {
-    if (resetDialogOpen || clearDialogOpen) return;
+    if (!resetDialogOpen && !clearDialogOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setResetDialogOpen(false);
+        setResetIncludeKeys(false);
         setClearDialogOpen(false);
       }
     };
@@ -443,7 +455,7 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
   };
 
   return (
-    <div className="pb-settings mx-auto w-full max-w-[880px] px-4 pb-[calc(5.5rem+env(safe-area-inset-bottom))] pt-5 sm:px-8 sm:py-8 md:pb-10">
+    <div className="pb-settings mx-auto w-full max-w-[880px] px-4 pb-[calc(5.5rem+var(--pb-safe-bottom,env(safe-area-inset-bottom)))] pt-5 sm:px-8 sm:py-8 md:pb-10">
       {/* Page header */}
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="flex items-start gap-3.5">
@@ -778,7 +790,7 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
                   <span className="block truncate text-[13.5px] font-extrabold leading-tight text-ink">
                     Device Voice
                   </span>
-                  <span className="mt-1 block font-mono text-[9.5px] font-bold uppercase tracking-[0.06em] text-ink-dim">
+                  <span className="mt-1 block font-mono text-[11px] font-bold uppercase tracking-[0.06em] text-ink-dim">
                     Default · instant · 0 MB
                   </span>
                   <span className="mt-2 block min-h-[49px] text-[11.5px] leading-[1.4] text-ink-muted">
@@ -793,7 +805,7 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
                     value={prefs.ttsTier === 'os' ? (prefs.ttsVoiceId ?? '') : ''}
                     onChange={(e) => onUpdate({ ttsTier: 'os', ttsVoiceId: e.target.value || undefined })}
                     aria-label="Select device voice"
-                    className="pb-input w-full rounded-[8px] px-2.5 py-2 text-[12.5px]"
+                    className="pb-input w-full rounded-[8px] px-2.5 py-2 text-[16px] sm:text-[12.5px]"
                   >
                     <option value="">Auto-select best voice</option>
                     {osVoices.map((v) => (
@@ -845,7 +857,7 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
                   <span className="block truncate text-[13.5px] font-extrabold leading-tight text-ink">
                     Kokoro Neural Voice
                   </span>
-                  <span className="mt-1 block font-mono text-[9.5px] font-bold uppercase tracking-[0.06em] text-ink-dim">
+                  <span className="mt-1 block font-mono text-[11px] font-bold uppercase tracking-[0.06em] text-ink-dim">
                     Most natural · ~80 MB
                   </span>
                   <span className="mt-2 block min-h-[49px] text-[11.5px] leading-[1.4] text-ink-muted">
@@ -862,7 +874,7 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
                       value={kokoroVoiceValue}
                       onChange={(e) => onUpdate({ ttsTier: 'kokoro', ttsVoiceId: e.target.value })}
                       aria-label="Select Kokoro neural voice"
-                      className="pb-input w-full rounded-[8px] px-2.5 py-2 text-[12.5px]"
+                      className="pb-input w-full rounded-[8px] px-2.5 py-2 text-[16px] sm:text-[12.5px]"
                     >
                       {KOKORO_VOICES.map((v) => (
                         <option key={v.id} value={v.id}>{v.label}</option>
@@ -942,7 +954,7 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
                   <span className="block truncate text-[13.5px] font-extrabold leading-tight text-ink">
                     Piper Fast Voice
                   </span>
-                  <span className="mt-1 block font-mono text-[9.5px] font-bold uppercase tracking-[0.06em] text-ink-dim">
+                  <span className="mt-1 block font-mono text-[11px] font-bold uppercase tracking-[0.06em] text-ink-dim">
                     Fast · ~63 MB
                   </span>
                   <span className="mt-2 block min-h-[49px] text-[11.5px] leading-[1.4] text-ink-muted sm:min-h-0 xl:min-h-[49px]">
@@ -959,7 +971,7 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
                     onChange={(e) => handleSelectPiperVoice(e.target.value)}
                     aria-label="Select Piper voice"
                     disabled={piperDownloading}
-                    className="pb-input w-full min-w-0 rounded-[8px] px-2.5 py-2 text-[12.5px] sm:flex-1 xl:flex-none"
+                    className="pb-input w-full min-w-0 rounded-[8px] px-2.5 py-2 text-[16px] sm:text-[12.5px] sm:flex-1 xl:flex-none"
                   >
                     {PIPER_VOICES.map((v) => (
                       <option key={v.id} value={v.id}>
@@ -1026,15 +1038,26 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
 
           {/* Optional BYOK Cloud TTS */}
           <div className="rounded-[11px] border border-white/8 bg-[#201f1c] p-3.5 sm:p-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <div className="text-[13.5px] font-extrabold text-ink">
-                  Cloud TTS (Bring Your Own Key)
+            <div className="flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => setCloudTtsOpen((v) => !v)}
+                aria-expanded={cloudTtsOpen}
+                className="flex min-h-[44px] min-w-0 flex-1 items-center justify-between gap-2 text-left"
+              >
+                <div className="min-w-0">
+                  <div className="text-[13.5px] font-extrabold text-ink">
+                    Cloud TTS (Bring Your Own Key)
+                  </div>
+                  <p className="mt-0.5 text-[11.5px] text-ink-muted">
+                    Optional OpenAI-compatible speech endpoint, stored locally in this browser.
+                  </p>
                 </div>
-                <p className="mt-0.5 text-[11.5px] text-ink-muted">
-                  Optional OpenAI-compatible speech endpoint, stored locally in this browser.
-                </p>
-              </div>
+                <ChevronDown
+                  size={16}
+                  className={`shrink-0 text-ink-muted transition-transform ${cloudTtsOpen ? 'rotate-180' : ''}`}
+                />
+              </button>
               <button
                 type="button"
                 disabled={!hasTtsKey}
@@ -1045,7 +1068,7 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
                   })
                 }
                 aria-pressed={prefs.ttsTier === 'byok'}
-                className={`rounded-[7px] px-2.5 py-1.5 text-[11.5px] font-bold transition-colors disabled:opacity-40 ${
+                className={`min-h-[44px] shrink-0 rounded-[7px] px-2.5 py-1.5 text-[11.5px] font-bold transition-colors disabled:opacity-40 sm:min-h-[36px] ${
                   prefs.ttsTier === 'byok'
                     ? 'bg-[#7fbf45] text-[#142009]'
                     : 'bg-[#34312d] text-ink-muted hover:text-ink'
@@ -1055,9 +1078,11 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
               </button>
             </div>
 
+            {cloudTtsOpen && (
+            <>
             <div className="mt-3 grid gap-2.5 sm:grid-cols-3">
               <label className="block">
-                <span className="mb-1 block text-[10.5px] font-bold uppercase tracking-[0.06em] text-ink-dim">
+                <span className="mb-1 block text-[11px] font-bold uppercase tracking-[0.06em] text-ink-dim">
                   Voice
                 </span>
                 <select
@@ -1067,7 +1092,7 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
                     if (prefs.ttsTier === 'byok') onUpdate({ ttsVoiceId: e.target.value });
                   }}
                   aria-label="BYOK Cloud TTS voice"
-                  className="pb-input w-full rounded-[8px] px-2.5 py-1.5 text-[12.5px]"
+                  className="pb-input w-full rounded-[8px] px-2.5 py-1.5 text-[16px] sm:text-[12.5px]"
                 >
                   {['onyx', 'alloy', 'nova', 'echo', 'shimmer'].map((v) => (
                     <option key={v} value={v}>
@@ -1077,7 +1102,7 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
                 </select>
               </label>
               <label className="block">
-                <span className="mb-1 block text-[10.5px] font-bold uppercase tracking-[0.06em] text-ink-dim">
+                <span className="mb-1 block text-[11px] font-bold uppercase tracking-[0.06em] text-ink-dim">
                   Model
                 </span>
                 <input
@@ -1085,11 +1110,11 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
                   value={prefs.byokTts?.model ?? ''}
                   onChange={(e) => updateByokTts({ model: e.target.value || undefined })}
                   placeholder="tts-1"
-                  className="pb-input w-full rounded-[8px] px-2.5 py-1.5 text-[12.5px]"
+                  className="pb-input w-full rounded-[8px] px-2.5 py-1.5 text-[16px] sm:text-[12.5px]"
                 />
               </label>
               <label className="block">
-                <span className="mb-1 block text-[10.5px] font-bold uppercase tracking-[0.06em] text-ink-dim">
+                <span className="mb-1 block text-[11px] font-bold uppercase tracking-[0.06em] text-ink-dim">
                   Endpoint URL
                 </span>
                 <input
@@ -1097,13 +1122,13 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
                   value={prefs.byokTts?.endpointUrl ?? ''}
                   onChange={(e) => updateByokTts({ endpointUrl: e.target.value.trim() || undefined })}
                   placeholder="https://api.openai.com/v1/audio/speech"
-                  className="pb-input w-full rounded-[8px] px-2.5 py-1.5 text-[12.5px]"
+                  className="pb-input w-full rounded-[8px] px-2.5 py-1.5 text-[16px] sm:text-[12.5px]"
                 />
               </label>
             </div>
 
             <label className="mt-2.5 block">
-              <span className="mb-1 block text-[10.5px] font-bold uppercase tracking-[0.06em] text-ink-dim">
+              <span className="mb-1 block text-[11px] font-bold uppercase tracking-[0.06em] text-ink-dim">
                 Cloud TTS API key
               </span>
               <div className="flex gap-2">
@@ -1119,7 +1144,7 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
                     placeholder="Paste TTS API key (stored locally)"
                     autoComplete="off"
                     spellCheck={false}
-                    className="pb-input w-full rounded-[8px] py-2 pl-9 pr-10 text-[12.5px]"
+                    className="pb-input w-full rounded-[8px] py-2 pl-9 pr-10 text-[16px] sm:text-[12.5px]"
                   />
                   <button
                     type="button"
@@ -1133,11 +1158,12 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
                 {hasTtsKey && (
                   <button
                     type="button"
+                    aria-label="Clear Cloud TTS API key"
                     onClick={() => {
                       updateByokTts({ apiKey: '' });
                       if (prefs.ttsTier === 'byok') onUpdate({ ttsTier: 'os', ttsVoiceId: undefined });
                     }}
-                    className="pb-btn-secondary inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-[8px] px-3 text-[12px] font-bold hover:text-[#f27977]"
+                    className="pb-btn-secondary inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-[8px] px-3 text-[12px] font-bold hover:text-[#f27977] sm:min-h-[40px]"
                   >
                     <Trash2 size={13} />
                     <span className="hidden sm:inline">Clear</span>
@@ -1145,6 +1171,8 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
                 )}
               </div>
             </label>
+            </>
+            )}
           </div>
         </SettingsCard>
         )}
@@ -1175,7 +1203,7 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
                 value={provider}
                 onChange={(e) => updateByok({ provider: e.target.value as 'gemini' | 'openai-compatible', model: undefined })}
                 aria-label="AI Coach provider"
-                className="pb-input w-full rounded-[8px] px-3 py-2 text-[13px]"
+                className="pb-input w-full rounded-[8px] px-3 py-2 text-[16px] sm:text-[13px]"
               >
                 <option value="gemini">Google Gemini</option>
                 <option value="openai-compatible">OpenAI-Compatible</option>
@@ -1191,7 +1219,7 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
                 value={prefs.byokCoach?.model ?? ''}
                 onChange={(e) => updateByok({ model: e.target.value || undefined })}
                 placeholder={provider === 'gemini' ? 'gemini-2.5-flash' : 'gpt-4o-mini'}
-                className="pb-input w-full rounded-[8px] px-3 py-2 text-[13px]"
+                className="pb-input w-full rounded-[8px] px-3 py-2 text-[16px] sm:text-[13px]"
               />
             </label>
           </div>
@@ -1206,7 +1234,7 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
                 value={prefs.byokCoach?.endpointUrl ?? ''}
                 onChange={(e) => updateByok({ endpointUrl: e.target.value.trim() || undefined })}
                 placeholder="https://api.openai.com/v1/chat/completions"
-                className="pb-input w-full rounded-[8px] px-3 py-2 text-[13px]"
+                className="pb-input w-full rounded-[8px] px-3 py-2 text-[16px] sm:text-[13px]"
               />
             </label>
           )}
@@ -1228,7 +1256,7 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
                   placeholder="Paste API key (stored locally in this browser)"
                   autoComplete="off"
                   spellCheck={false}
-                  className="pb-input w-full rounded-[8px] py-2 pl-9 pr-10 text-[13px]"
+                  className="pb-input w-full rounded-[8px] py-2 pl-9 pr-10 text-[16px] sm:text-[13px]"
                 />
                 <button
                   type="button"
@@ -1242,8 +1270,9 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
               {hasKey && (
                 <button
                   type="button"
+                  aria-label="Clear AI Coach API key"
                   onClick={() => updateByok({ apiKey: '' })}
-                  className="pb-btn-secondary inline-flex shrink-0 items-center gap-1.5 rounded-[8px] px-3 py-2 text-[12px] font-bold hover:text-[#f27977]"
+                  className="pb-btn-secondary inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-[8px] px-3 py-2 text-[12px] font-bold hover:text-[#f27977] sm:min-h-[40px]"
                 >
                   <Trash2 size={13} />
                   <span className="hidden sm:inline">Clear</span>
@@ -1354,7 +1383,8 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
         )}
       </div>
 
-      {/* Mobile-only App Updates card (visible on every Settings tab) */}
+      {/* Mobile-only App Updates card (under Backup & Data tab) */}
+      {activeTab === 'data' && (
       <div className="mt-5 md:hidden">
         <SettingsCard
           icon={<Download size={17} />}
@@ -1412,6 +1442,7 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
           </div>
         </SettingsCard>
       </div>
+      )}
 
       {/* Reset confirmation */}
       {resetDialogOpen && (
@@ -1420,12 +1451,12 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
           aria-modal="true"
           aria-labelledby="reset-dialog-title"
           onPointerDown={() => setResetDialogOpen(false)}
-          className="pb-backdrop-enter fixed inset-0 z-[60] flex items-center justify-center bg-black/76 p-4 md:backdrop-blur-[2px]"
+          className="pb-backdrop-enter fixed inset-0 z-[60] flex items-end justify-center bg-black/76 p-0 sm:items-center sm:p-4 sm:backdrop-blur-sm"
         >
           <div
             ref={resetDialogRef}
             onPointerDown={(e) => e.stopPropagation()}
-            className="pb-dialog-enter w-full max-w-[400px] rounded-[16px] border border-white/10 bg-[#262421] p-5 shadow-[0_24px_60px_rgba(0,0,0,0.65)]"
+            className="pb-dialog-enter w-full max-w-[400px] rounded-t-[28px] border border-white/10 bg-[#262421] p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-[0_24px_60px_rgba(0,0,0,0.65)] sm:rounded-[16px] sm:pb-5"
           >
             <h2 id="reset-dialog-title" className="text-[17px] font-extrabold text-ink">
               Reset settings to defaults?
@@ -1446,7 +1477,7 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
               <button
                 type="button"
                 onClick={() => { setResetDialogOpen(false); setResetIncludeKeys(false); }}
-                className="pb-btn-secondary min-h-[40px] rounded-[8px] px-4 text-[13px] font-bold"
+                className="pb-btn-secondary min-h-[44px] rounded-[8px] sm:min-h-[40px] px-4 text-[13px] font-bold"
               >
                 Cancel
               </button>
@@ -1454,7 +1485,7 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
                 type="button"
                 data-autofocus
                 onClick={confirmReset}
-                className="min-h-[40px] rounded-[8px] bg-[#ca3431] px-4 text-[13px] font-extrabold text-white"
+                className="min-h-[44px] rounded-[8px] sm:min-h-[40px] bg-[#ca3431] px-4 text-[13px] font-extrabold text-white"
               >
                 Reset settings
               </button>
@@ -1470,12 +1501,12 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
           aria-modal="true"
           aria-labelledby="clear-dialog-title"
           onPointerDown={() => setClearDialogOpen(false)}
-          className="pb-backdrop-enter fixed inset-0 z-[60] flex items-center justify-center bg-black/76 p-4 backdrop-blur-[2px]"
+          className="pb-backdrop-enter fixed inset-0 z-[60] flex items-end justify-center bg-black/76 p-0 sm:items-center sm:p-4 sm:backdrop-blur-sm"
         >
           <div
             ref={clearDialogRef}
             onPointerDown={(e) => e.stopPropagation()}
-            className="pb-dialog-enter w-full max-w-[400px] rounded-[16px] border border-white/10 bg-[#262421] p-5 shadow-[0_24px_60px_rgba(0,0,0,0.65)]"
+            className="pb-dialog-enter w-full max-w-[400px] rounded-t-[28px] border border-white/10 bg-[#262421] p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-[0_24px_60px_rgba(0,0,0,0.65)] sm:rounded-[16px] sm:pb-5"
           >
             <div className="flex items-center gap-2.5">
               <AlertTriangle size={20} className="shrink-0 text-[#f5b4b2]" />
@@ -1491,14 +1522,14 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
                 type="button"
                 data-autofocus
                 onClick={() => setClearDialogOpen(false)}
-                className="pb-btn-secondary min-h-[40px] rounded-[8px] px-4 text-[13px] font-bold"
+                className="pb-btn-secondary min-h-[44px] rounded-[8px] sm:min-h-[40px] px-4 text-[13px] font-bold"
               >
                 Cancel
               </button>
               <button
                 type="button"
                 onClick={() => void confirmClearData()}
-                className="min-h-[40px] rounded-[8px] bg-[#ca3431] px-4 text-[13px] font-extrabold text-white"
+                className="min-h-[44px] rounded-[8px] sm:min-h-[40px] bg-[#ca3431] px-4 text-[13px] font-extrabold text-white"
               >
                 Delete everything
               </button>

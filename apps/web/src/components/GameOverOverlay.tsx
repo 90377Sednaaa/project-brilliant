@@ -41,6 +41,8 @@ interface GameOverOverlayProps {
   stars?: BotStarCount;
   isBotMatch: boolean;
   canReview: boolean;
+  /** When true on a friend match, highlights that the opponent requested a rematch. */
+  friendRequestedRematch?: boolean;
   onReview: () => void;
   onRematch: () => void;
   onChangeBot?: () => void;
@@ -281,6 +283,7 @@ export function GameOverOverlay({
   stars = 0,
   isBotMatch,
   canReview,
+  friendRequestedRematch = false,
   onReview,
   onRematch,
   onChangeBot,
@@ -444,7 +447,7 @@ export function GameOverOverlay({
       aria-modal="true"
       aria-label={`Game over: ${summary.title}, ${summary.reason}`}
       onPointerDown={requestDismiss}
-      className={`${closing ? 'pb-backdrop-exit' : 'pb-backdrop-enter'} fixed inset-0 z-[60] flex items-center justify-center bg-black/76 p-4 md:backdrop-blur-[2px] md:absolute md:z-40`}
+      className={`${closing ? 'pb-backdrop-exit' : 'pb-backdrop-enter'} fixed inset-0 z-[60] flex items-center justify-center bg-black/76 p-4 md:absolute md:z-40 md:backdrop-blur-[2px]`}
     >
       <div
         ref={dialogRef}
@@ -613,6 +616,15 @@ export function GameOverOverlay({
 
           {/* Tall 3D green CTA + 2-column secondary actions */}
           <div className="mt-4 flex flex-col gap-2.5">
+            {!isBotMatch && friendRequestedRematch && (
+              <div
+                role="status"
+                aria-live="polite"
+                className="flex items-center justify-center gap-2 rounded-[10px] border border-[#81b64c]/35 bg-[#26321f] px-3 py-2 text-[12.5px] font-bold text-[#d4ecbb]"
+              >
+                <span>Friend wants a rematch</span>
+              </div>
+            )}
             <button
               type="button"
               disabled={!canReview}
@@ -661,10 +673,12 @@ export function GameOverOverlay({
                   <button
                     type="button"
                     onClick={onRematch}
-                    className="pb-btn-secondary inline-flex min-h-[44px] items-center justify-center gap-2 rounded-[10px] px-3 py-2.5 text-center text-[14.5px] font-extrabold leading-none"
+                    className={`inline-flex min-h-[44px] items-center justify-center gap-2 rounded-[10px] px-3 py-2.5 text-center text-[14.5px] font-extrabold leading-none ${
+                      friendRequestedRematch ? 'pb-btn-primary' : 'pb-btn-secondary'
+                    }`}
                   >
                     <RematchIcon size={20} />
-                    <span>New Game</span>
+                    <span>{friendRequestedRematch ? 'Accept Rematch' : 'New Game'}</span>
                   </button>
                   {onPlayBots && (
                     <button

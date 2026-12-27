@@ -2,7 +2,12 @@ import { Chess } from 'chessops/chess';
 import { parseFen } from 'chessops/fen';
 import { parseSan } from 'chessops/san';
 import { makeUci } from 'chessops/util';
-import { ECO_OPENINGS } from './data/eco-openings.js';
+import {
+  getOpeningIndex,
+  matchOpening,
+  normalizeFenToEpd,
+  type OpeningIndex,
+} from './openings.js';
 import type { OpeningMatch } from './types.js';
 
 export type ExplorerDatabase = 'masters' | 'lichess' | 'eco';
@@ -37,45 +42,6 @@ export interface ExplorerResponse {
   topGames: ExplorerTopGame[];
 }
 
-interface ExplorerTrieNode {
-  san?: string;
-  opening?: { eco: string; name: string };
-  variationsCount: number;
-  children: Map<string, ExplorerTrieNode>;
-}
-
-let cachedExplorerTrie: ExplorerTrieNode | null = null;
-
-function normalizeSanToken(token: string): string {
-  const cleaned = token.trim().replace(/[!?+#]+$/g, '');
-  if (cleaned === '0-0') return 'O-O';
-  if (cleaned === '0-0-0') return 'O-O-O';
-  return cleaned;
-}
-
-function getExplorerTrie(): ExplorerTrieNode {
-  if (cachedExplorerTrie) return cachedExplorerTrie;
-  const root: ExplorerTrieNode = { variationsCount: 0, children: new Map() };
-  for (const [eco, name, movesStr] of ECO_OPENINGS) {
-    const tokens = movesStr.split(' ').filter(Boolean);
-    let node = root;
-    node.variationsCount += 1;
-    for (const raw of tokens) {
-      const tok = normalizeSanToken(raw);
-      let next = node.children.get(tok);
-      if (!next) {
-        next = { san: tok, variationsCount: 0, children: new Map() };
-        node.children.set(tok, next);
-      }
-      next.variationsCount += 1;
-      node = next;
-    }
-    node.opening = { eco, name };
-  }
-  cachedExplorerTrie = root;
-  return root;
-}
-
 function normalizeCastlingUci(rawUci: string): string {
   const map: Record<string, string> = {
     e1h1: 'e1g1',
@@ -87,39 +53,54 @@ function normalizeCastlingUci(rawUci: string): string {
   return map[base] ? `${map[base]}${rawUci.slice(4)}` : rawUci;
 }
 
-function findFirstDescendantOpening(node: ExplorerTrieNode): { eco: string; name: string } | undefined {
-  if (node.opening) return node.opening;
-  let bestChild: ExplorerTrieNode | undefined;
-  for (const child of node.children.values()) {
-    if (!bestChild || child.variationsCount > bestChild.variationsCount) {
-      bestChild = child;
+function findDescendantOpening(
+  index: OpeningIndex,
+  epd: string,
+  maxDepth = 8
+): { eco: string; name: string } | undefined {
+  let currentEpd = epd;
+  const visited = new Set<string>();
+
+  for (let d = 0; d < maxDepth; d++) {
+    const direct = index.byEpd.get(currentEpd);
+    if (direct) return { eco: direct.eco, name: direct.name };
+    if (visited.has(currentEpd)) break;
+    visited.add(currentEpd);
+
+    const edges = index.continuations.get(currentEpd);
+    if (!edges || edges.size === 0) break;
+
+    let bestEdge: { nextEpd: string; variationsCount: number } | undefined;
+    for (const edge of edges.values()) {
+      if (!bestEdge || edge.variationsCount > bestEdge.variationsCount) {
+        bestEdge = edge;
+      }
     }
+    if (!bestEdge) break;
+    currentEpd = bestEdge.nextEpd;
   }
-  return bestChild ? findFirstDescendantOpening(bestChild) : undefined;
+
+  return undefined;
 }
 
 /**
- * Walks the offline CC0 ECO trie along `sanMoves` and returns the deepest named opening
- * plus all known book continuations sorted by descendant variation count.
+ * Looks up the current position in the transposition-aware offline CC0 ECO EPD index
+ * and returns the deepest named opening plus all known book continuations sorted by frequency.
  */
 export function getOfflineOpeningContinuations(
   sanMoves: readonly string[],
   currentFen: string
 ): { opening: OpeningMatch | null; moves: ExplorerMoveStat[] } {
-  const root = getExplorerTrie();
-  let node: ExplorerTrieNode | undefined = root;
-  let bestOpening: OpeningMatch | null = null;
+  const index = getOpeningIndex();
+  const currentEpd = normalizeFenToEpd(currentFen);
 
-  for (let i = 0; i < sanMoves.length; i++) {
-    const tok = normalizeSanToken(sanMoves[i] ?? '');
-    node = node?.children.get(tok);
-    if (!node) break;
-    if (node.opening) {
-      bestOpening = { eco: node.opening.eco, name: node.opening.name, ply: i + 1 };
-    }
-  }
+  const directHit = index.byEpd.get(currentEpd);
+  const bestOpening: OpeningMatch | null = directHit
+    ? { eco: directHit.eco, name: directHit.name, ply: sanMoves.length }
+    : matchOpening([...sanMoves]);
 
-  if (!node || node.children.size === 0) {
+  const edges = index.continuations.get(currentEpd);
+  if (!edges || edges.size === 0) {
     return { opening: bestOpening, moves: [] };
   }
 
@@ -128,29 +109,35 @@ export function getOfflineOpeningContinuations(
   const pos = posRes && posRes.isOk ? posRes.value : null;
 
   const continuations: ExplorerMoveStat[] = [];
-  for (const [sanKey, child] of node.children.entries()) {
+  for (const edge of edges.values()) {
     let uci = '';
     if (pos) {
-      const move = parseSan(pos, sanKey);
+      const move = parseSan(pos, edge.san);
       if (move && pos.isLegal(move)) {
         uci = normalizeCastlingUci(makeUci(move));
       } else {
         continue;
       }
     }
-    const labelOpening = child.opening ?? findFirstDescendantOpening(child);
+    const directNext = index.byEpd.get(edge.nextEpd);
+    const labelOpening = directNext
+      ? { eco: directNext.eco, name: directNext.name }
+      : findDescendantOpening(index, edge.nextEpd);
+
     continuations.push({
       uci,
-      san: sanKey,
+      san: edge.san,
       white: 0,
       draws: 0,
       black: 0,
-      total: child.variationsCount,
-      variationsCount: child.variationsCount,
+      total: edge.variationsCount,
+      variationsCount: edge.variationsCount,
       opening: labelOpening,
     });
   }
 
-  continuations.sort((a, b) => (b.variationsCount ?? 0) - (a.variationsCount ?? 0) || a.san.localeCompare(b.san));
+  continuations.sort(
+    (a, b) => (b.variationsCount ?? 0) - (a.variationsCount ?? 0) || a.san.localeCompare(b.san)
+  );
   return { opening: bestOpening, moves: continuations };
 }

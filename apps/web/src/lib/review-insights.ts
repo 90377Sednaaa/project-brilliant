@@ -1,4 +1,12 @@
-import type { AnalyzedMove, Color, GameReviewSummary, ImportedGame } from '@project-brilliant/chess-core';
+import {
+  aggregatePlayerAccuracy,
+  type AnalyzedMove,
+  type Color,
+  type GameReviewSummary,
+  type ImportedGame,
+  type MoveClassification,
+  type PlayerAccuracyEntry,
+} from '@project-brilliant/chess-core';
 
 export type PhaseKey = 'opening' | 'middlegame' | 'endgame';
 
@@ -7,22 +15,51 @@ export interface PhaseAccuracyRow {
   black: Record<PhaseKey, number | null>;
 }
 
-function nonKingPieceCount(fen: string): number {
+/** Counts major and minor pieces (Q, R, B, N); excludes pawns and kings. */
+export function majorMinorPieceCount(fen: string): number {
   const placement = fen.split(' ')[0] ?? '';
   let count = 0;
   for (const ch of placement) {
-    if (/[prnbqPRNBQ]/.test(ch)) count += 1;
+    if (/[rnbqRNBQ]/.test(ch)) count += 1;
   }
   return count;
 }
 
+function countRankPieces(rankStr: string): number {
+  let count = 0;
+  for (const ch of rankStr) {
+    if (/[prnbqkPRNBQK]/.test(ch)) count += 1;
+  }
+  return count;
+}
+
+/** Lichess Divider criterion: fewer than 4 pieces (including king) on rank 1 or rank 8. */
+export function isBackrankSparse(fen: string): boolean {
+  const ranks = (fen.split(' ')[0] ?? '').split('/');
+  if (ranks.length !== 8) return false;
+  return countRankPieces(ranks[0] ?? '') < 4 || countRankPieces(ranks[7] ?? '') < 4;
+}
+
+/** Maps a phase accuracy [0..100] to a move-classification tier badge for the summary card. */
+export function classifyPhaseGrade(accuracy: number | null): MoveClassification | null {
+  if (accuracy === null || !Number.isFinite(accuracy)) return null;
+  if (accuracy >= 95) return 'brilliant';
+  if (accuracy >= 90) return 'best';
+  if (accuracy >= 82) return 'excellent';
+  if (accuracy >= 72) return 'good';
+  if (accuracy >= 58) return 'inaccuracy';
+  if (accuracy >= 42) return 'mistake';
+  return 'blunder';
+}
+
 /**
- * Splits a reviewed game into opening / middlegame / endgame and averages each
- * player's per-move accuracy inside each phase.
+ * Splits a reviewed game into opening / middlegame / endgame using monotonic
+ * Lichess Divider rules (major/minor count excluding pawns & kings + backrank
+ * sparsity), anchored at `lastBookPly` with no 20-ply floor.
  *
- * - Opening: through the last book move, but at least the first 10 full moves (20 plies).
- * - Endgame: from the first position with 10 or fewer non-king pieces.
- * - Middlegame: everything between.
+ * Scores each phase via `aggregatePlayerAccuracy` so phase scores match the
+ * game-level volatility-weighted accuracy formula, with a book fallback when
+ * the opening consists exclusively of book moves.
  */
 export function computePhaseAccuracy(game: ImportedGame, review: GameReviewSummary): PhaseAccuracyRow {
   const moves = review.moves;
@@ -38,50 +75,78 @@ export function computePhaseAccuracy(game: ImportedGame, review: GameReviewSumma
   for (const m of moves) {
     if (m.classification === 'book') lastBookPly = Math.max(lastBookPly, m.ply);
   }
-  const openingEnd = Math.min(total, Math.max(20, lastBookPly));
+
+  let openingEnd = lastBookPly;
+  for (const gm of game.moves) {
+    if (gm.ply <= lastBookPly) continue;
+    if (majorMinorPieceCount(gm.fenAfter) <= 10 || isBackrankSparse(gm.fenAfter)) {
+      openingEnd = Math.max(lastBookPly, gm.ply - 1);
+      break;
+    }
+    openingEnd = gm.ply;
+  }
+  openingEnd = Math.min(total, openingEnd);
 
   let endgameStart = total + 1;
   for (const gm of game.moves) {
     if (gm.ply <= openingEnd) continue;
-    if (nonKingPieceCount(gm.fenAfter) <= 10) {
+    if (majorMinorPieceCount(gm.fenAfter) <= 6) {
       endgameStart = gm.ply;
       break;
     }
   }
 
-  const buckets: Record<Color, Record<PhaseKey, number[]>> = {
+  const buckets: Record<Color, Record<PhaseKey, PlayerAccuracyEntry[]>> = {
     white: { opening: [], middlegame: [], endgame: [] },
     black: { opening: [], middlegame: [], endgame: [] },
   };
+  const openingBookBuckets: Record<Color, PlayerAccuracyEntry[]> = { white: [], black: [] };
 
   for (const m of moves) {
-    if (m.classification === 'book') continue;
     const phase: PhaseKey =
-      m.ply <= openingEnd ? 'opening' : endgameStart <= total && m.ply >= endgameStart ? 'endgame' : 'middlegame';
-    buckets[m.color][phase].push(m.moveAccuracy);
+      m.ply <= openingEnd
+        ? 'opening'
+        : endgameStart <= total && m.ply >= endgameStart
+          ? 'endgame'
+          : 'middlegame';
+
+    const entry: PlayerAccuracyEntry = {
+      accuracy: m.moveAccuracy,
+      winProbBeforeWhite: m.winProbBefore,
+      isBook: m.classification === 'book',
+    };
+
+    if (m.classification === 'book') {
+      if (phase === 'opening') openingBookBuckets[m.color].push(entry);
+      continue;
+    }
+    buckets[m.color][phase].push(entry);
   }
 
-  const avg = (arr: number[]): number | null => {
-    if (arr.length === 0) return null;
-    const sum = arr.reduce((a, b) => a + b, 0);
-    return Math.round((sum / arr.length) * 10) / 10;
+  const scorePhase = (color: Color, phase: PhaseKey): number | null => {
+    const arr = buckets[color][phase];
+    if (arr.length > 0) return aggregatePlayerAccuracy(arr, { totalPlies: total });
+    if (phase === 'opening' && openingBookBuckets[color].length > 0) {
+      return aggregatePlayerAccuracy(openingBookBuckets[color], { totalPlies: total });
+    }
+    return null;
   };
 
   return {
     white: {
-      opening: avg(buckets.white.opening),
-      middlegame: avg(buckets.white.middlegame),
-      endgame: avg(buckets.white.endgame),
+      opening: scorePhase('white', 'opening'),
+      middlegame: scorePhase('white', 'middlegame'),
+      endgame: scorePhase('white', 'endgame'),
     },
     black: {
-      opening: avg(buckets.black.opening),
-      middlegame: avg(buckets.black.middlegame),
-      endgame: avg(buckets.black.endgame),
+      opening: scorePhase('black', 'opening'),
+      middlegame: scorePhase('black', 'middlegame'),
+      endgame: scorePhase('black', 'endgame'),
     },
   };
 }
 
-/** Ordered key moments for guided review (falls back to notable mistakes when none flagged). */
+/** Ordered key moments for guided review (falls back to top 8 notable moves by winProbLoss). */
 export function getKeyMoments(review: GameReviewSummary): AnalyzedMove[] {
   const byPly = new Map(review.moves.map((m) => [m.ply, m]));
   const ordered: AnalyzedMove[] = [];
@@ -99,7 +164,9 @@ export function getKeyMoments(review: GameReviewSummary): AnalyzedMove[] {
         m.classification === 'brilliant' ||
         m.classification === 'great'
     )
-    .slice(0, 8);
+    .sort((a, b) => b.winProbLoss - a.winProbLoss)
+    .slice(0, 8)
+    .sort((a, b) => a.ply - b.ply);
 }
 
 export function isRetryableClassification(c: AnalyzedMove['classification']): boolean {

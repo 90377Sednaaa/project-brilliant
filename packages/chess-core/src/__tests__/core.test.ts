@@ -45,7 +45,17 @@ import {
   sanToSpokenText,
   selectHumanizedMove,
   moveAccuracyFromWinLoss,
+  MAX_KEY_MOMENTS,
   aggregatePlayerAccuracy,
+  applyGarbageTimeCpBackstop,
+  classifyMateTransition,
+  detectMoveMotifs,
+  detectVerifiedSacrifice,
+  estimateGameRating,
+  getBookPlies,
+  selectKeyMomentPlies,
+  validateCoachResponseSan,
+  wdlToWinProbability,
   parseTimeControl,
   applyMoveToFen,
   PUZZLE_CATALOG,
@@ -269,34 +279,34 @@ describe('Board arrow geometry and hue', () => {
   it('bends a b1-c3 knight arrow into an L: two squares first, then one square', () => {
     const geo = buildBoardArrowGeometry({ orig: 'b1', dest: 'c3', brush: 'best' }, 'white');
     expect(geo).not.toBeNull();
-    // b1 center (150,750) -> b3 elbow (150,550) -> neck (214,550) toward c3 tip (250,550)
-    expect(numbers(geo!.shaftPath)).toEqual([150, 750, 150, 550, 214, 550]);
-    expect(numbers(geo!.headPath)).toEqual([250, 550, 214, 571.5, 214, 528.5]);
+    // b1 offset 36u up (150,714) -> b3 elbow (150,550) -> neck (214,550) toward c3 tip (250,550)
+    expect(numbers(geo!.shaftPath)).toEqual([150, 714, 150, 550, 214, 550]);
+    expect(numbers(geo!.headPath)).toEqual([250, 550, 214, 576, 214, 524]);
   });
 
   it('bends a horizontal-first knight arrow (g1-e2) with the same L logic', () => {
     const geo = buildBoardArrowGeometry({ orig: 'g1', dest: 'e2', brush: 'best' }, 'white');
     expect(geo).not.toBeNull();
-    // g1 center (650,750) -> e1 elbow (450,750) -> neck (450,686) toward e2 tip (450,650)
-    expect(numbers(geo!.shaftPath)).toEqual([650, 750, 450, 750, 450, 686]);
-    expect(numbers(geo!.headPath)).toEqual([450, 650, 471.5, 686, 428.5, 686]);
+    // g1 offset 36u left (614,750) -> e1 elbow (450,750) -> neck (450,686) toward e2 tip (450,650)
+    expect(numbers(geo!.shaftPath)).toEqual([614, 750, 450, 750, 450, 686]);
+    expect(numbers(geo!.headPath)).toEqual([450, 650, 476, 686, 424, 686]);
   });
 
   it('keeps the knight L shape when the board is flipped for Black', () => {
     const geo = buildBoardArrowGeometry({ orig: 'b1', dest: 'c3', brush: 'best' }, 'black');
     expect(geo).not.toBeNull();
-    // b1 center (650,50) -> b3 elbow (650,250) -> neck (586,250) toward c3 tip (550,250)
-    expect(numbers(geo!.shaftPath)).toEqual([650, 50, 650, 250, 586, 250]);
+    // b1 offset 36u down (650,86) -> b3 elbow (650,250) -> neck (586,250) toward c3 tip (550,250)
+    expect(numbers(geo!.shaftPath)).toEqual([650, 86, 650, 250, 586, 250]);
   });
 
-  it('keeps straight arrows straight and anchored to both square centers', () => {
+  it('keeps straight arrows straight with 36% start offset and tip at destination center', () => {
     const geo = buildBoardArrowGeometry({ orig: 'e2', dest: 'e4', brush: 'best' }, 'white');
     expect(geo).not.toBeNull();
-    // e2 center (450,650) -> neck (450,486); head tip at e4 center (450,450)
-    expect(numbers(geo!.shaftPath)).toEqual([450, 650, 450, 486]);
-    expect(numbers(geo!.headPath)).toEqual([450, 450, 471.5, 486, 428.5, 486]);
+    // e2 offset 36u up (450,614) -> neck (450,486); head tip at e4 center (450,450)
+    expect(numbers(geo!.shaftPath)).toEqual([450, 614, 450, 486]);
+    expect(numbers(geo!.headPath)).toEqual([450, 450, 476, 486, 424, 486]);
     expect(geo!.outlinePath.trim().endsWith('Z')).toBe(true);
-    expect(geo!.originPoint).toEqual({ x: 450, y: 650 });
+    expect(geo!.originPoint).toEqual({ x: 450, y: 614 });
   });
 
   it('produces a closed seamless outlinePath and originPoint for knight arrows', () => {
@@ -304,7 +314,7 @@ describe('Board arrow geometry and hue', () => {
     expect(geo).not.toBeNull();
     expect(geo!.outlinePath.trim().endsWith('Z')).toBe(true);
     expect(geo!.outlinePath.startsWith('M ')).toBe(true);
-    expect(geo!.originPoint).toEqual({ x: 150, y: 750 });
+    expect(geo!.originPoint).toEqual({ x: 150, y: 714 });
   });
 
   it('maps annotation squares to the 800x800 board in both orientations', () => {
@@ -966,5 +976,288 @@ describe('Puzzles & Opening Explorer core', () => {
     expect(computeLessonStars(0, 0)).toBe(3);
     expect(computeLessonStars(1, 1)).toBe(2);
     expect(computeLessonStars(3, 0)).toBe(1);
+  });
+});
+
+
+describe('Game Review v2 regression suite', () => {
+  it('classifies mate-distance delays, -M10 -> -M1, and dropped forced mates properly', () => {
+    expect(
+      classifyMateTransition({
+        beforeWhite: { type: 'mate', value: 1 },
+        afterWhite: { type: 'mate', value: 8 },
+        color: 'white',
+        playedTopMove: false,
+        prevMoveWasBlunderOrMistake: false,
+      })?.classification
+    ).toBe('mistake');
+
+    expect(
+      classifyMateTransition({
+        beforeWhite: { type: 'mate', value: -10 },
+        afterWhite: { type: 'mate', value: -1 },
+        color: 'white',
+        playedTopMove: false,
+        prevMoveWasBlunderOrMistake: false,
+      })?.classification
+    ).toBe('mistake');
+
+    expect(
+      classifyMateTransition({
+        beforeWhite: { type: 'mate', value: 3 },
+        afterWhite: { type: 'cp', value: 600 },
+        color: 'white',
+        playedTopMove: false,
+        prevMoveWasBlunderOrMistake: false,
+      })?.classification
+    ).toBe('inaccuracy');
+
+    expect(
+      classifyMateTransition({
+        beforeWhite: { type: 'mate', value: 3 },
+        afterWhite: { type: 'cp', value: 0 },
+        color: 'white',
+        playedTopMove: false,
+        prevMoveWasBlunderOrMistake: false,
+      })?.classification
+    ).toBe('blunder');
+  });
+
+  it('applies garbage-time CP backstop when overwhelmingly winning (+20 -> +10)', () => {
+    expect(
+      applyGarbageTimeCpBackstop({
+        classification: 'excellent',
+        moverBefore: 99.9,
+        beforeWhite: { type: 'cp', value: 2000 },
+        afterWhite: { type: 'cp', value: 1000 },
+        color: 'white',
+        playedTopMove: false,
+      })
+    ).toBe('mistake');
+  });
+
+  it('verifies true Greek Gift sacrifice and rejects short-horizon cross-square refund', () => {
+    const greekGiftMove = {
+      ply: 15,
+      moveNumber: 8,
+      color: 'white' as const,
+      san: 'Bxh7+',
+      uci: 'd3h7',
+      from: 'd3',
+      to: 'h7',
+      fenBefore: 'r1bq1rk1/pppn1ppp/4p3/3p4/3P4/3BPN2/PPP2PPP/RNBQ1RK1 w - - 0 1',
+      fenAfter: 'r1bq1rk1/pppn1ppB/4p3/3p4/3P4/4PN2/PPP2PPP/RNBQ1RK1 b - - 0 1',
+      isCapture: true,
+      capturedPiece: 'pawn' as const,
+      isCheck: true,
+      isCheckmate: false,
+      isCastle: false,
+      isPromotion: false,
+      materialDiff: 1,
+      capturedByWhite: ['pawn' as const],
+      capturedByBlack: [],
+    };
+    const sac = detectVerifiedSacrifice({
+      move: greekGiftMove,
+      pv: ['d3h7', 'g8h7', 'f3g5', 'h7g8', 'd1h5'],
+    });
+    expect(sac.isSacrifice).toBe(true);
+    expect(sac.netMaterialOfferedCp).toBeGreaterThanOrEqual(200);
+
+    const refundMove = {
+      ...greekGiftMove,
+      color: 'black' as const,
+      san: 'Bg2',
+      uci: 'd5g2',
+      from: 'd5',
+      to: 'g2',
+      isCapture: false,
+      capturedPiece: undefined,
+      isCheck: false,
+      fenBefore: 'r2r2k1/pp4pp/4p3/qP1bNp2/P2Q4/7P/5P2/R3R1K1 b - - 0 1',
+      fenAfter: 'r2r2k1/pp4pp/4p3/qP2Np2/P2Q4/7P/5Pb1/R3R1K1 w - - 1 2',
+    };
+    const notSac = detectVerifiedSacrifice({
+      move: refundMove,
+      pv: ['d5g2', 'g1g2', 'd8d4'],
+    });
+    expect(notSac.isSacrifice).toBe(false);
+  });
+
+  it('suppresses great (!) on obvious same-square queen recaptures and 2-legal-move escapes', () => {
+    const game = parsePgnGame('1. e4 e5 2. Qh5 g6 3. Qxe5+ Qe7 4. Qxe7+ Bxe7 *');
+    const whiteCapture = game.moves[6]!;
+    const blackRecapture = game.moves[7]!;
+    const recapRes = classifyMove({
+      move: blackRecapture,
+      prevMove: whiteCapture,
+      evalBefore: {
+        fen: blackRecapture.fenBefore,
+        depth: 18,
+        lines: [
+          { multipv: 1, depth: 18, score: { type: 'cp', value: 0 }, pv: [blackRecapture.uci] },
+          { multipv: 2, depth: 18, score: { type: 'cp', value: 900 }, pv: ['g8f6'] },
+        ],
+      },
+      evalAfterScore: { type: 'cp', value: 0 },
+      prevMaterialDiff: whiteCapture.materialDiff,
+      isBook: false,
+      prevMoveWasBlunderOrMistake: false,
+    });
+    expect(recapRes.classification).toBe('best');
+
+    const twoLegalFen = '4k3/3p1p2/8/8/8/8/8/4R1K1 b - - 0 1';
+    const escapeRes = classifyMove({
+      move: {
+        ply: 40,
+        moveNumber: 20,
+        color: 'black',
+        san: 'Kf8',
+        uci: 'e8f8',
+        from: 'e8',
+        to: 'f8',
+        fenBefore: twoLegalFen,
+        fenAfter: '5k2/3p1p2/8/8/8/8/8/4R1K1 w - - 1 21',
+        isCapture: false,
+        isCheck: false,
+        isCheckmate: false,
+        isCastle: false,
+        isPromotion: false,
+        materialDiff: -5,
+        capturedByWhite: [],
+        capturedByBlack: [],
+      },
+      evalBefore: {
+        fen: twoLegalFen,
+        depth: 18,
+        lines: [
+          { multipv: 1, depth: 18, score: { type: 'cp', value: 0 }, pv: ['e8f8'] },
+          { multipv: 2, depth: 18, score: { type: 'cp', value: 600 }, pv: ['e8d8'] },
+        ],
+      },
+      evalAfterScore: { type: 'cp', value: 0 },
+      prevMaterialDiff: -5,
+      isBook: false,
+      prevMoveWasBlunderOrMistake: false,
+    });
+    expect(escapeRes.classification).toBe('best');
+  });
+
+  it('parses UCI_ShowWDL normalized to White perspective and converts to win probability', () => {
+    const blackLine = parseUciInfoLine(
+      'info depth 18 multipv 1 score cp 120 wdl 600 300 100 nodes 50000 pv e7e5',
+      'black'
+    );
+    expect(blackLine?.wdl).toEqual({ win: 100, draw: 300, loss: 600 });
+    expect(wdlToWinProbability(blackLine?.wdl)).toBeCloseTo(25, 1);
+  });
+
+  it('computes volatility-weighted accuracy and calibrated nonlinear game rating', () => {
+    const blunderHeavy = aggregatePlayerAccuracy([
+      { accuracy: 96, winProbBeforeWhite: 50, isBook: false },
+      { accuracy: 94, winProbBeforeWhite: 54, isBook: false },
+      { accuracy: 12, winProbBeforeWhite: 58, isBook: false },
+      { accuracy: 92, winProbBeforeWhite: 30, isBook: false },
+      { accuracy: 18, winProbBeforeWhite: 48, isBook: false },
+      { accuracy: 95, winProbBeforeWhite: 22, isBook: false },
+    ]);
+    expect(blunderHeavy).toBeLessThan(45);
+
+    expect(
+      estimateGameRating({
+        accuracy: 88,
+        nonBookMoves: 30,
+        resultScore: 1,
+        baselineRating: 800,
+        opponentRating: 800,
+        timeControlCategory: 'rapid',
+      })
+    ).toBe(1100);
+
+    expect(
+      estimateGameRating({
+        accuracy: 98,
+        nonBookMoves: 3,
+        resultScore: 1,
+        timeControlCategory: 'rapid',
+      })
+    ).toBeLessThan(1800);
+  });
+
+  it('matches QGD transpositions via EPD index and supports >16-ply book theory', () => {
+    const qgdTransposed = matchOpening(['d4', 'Nf6', 'c4', 'e6', 'Nf3', 'd5', 'Nc3']);
+    expect(qgdTransposed?.eco).toBe('D37');
+    expect(qgdTransposed?.ply).toBe(7);
+
+    const deepLine = [
+      'e4', 'e5', 'Nf3', 'Nc6', 'Bb5', 'a6', 'Ba4', 'Nf6', 'O-O', 'Be7',
+      'Re1', 'b5', 'Bb3', 'O-O', 'c3', 'd5', 'exd5', 'Nxd5', 'Nxe5', 'Nxe5',
+      'Rxe5', 'c6', 'd4', 'Bd6',
+    ];
+    expect(getBookPlies(deepLine)).toBeGreaterThan(16);
+  });
+
+  it('detects forks, absolute pins, back-rank mates, and validates coach SAN tokens', () => {
+    const forkRes = detectMoveMotifs({
+      move: {
+        ply: 21,
+        moveNumber: 11,
+        color: 'white',
+        san: 'Nxc7+',
+        uci: 'b5c7',
+        from: 'b5',
+        to: 'c7',
+        isCapture: true,
+        isCheck: true,
+        isCheckmate: false,
+        isCastle: false,
+        isPromotion: false,
+        capturedPiece: 'pawn',
+        materialDiff: 1,
+        capturedByWhite: ['pawn'],
+        capturedByBlack: [],
+        fenBefore: 'r3k2r/ppp2ppp/2n5/1N1p4/3P4/8/PPP2PPP/R2QK2R w KQkq - 0 11',
+        fenAfter: 'r3k2r/ppN2ppp/2n5/3p4/3P4/8/PPP2PPP/R2QK2R b KQkq - 0 11',
+      },
+    });
+    expect(forkRes.motifs.some((m) => m.kind === 'fork')).toBe(true);
+
+    const validation = validateCoachResponseSan(
+      'After Nxc7+, Black cannot play Qe9.',
+      'r3k2r/ppp2ppp/2n5/1N1p4/3P4/8/PPP2PPP/R2QK2R w KQkq - 0 11',
+      'r3k2r/ppN2ppp/2n5/3p4/3P4/8/PPP2PPP/R2QK2R b KQkq - 0 11'
+    );
+    expect(validation.validMoves).toContain('Nxc7+');
+    expect(validation.invalidMoves).toContain('Qe9');
+    expect(validation.isClean).toBe(false);
+  });
+
+  it('caps key moments at MAX_KEY_MOMENTS (8) in chronological order', () => {
+    const moves = Array.from({ length: 40 }, (_, idx) => {
+      const ply = idx + 1;
+      const isBlunder = ply >= 10 && ply % 2 === 0;
+      return {
+        ply,
+        moveNumber: Math.ceil(ply / 2),
+        color: (ply % 2 === 1 ? 'white' : 'black') as 'white' | 'black',
+        san: 'e4',
+        uci: 'e2e4',
+        from: 'e2',
+        to: 'e4',
+        classification: (isBlunder ? 'blunder' : 'good') as 'blunder' | 'good',
+        evalBefore: { type: 'cp' as const, value: 100 },
+        evalAfter: { type: 'cp' as const, value: -300 },
+        winProbBefore: 60,
+        winProbAfter: 25,
+        winProbLoss: isBlunder ? 35 : 2,
+        bestLineSan: ['e4'],
+        moveAccuracy: isBlunder ? 20 : 92,
+        isKeyMoment: false,
+        coach: { headline: 'ok', explanation: '', bestLineSan: ['e4'], spokenText: '' },
+      };
+    });
+    const picked = selectKeyMomentPlies(moves, 6);
+    expect(picked.length).toBeLessThanOrEqual(MAX_KEY_MOMENTS);
+    expect(picked).toEqual([...picked].sort((a, b) => a - b));
   });
 });

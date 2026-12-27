@@ -5,35 +5,39 @@ import {
   DEFAULT_ARROW_HUE,
   DEFAULT_ARROW_OPACITY,
   DEFAULT_HIGHLIGHT_OPACITY,
-  HIGHLIGHT_RED_HEX,
   arrowColorForHue,
   buildBoardArrowGeometry,
   highlightAlphaForOpacity,
+  highlightColorForKey,
   normalizeArrowOpacity,
   squareToBoardPoint,
   type BoardArrowGeometry,
   type BoardArrowInput,
   type Color,
+  type HighlightColor,
 } from '@project-brilliant/chess-core';
 
 export type CustomBoardArrow = BoardArrowInput & { isDraft?: boolean };
 
+export interface BoardSquareHighlight {
+  square: string;
+  color?: HighlightColor;
+}
+
 interface BoardArrowOverlayProps {
   arrows: CustomBoardArrow[];
   orientation: Color;
-  /** Hue (0–359) for the best-move arrow. Other brushes keep semantic colors. */
+  /** Hue (0–359) for the best-move and plain user arrows. Other brushes resolve via arrowColorForHue. */
   arrowHue?: number;
   /** Opacity (0.20–1.00) for board arrows. */
   arrowOpacity?: number;
-  /** Algebraic squares tinted red (semi-transparent) as right-click annotations. */
-  highlights?: string[];
-  /** Opacity (0.10–0.90) for red square highlights. */
+  /** Algebraic squares tinted semi-transparently (strings default to red). */
+  highlights?: Array<string | BoardSquareHighlight>;
+  /** Opacity (0.10–0.90) for square highlights. */
   highlightOpacity?: number;
   /** Legal destination square currently under the pointer while dragging/aiming a piece. */
   dropTarget?: string | null;
 }
-
-const HIGHLIGHT_COLOR = HIGHLIGHT_RED_HEX;
 
 /**
  * Clean, flat 2D board annotations:
@@ -65,9 +69,14 @@ export const BoardArrowOverlay = React.memo(function BoardArrowOverlay({
   const highlightPoints = React.useMemo(
     () =>
       highlights
-        .map((square) => ({ square, point: squareToBoardPoint(square, orientation) }))
+        .map((entry) => {
+          const square = typeof entry === 'string' ? entry : entry.square;
+          const color: HighlightColor = typeof entry === 'string' ? 'red' : (entry.color ?? 'red');
+          return { square, color, point: squareToBoardPoint(square, orientation) };
+        })
         .filter(
-          (item): item is { square: string; point: { x: number; y: number } } => item.point !== null
+          (item): item is { square: string; color: HighlightColor; point: { x: number; y: number } } =>
+            item.point !== null
         ),
     [highlights, orientation]
   );
@@ -86,14 +95,14 @@ export const BoardArrowOverlay = React.memo(function BoardArrowOverlay({
           className="pointer-events-none absolute inset-0 z-[1] h-full w-full"
           aria-hidden="true"
         >
-          {highlightPoints.map(({ square, point }) => (
+          {highlightPoints.map(({ square, color, point }) => (
             <rect
-              key={square}
+              key={`${square}:${color}`}
               x={point.x - 50}
               y={point.y - 50}
               width="100"
               height="100"
-              fill={HIGHLIGHT_COLOR}
+              fill={highlightColorForKey(color)}
               fillOpacity={resolvedHighlightOpacity}
             />
           ))}

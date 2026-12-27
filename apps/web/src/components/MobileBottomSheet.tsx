@@ -113,13 +113,39 @@ export function MobileBottomSheet({
 
   const mounted = phase !== 'closed';
 
-  // Lock page scroll while sheet is mounted
+  // Lock page scroll while sheet is mounted (hardened for iOS Safari rubber-band bleed)
   useEffect(() => {
     if (!mounted) return;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    const scrollY = window.scrollY;
+    const { body, documentElement: docEl } = document;
+    const prevBodyOverflow = body.style.overflow;
+    const prevBodyPosition = body.style.position;
+    const prevBodyTop = body.style.top;
+    const prevBodyLeft = body.style.left;
+    const prevBodyRight = body.style.right;
+    const prevBodyWidth = body.style.width;
+    const prevDocOverflow = docEl.style.overflow;
+    const prevDocOverscroll = docEl.style.overscrollBehavior;
+
+    docEl.style.overflow = 'hidden';
+    docEl.style.overscrollBehavior = 'none';
+    body.style.overflow = 'hidden';
+    body.style.position = 'fixed';
+    body.style.top = `-${scrollY}px`;
+    body.style.left = '0';
+    body.style.right = '0';
+    body.style.width = '100%';
+
     return () => {
-      document.body.style.overflow = prevOverflow;
+      docEl.style.overflow = prevDocOverflow;
+      docEl.style.overscrollBehavior = prevDocOverscroll;
+      body.style.overflow = prevBodyOverflow;
+      body.style.position = prevBodyPosition;
+      body.style.top = prevBodyTop;
+      body.style.left = prevBodyLeft;
+      body.style.right = prevBodyRight;
+      body.style.width = prevBodyWidth;
+      window.scrollTo(0, scrollY);
     };
   }, [mounted]);
 
@@ -313,9 +339,9 @@ export function MobileBottomSheet({
         ref={sheetRef}
         onClick={(e) => e.stopPropagation()}
         style={sheetStyle}
-        className={`flex w-full flex-col overflow-hidden rounded-t-[28px] border-t border-white/[0.11] bg-[#282623] shadow-[0_-16px_48px_rgba(0,0,0,0.62)] ${maxHeightClass} ${
+        className={`flex w-full flex-col overflow-hidden rounded-t-[28px] border-t border-white/[0.11] bg-[#282623] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] shadow-[0_-16px_48px_rgba(0,0,0,0.62)] ${maxHeightClass} ${
           desktopModal
-            ? 'pb-sheet-desktop-dialog md:max-w-[440px] md:rounded-[28px] md:border md:border-white/[0.12] md:shadow-[0_24px_64px_rgba(0,0,0,0.68)]'
+            ? 'pb-sheet-desktop-dialog md:max-w-[440px] md:rounded-[28px] md:border md:border-white/[0.12] md:pl-0 md:pr-0 md:shadow-[0_24px_64px_rgba(0,0,0,0.68)]'
             : ''
         } ${sheetAnimClass}`}
       >
@@ -356,7 +382,7 @@ export function MobileBottomSheet({
                 type="button"
                 onClick={onClose}
                 aria-label={`Close ${title}`}
-                className="pb-m3-state flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-ink-dim hover:bg-white/[0.08] hover:text-ink"
+                className="pb-m3-state flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-ink-dim hover:bg-white/[0.08] hover:text-ink"
               >
                 <CloseIcon size={20} />
               </button>
@@ -370,7 +396,9 @@ export function MobileBottomSheet({
           onTouchMove={handleBodyTouchMove}
           onTouchEnd={handleBodyTouchEnd}
           onTouchCancel={handleBodyTouchEnd}
-          className="pb-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain pb-[max(0.875rem,env(safe-area-inset-bottom))]"
+          className={`pb-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain pb-[calc(0.875rem+env(safe-area-inset-bottom))] ${
+            desktopModal ? 'md:pb-3.5' : ''
+          }`}
         >
           {children}
         </div>

@@ -146,18 +146,34 @@ class RealAudioEngine {
   }
 
   private unlockRegistered = false;
+  private visibilityRegistered = false;
 
   private ensureUnlockListener(): void {
-    if (this.unlockRegistered || typeof window === 'undefined') return;
+    if (typeof window === 'undefined') return;
+    if (!this.visibilityRegistered && typeof document !== 'undefined') {
+      this.visibilityRegistered = true;
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState !== 'visible') return;
+        const ctx = this.ctx;
+        if (!ctx || ctx.state === 'closed') return;
+        if (ctx.state !== 'running') {
+          void ctx.resume().catch(() => {});
+          this.unlockRegistered = false;
+          this.ensureUnlockListener();
+        }
+      });
+    }
+    if (this.unlockRegistered) return;
     this.unlockRegistered = true;
     const unlock = () => {
       const ctx = this.ctx;
-      if (ctx && ctx.state === 'suspended') {
+      if (ctx && ctx.state !== 'closed' && ctx.state !== 'running') {
         void ctx.resume().catch(() => {});
       }
       if (ctx?.state === 'running') {
         window.removeEventListener('pointerdown', unlock);
         window.removeEventListener('keydown', unlock);
+        this.unlockRegistered = false;
       }
     };
     window.addEventListener('pointerdown', unlock, { passive: true });

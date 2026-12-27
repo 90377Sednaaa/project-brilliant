@@ -23,6 +23,7 @@ import {
   Link2,
   Loader2,
   LogOut,
+  Share2,
   Users,
   Wifi,
   WifiOff,
@@ -63,6 +64,7 @@ import {
   SettingsIcon,
 } from './NavIcons';
 import { PlayerBar } from './PlayerBar';
+import { PromotionPicker } from './PromotionPicker';
 import { TIME_CONTROL_PRESETS, type TimeControlPreset } from './TimeControlIcons';
 import { usePrefersReducedMotion } from '@/lib/use-reduced-motion';
 
@@ -735,6 +737,11 @@ export function PlayFriendWorkspace({
     [finalizeGame]
   );
 
+  const [canNativeShare, setCanNativeShare] = useState(false);
+  useEffect(() => {
+    setCanNativeShare(typeof navigator !== 'undefined' && typeof navigator.share === 'function');
+  }, []);
+
   const handleCopy = async (kind: 'code' | 'link') => {
     const text = kind === 'code' ? roomCode : buildRoomShareUrl(roomCode);
     try {
@@ -743,6 +750,25 @@ export function PlayFriendWorkspace({
       window.setTimeout(() => setCopiedType((cur) => (cur === kind ? null : cur)), 2000);
     } catch {
       setErrorMsg('Clipboard unavailable — select and copy manually.');
+    }
+  };
+
+  const handleShare = async () => {
+    if (!roomCode) return;
+    const url = buildRoomShareUrl(roomCode);
+    if (!canNativeShare) {
+      await handleCopy('link');
+      return;
+    }
+    try {
+      await navigator.share({
+        title: 'Play Chess — Project Brilliant',
+        text: `Join my chess game! Room code: ${roomCode}`,
+        url,
+      });
+    } catch (err) {
+      if ((err as { name?: string } | null)?.name === 'AbortError') return;
+      await handleCopy('link');
     }
   };
 
@@ -819,7 +845,7 @@ export function PlayFriendWorkspace({
   }, [plies]);
 
   const boardNode = (
-    <div className="relative aspect-square w-full">
+    <div className="relative mx-auto aspect-square w-full max-w-[min(100vw,calc(100dvh-220px))] md:max-w-none">
       <ChessBoardStage
         fen={currentFen}
         orientation={orientation}
@@ -838,32 +864,18 @@ export function PlayFriendWorkspace({
         onMove={(orig, dest) => executeMove(orig, dest)}
       />
       {pendingPromo && (
-        <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/60 md:backdrop-blur-[1px]">
-          <div className="flex gap-2 rounded-[12px] border border-white/15 bg-[#22211f] p-2.5 shadow-xl">
-            {(['q', 'r', 'b', 'n'] as PromotionPiece[]).map((role) => (
-              <button
-                key={role}
-                type="button"
-                aria-label={`Promote to ${role}`}
-                onClick={() => {
-                  const p = pendingPromo;
-                  setPendingPromo(null);
-                  executeMove(p.orig, p.dest, role);
-                }}
-                className="flex h-12 w-12 items-center justify-center rounded-[9px] bg-[#363330] transition-colors hover:bg-[#494540]"
-              >
-                <img
-                  src={getPieceAssetUrl(
-                    prefs.pieceSetId,
-                    `${pendingPromo.color === 'white' ? 'w' : 'b'}${role.toUpperCase()}`
-                  )}
-                  alt=""
-                  className="h-9 w-9 object-contain"
-                />
-              </button>
-            ))}
-          </div>
-        </div>
+        <PromotionPicker
+          color={pendingPromo.color}
+          pieceSetId={prefs.pieceSetId}
+          square={pendingPromo.dest}
+          orientation={orientation}
+          onPick={(role) => {
+            const p = pendingPromo;
+            setPendingPromo(null);
+            executeMove(p.orig, p.dest, role);
+          }}
+          onCancel={() => setPendingPromo(null)}
+        />
       )}
       {gameOver && !overlayDismissed && (
         <GameOverOverlay
@@ -871,6 +883,7 @@ export function PlayFriendWorkspace({
           stats={null}
           isBotMatch={false}
           canReview={plies.length > 0}
+          friendRequestedRematch={rematchRequestedBy === 'opponent'}
           onReview={handleReviewFinished}
           onRematch={handleRematch}
           onPlayBots={() => {
@@ -889,8 +902,8 @@ export function PlayFriendWorkspace({
 
   const sidebarContent = isInMatch ? (
     <div className="flex min-h-0 flex-1 flex-col">
-      {/* Header */}
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/8 px-4 py-3">
+      {/* Header (desktop only; mobile uses compact status/leave row inside move strip below) */}
+      <div className="hidden shrink-0 items-center justify-between gap-2 border-b border-white/8 px-4 py-3 md:flex">
         <div className="flex min-w-0 items-center gap-2.5">
           <PlayFriendIcon size={24} />
           <div className="min-w-0">
@@ -953,7 +966,7 @@ export function PlayFriendWorkspace({
                     '1/2-1/2'
                   );
                 }}
-                className="rounded-[6px] bg-[#4f7f24] px-2.5 py-1 text-[11.5px] font-extrabold text-white hover:bg-[#5c912d]"
+                className="inline-flex min-h-[44px] items-center justify-center rounded-[8px] bg-[#4f7f24] px-3 text-[12px] font-extrabold text-white hover:bg-[#5c912d] md:min-h-0 md:rounded-[6px] md:px-2.5 md:py-1 md:text-[11.5px]"
               >
                 Accept
               </button>
@@ -963,7 +976,7 @@ export function PlayFriendWorkspace({
                   setDrawOfferedBy(null);
                   clientRef.current?.send({ type: 'draw-decline' });
                 }}
-                className="rounded-[6px] bg-white/[0.08] px-2.5 py-1 text-[11.5px] font-bold text-ink-muted hover:bg-white/[0.14] hover:text-ink"
+                className="inline-flex min-h-[44px] items-center justify-center rounded-[8px] bg-white/[0.08] px-3 text-[12px] font-bold text-ink-muted hover:bg-white/[0.14] hover:text-ink md:min-h-0 md:rounded-[6px] md:px-2.5 md:py-1 md:text-[11.5px]"
               >
                 Decline
               </button>
@@ -976,7 +989,7 @@ export function PlayFriendWorkspace({
             <button
               type="button"
               onClick={handleRematch}
-              className="rounded-[6px] bg-[#4f7f24] px-3 py-1 text-[11.5px] font-extrabold text-white hover:bg-[#5c912d]"
+              className="inline-flex min-h-[44px] items-center justify-center rounded-[8px] bg-[#4f7f24] px-3.5 text-[12px] font-extrabold text-white hover:bg-[#5c912d] md:min-h-0 md:rounded-[6px] md:px-3 md:py-1 md:text-[11.5px]"
             >
               Accept
             </button>
@@ -985,18 +998,44 @@ export function PlayFriendWorkspace({
       </div>
 
       {/* Turn / opening summary + Move list */}
-      <div className="pb-scroll min-h-0 flex-1 overflow-y-auto px-4 py-3">
-        <div className="mb-2.5 flex items-center justify-between gap-2">
-          <span className="text-[11px] font-extrabold uppercase tracking-[0.06em] text-ink-dim">
-            {openingMatch ? `${openingMatch.eco} · ${openingMatch.name}` : 'Moves'}
-          </span>
-          <span className="text-[11.5px] font-bold text-ink-muted">
-            {phase === 'finished'
-              ? gameOver?.result ?? 'Done'
-              : activeTurn === myColor
-                ? 'Your turn'
-                : 'Waiting…'}
-          </span>
+      <div className="pb-scroll min-h-0 flex-1 overflow-y-auto px-4 py-2 md:py-3">
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="truncate text-[11px] font-extrabold uppercase tracking-[0.06em] text-ink-dim">
+              {openingMatch ? `${openingMatch.eco} · ${openingMatch.name}` : 'Moves'}
+            </span>
+            <span className="inline-flex shrink-0 items-center gap-1 font-mono text-[11px] font-bold text-ink-dim md:hidden">
+              {connected ? (
+                <>
+                  <Wifi size={10} className="text-[#81b64c]" aria-hidden="true" />
+                  <span className="text-[#a9d874]">{roomCode}</span>
+                </>
+              ) : (
+                <>
+                  <WifiOff size={10} className="text-[#e05a54]" aria-hidden="true" />
+                  <span className="sr-only">Disconnected</span>
+                </>
+              )}
+            </span>
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <span className="text-[11.5px] font-bold text-ink-muted">
+              {phase === 'finished'
+                ? gameOver?.result ?? 'Done'
+                : activeTurn === myColor
+                  ? 'Your turn'
+                  : 'Waiting…'}
+            </span>
+            <button
+              type="button"
+              onClick={handleLeaveRoom}
+              title="Leave room"
+              aria-label="Leave room"
+              className="inline-flex h-11 w-11 items-center justify-center rounded-[8px] text-ink-muted transition-colors hover:bg-white/[0.08] hover:text-ink md:hidden"
+            >
+              <LogOut size={15} />
+            </button>
+          </div>
         </div>
 
         {movePairs.length === 0 ? (
@@ -1030,7 +1069,7 @@ export function PlayFriendWorkspace({
             <button
               type="button"
               onClick={() => setOrientation((o) => (o === 'white' ? 'black' : 'white'))}
-              className="pb-btn-secondary inline-flex h-10 items-center justify-center gap-1.5 rounded-[9px] text-[12px] font-bold"
+              className="pb-btn-secondary inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-[9px] text-[12px] font-bold md:h-10 md:min-h-0"
             >
               <FlipBoardIcon size={15} />
               <span>Flip</span>
@@ -1042,7 +1081,7 @@ export function PlayFriendWorkspace({
                 setDrawOfferedBy('me');
                 clientRef.current?.send({ type: 'draw-offer' });
               }}
-              className="pb-btn-secondary inline-flex h-10 items-center justify-center gap-1.5 rounded-[9px] text-[12px] font-bold disabled:opacity-45"
+              className="pb-btn-secondary inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-[9px] text-[12px] font-bold disabled:opacity-45 md:h-10 md:min-h-0"
             >
               <Handshake size={14} />
               <span>{drawOfferedBy === 'me' ? 'Offered' : 'Draw'}</span>
@@ -1050,7 +1089,7 @@ export function PlayFriendWorkspace({
             <button
               type="button"
               onClick={() => setConfirmResign(true)}
-              className="inline-flex h-10 items-center justify-center gap-1.5 rounded-[9px] bg-[#362221] text-[12px] font-bold text-[#f2a8a4] transition-colors hover:bg-[#472a29]"
+              className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-[9px] bg-[#362221] text-[12px] font-bold text-[#f2a8a4] transition-colors hover:bg-[#472a29] md:h-10 md:min-h-0"
             >
               <ResignIcon size={14} />
               <span>Resign</span>
@@ -1073,12 +1112,20 @@ export function PlayFriendWorkspace({
                     : 'Rematch'}
               </span>
             </button>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-3 gap-2">
+              <button
+                type="button"
+                onClick={() => setOrientation((o) => (o === 'white' ? 'black' : 'white'))}
+                className="pb-btn-secondary inline-flex min-h-[44px] items-center justify-center gap-1 rounded-[9px] text-[12px] font-bold md:h-10 md:min-h-0"
+              >
+                <FlipBoardIcon size={15} />
+                <span>Flip</span>
+              </button>
               <button
                 type="button"
                 onClick={handleReviewFinished}
                 disabled={plies.length === 0}
-                className="pb-btn-secondary inline-flex h-10 items-center justify-center gap-1.5 rounded-[9px] text-[12px] font-bold disabled:opacity-40"
+                className="pb-btn-secondary inline-flex min-h-[44px] items-center justify-center gap-1 rounded-[9px] text-[12px] font-bold disabled:opacity-40 md:h-10 md:min-h-0"
               >
                 <GameReviewIcon size={15} />
                 <span>Review</span>
@@ -1086,12 +1133,25 @@ export function PlayFriendWorkspace({
               <button
                 type="button"
                 onClick={handleLeaveRoom}
-                className="pb-btn-secondary inline-flex h-10 items-center justify-center gap-1.5 rounded-[9px] text-[12px] font-bold"
+                className="pb-btn-secondary inline-flex min-h-[44px] items-center justify-center gap-1 rounded-[9px] text-[12px] font-bold md:h-10 md:min-h-0"
               >
                 <Users size={14} />
                 <span>New Room</span>
               </button>
             </div>
+            {overlayDismissed && (
+              <button
+                type="button"
+                onClick={() => {
+                  handleLeaveRoom();
+                  onSwitchPlayMode('bots');
+                }}
+                className="pb-btn-secondary inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-[9px] text-[12px] font-bold md:h-10 md:min-h-0"
+              >
+                <ArrowLeft size={14} />
+                <span>Back to Bots</span>
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -1100,58 +1160,75 @@ export function PlayFriendWorkspace({
     /* ── Lobby / Waiting Sidebar ── */
     <div className="flex min-h-0 flex-1 flex-col">
       {/* Header */}
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/8 px-4 py-3">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <PlayFriendIcon size={26} />
-          <div className="min-w-0">
-            <h1 className="truncate text-[17px] font-extrabold tracking-[-0.02em] text-ink">
-              Play a Friend
-            </h1>
-          </div>
-        </div>
-        <div className="flex shrink-0 items-center gap-1">
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/8 px-3 py-2.5 md:px-4 md:py-3">
+        <div className="flex min-w-0 items-center gap-2">
           <button
             type="button"
             onClick={() => {
               handleLeaveRoom();
               onSwitchPlayMode('bots');
             }}
-            className="inline-flex h-8 items-center gap-1 rounded-[8px] px-2 text-[11.5px] font-bold text-ink-muted transition-colors hover:bg-white/[0.07] hover:text-ink"
+            className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-[8px] px-2 text-[12px] font-bold text-ink-muted transition-colors hover:bg-white/[0.07] hover:text-ink md:h-8 md:min-h-0"
           >
-            <ArrowLeft size={13} />
+            <ArrowLeft size={14} />
             <span>Bots</span>
           </button>
-          <button
-            type="button"
-            onClick={onOpenSettings}
-            aria-label="Settings"
-            className="inline-flex h-8 w-8 items-center justify-center rounded-[8px] text-ink-muted transition-colors hover:bg-white/[0.07] hover:text-ink"
-          >
-            <SettingsIcon size={18} />
-          </button>
+          <div className="flex min-w-0 items-center gap-2">
+            <PlayFriendIcon size={22} />
+            <h1 className="truncate text-[16px] font-extrabold tracking-[-0.02em] text-ink">
+              Play a Friend
+            </h1>
+          </div>
         </div>
+        <button
+          type="button"
+          onClick={onOpenSettings}
+          aria-label="Settings"
+          className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-[8px] text-ink-muted transition-colors hover:bg-white/[0.07] hover:text-ink md:h-8 md:w-8"
+        >
+          <SettingsIcon size={18} />
+        </button>
       </div>
 
       {/* Body */}
       <div className="pb-scroll min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4">
-        {phase === 'hosting' && roomCode ? (
+        {phase === 'hosting' && !roomCode ? (
+          <div className="space-y-4">
+            <div
+              role="status"
+              aria-live="polite"
+              className="rounded-[12px] border border-white/[0.08] bg-[#1f1e1c] p-5 text-center"
+            >
+              <Loader2 size={24} className="mx-auto animate-spin text-[#81b64c]" aria-hidden="true" />
+              <div className="mt-2.5 text-[14px] font-extrabold text-ink">Creating room…</div>
+              <p className="mt-1 text-[12px] text-ink-muted">
+                Generating your private invite code
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleLeaveRoom}
+              className="pb-btn-secondary inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-[10px] text-[13px] font-bold"
+            >
+              <X size={15} />
+              <span>Cancel</span>
+            </button>
+          </div>
+        ) : phase === 'hosting' && roomCode ? (
           <div className="space-y-4">
             <div className="rounded-[12px] border border-white/[0.08] bg-[#1f1e1c] p-4 text-center">
-              <div className="text-[10.5px] font-extrabold uppercase tracking-[0.08em] text-ink-dim">
+              <div className="text-[11px] font-extrabold uppercase tracking-[0.08em] text-ink-dim">
                 Room Code
               </div>
               <div className="mt-1.5 select-all font-mono text-[32px] font-black tracking-[0.22em] text-ink tabular-nums">
                 {roomCode}
               </div>
-              <p className="mt-2 truncate rounded-[7px] bg-[#161513] px-2.5 py-1.5 font-mono text-[11px] text-ink-muted">
-                {shareUrl}
-              </p>
 
-              <div className="mt-3 grid grid-cols-2 gap-2">
+              <div className={`mt-3 grid gap-2 ${canNativeShare ? 'grid-cols-3' : 'grid-cols-2'}`}>
                 <button
                   type="button"
                   onClick={() => void handleCopy('code')}
-                  className="pb-btn-secondary inline-flex h-10 items-center justify-center gap-1.5 rounded-[9px] text-[12.5px] font-bold"
+                  className="pb-btn-secondary inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-[9px] text-[12px] font-bold md:h-10 md:min-h-0"
                 >
                   {copiedType === 'code' ? (
                     <>
@@ -1161,14 +1238,14 @@ export function PlayFriendWorkspace({
                   ) : (
                     <>
                       <Copy size={14} />
-                      <span>Copy Code</span>
+                      <span>Code</span>
                     </>
                   )}
                 </button>
                 <button
                   type="button"
                   onClick={() => void handleCopy('link')}
-                  className="pb-btn-primary inline-flex h-10 items-center justify-center gap-1.5 rounded-[9px] text-[12.5px] font-extrabold"
+                  className={`${canNativeShare ? 'pb-btn-secondary' : 'pb-btn-primary'} inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-[9px] text-[12px] font-extrabold md:h-10 md:min-h-0`}
                 >
                   {copiedType === 'link' ? (
                     <>
@@ -1178,10 +1255,20 @@ export function PlayFriendWorkspace({
                   ) : (
                     <>
                       <Link2 size={14} />
-                      <span>Copy Link</span>
+                      <span>Link</span>
                     </>
                   )}
                 </button>
+                {canNativeShare && (
+                  <button
+                    type="button"
+                    onClick={() => void handleShare()}
+                    className="pb-btn-primary inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-[9px] text-[12px] font-extrabold md:h-10 md:min-h-0"
+                  >
+                    <Share2 size={14} />
+                    <span>Share</span>
+                  </button>
+                )}
               </div>
             </div>
 
@@ -1204,7 +1291,7 @@ export function PlayFriendWorkspace({
             <button
               type="button"
               onClick={handleLeaveRoom}
-              className="pb-btn-secondary inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-[9px] text-[12.5px] font-bold"
+              className="pb-btn-secondary inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-[9px] text-[12.5px] font-bold md:h-10 md:min-h-0"
             >
               <X size={14} />
               <span>Cancel Room</span>
@@ -1231,7 +1318,7 @@ export function PlayFriendWorkspace({
                 }}
                 placeholder="Guest"
                 autoComplete="nickname"
-                className="h-10 w-full rounded-[9px] border border-white/[0.09] bg-[#1b1a18] px-3 text-[13.5px] font-bold text-ink placeholder:font-medium placeholder:text-ink-dim transition-colors focus:border-white/25 focus:outline-none"
+                className="h-11 w-full rounded-[9px] border border-white/[0.09] bg-[#1b1a18] px-3 text-[16px] font-bold text-ink placeholder:font-medium placeholder:text-ink-dim transition-colors focus:border-white/25 focus:outline-none sm:h-10 sm:text-[13.5px]"
               />
             </div>
 
@@ -1259,7 +1346,7 @@ export function PlayFriendWorkspace({
                     setLobbyTab(t);
                     setErrorMsg(null);
                   }}
-                  className={`relative z-10 h-9 rounded-[7px] text-[12.5px] font-extrabold transition-[color,scale] duration-200 active:scale-[0.98] ${
+                  className={`relative z-10 min-h-[44px] rounded-[7px] text-[12.5px] font-extrabold transition-[color,scale] duration-200 active:scale-[0.98] md:h-9 md:min-h-0 ${
                     lobbyTab === t ? 'text-ink' : 'text-ink-muted hover:text-ink'
                   }`}
                 >
@@ -1322,7 +1409,7 @@ export function PlayFriendWorkspace({
                           type="button"
                           onClick={() => setSelectedTimeControl(tc)}
                           aria-pressed={active}
-                          className={`h-9 rounded-[8px] font-mono text-[11.5px] font-bold transition-[background-color,color,box-shadow,scale] duration-200 active:scale-[0.97] ${
+                          className={`min-h-[44px] rounded-[8px] font-mono text-[11.5px] font-bold transition-[background-color,color,box-shadow,scale] duration-200 active:scale-[0.97] md:h-9 md:min-h-0 ${
                             active
                               ? 'bg-[#2b3722] text-[#d9f1bd] shadow-[inset_0_0_0_1px_rgba(129,182,76,0.55)]'
                               : 'bg-[#1b1a18] text-ink-muted hover:bg-[#2a2825] hover:text-ink'
@@ -1356,7 +1443,7 @@ export function PlayFriendWorkspace({
                   }}
                   placeholder="BR7K2P or paste link"
                   autoCapitalize="characters"
-                  className="h-11 w-full rounded-[9px] border border-white/[0.09] bg-[#1b1a18] px-3 font-mono text-[14px] font-bold tracking-[0.08em] text-ink placeholder:font-sans placeholder:text-[12.5px] placeholder:font-medium placeholder:tracking-normal placeholder:text-ink-dim transition-colors focus:border-white/25 focus:outline-none"
+                  className="h-11 w-full rounded-[9px] border border-white/[0.09] bg-[#1b1a18] px-3 font-mono text-[16px] font-bold tracking-[0.08em] text-ink placeholder:font-sans placeholder:text-[13px] placeholder:font-medium placeholder:tracking-normal placeholder:text-ink-dim transition-colors focus:border-white/25 focus:outline-none sm:text-[14px]"
                 />
                 <p className="mt-1.5 text-[11.5px] text-ink-dim">
                   Paste the 6-character code or full invite link from your friend.
@@ -1383,21 +1470,29 @@ export function PlayFriendWorkspace({
             >
               <span>Create Room</span>
             </button>
+          ) : phase === 'joining' ? (
+            <div className="flex items-center gap-2">
+              <div className="flex h-[48px] flex-1 items-center justify-center gap-2 rounded-[10px] bg-[#2e3824] text-[14px] font-extrabold text-[#d4ecbb]">
+                <Loader2 size={17} className="animate-spin" />
+                <span>Connecting…</span>
+              </div>
+              <button
+                type="button"
+                onClick={handleLeaveRoom}
+                className="pb-btn-secondary inline-flex h-[48px] shrink-0 items-center justify-center gap-1.5 rounded-[10px] px-4 text-[13.5px] font-bold"
+              >
+                <X size={15} />
+                <span>Cancel</span>
+              </button>
+            </div>
           ) : (
             <button
               type="button"
               onClick={() => void handleJoinRoom()}
-              disabled={phase === 'joining' || normalizeRoomCode(joinCodeInput).length < 4}
+              disabled={normalizeRoomCode(joinCodeInput).length < 4}
               className="pb-btn-primary inline-flex h-[48px] w-full items-center justify-center gap-2 rounded-[10px] text-[15px] font-black disabled:opacity-50"
             >
-              {phase === 'joining' ? (
-                <>
-                  <Loader2 size={17} className="animate-spin" />
-                  <span>Connecting…</span>
-                </>
-              ) : (
-                <span>Join Game</span>
-              )}
+              <span>Join Game</span>
             </button>
           )}
         </div>
@@ -1432,7 +1527,7 @@ export function PlayFriendWorkspace({
       />
 
       {/* Mobile (<768px) layout */}
-      <div className="flex min-h-0 flex-1 flex-col bg-stage md:hidden">
+      <div className="flex min-h-0 flex-1 flex-col bg-stage pt-[env(safe-area-inset-top)] md:hidden">
         {isInMatch ? (
           <>
             <div className="shrink-0 px-2 pt-1.5">

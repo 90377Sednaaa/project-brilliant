@@ -1,7 +1,7 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
-import { Search, Trash2, Upload, X } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Check, Search, Share2, Trash2, Upload, X } from 'lucide-react';
 import type { GameSource } from '@project-brilliant/chess-core';
 import type { StoredGameRecord } from '@/lib/storage';
 import { HistoryIcon, PlayGlyphIcon } from './NavIcons';
@@ -86,6 +86,56 @@ export function HistoryPage({
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<HistoryFilter>('all');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const copiedTimerRef = useRef<number | null>(null);
+  const hasActiveFilter = query.trim().length > 0 || filter !== 'all';
+
+  useEffect(
+    () => () => {
+      if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current);
+    },
+    []
+  );
+
+  useEffect(() => {
+    if (confirmDeleteId && !savedRecords.some((r) => r.id === confirmDeleteId)) {
+      setConfirmDeleteId(null);
+    }
+  }, [confirmDeleteId, savedRecords]);
+
+  const handleShareSaved = async (rec: StoredGameRecord) => {
+    const pgn = rec.game.pgn?.trim();
+    if (!pgn) return;
+    const title = `${rec.game.white.name} vs ${rec.game.black.name}`;
+    try {
+      if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+        await navigator.share({ title, text: pgn });
+        return;
+      }
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+    }
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(pgn);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = pgn;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      }
+      setCopiedId(rec.id);
+      if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current);
+      copiedTimerRef.current = window.setTimeout(() => setCopiedId(null), 1800);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
 
   const counts = useMemo(() => {
     let reviewed = 0;
@@ -151,7 +201,7 @@ export function HistoryPage({
   return (
     <div className="mx-auto w-full max-w-[880px] overflow-x-clip px-4 py-5 sm:px-8 sm:py-8">
       {/* Header */}
-      <div className="mb-5 flex items-center gap-3.5">
+      <div className="mb-5 hidden items-center gap-3.5 md:flex">
         <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[12px] border border-white/10 bg-[#363330] text-[#81b64c]">
           <HistoryIcon size={29} />
         </div>
@@ -166,6 +216,7 @@ export function HistoryPage({
       </div>
 
       {/* Summary Stats */}
+      {savedRecords.length > 0 && (
       <div className="mb-5 grid grid-cols-3 gap-2.5 sm:gap-3">
         <div className="pb-card rounded-[12px] px-3.5 py-3 sm:px-4">
           <div className="text-[11px] font-bold uppercase tracking-[0.06em] text-ink-dim">
@@ -192,6 +243,7 @@ export function HistoryPage({
           </div>
         </div>
       </div>
+      )}
 
       {savedRecords.length === 0 ? (
         <div className="pb-card flex flex-col items-center rounded-[14px] px-6 py-12 text-center">
@@ -245,7 +297,7 @@ export function HistoryPage({
                   type="button"
                   onClick={() => setQuery('')}
                   aria-label="Clear search"
-                  className="absolute right-1.5 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-[7px] text-ink-dim hover:bg-white/[0.06] hover:text-ink"
+                  className="absolute right-0.5 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-[8px] text-ink-dim hover:bg-white/[0.06] hover:text-ink sm:right-1.5 sm:h-8 sm:w-8"
                 >
                   <X size={15} />
                 </button>
@@ -261,7 +313,7 @@ export function HistoryPage({
                     type="button"
                     aria-pressed={active}
                     onClick={() => setFilter(opt.id)}
-                    className={`min-h-[40px] rounded-[9px] px-3 py-1.5 text-[12.5px] font-bold transition-colors ${
+                    className={`min-h-[44px] rounded-[9px] px-3 py-1.5 text-[12.5px] font-bold transition-colors sm:min-h-[40px] ${
                       active
                         ? 'border border-white/12 bg-[#3f4d33] text-[#d9f0ba]'
                         : 'border border-white/8 bg-[#2a2825] text-ink-muted hover:bg-[#363330] hover:text-ink'
@@ -274,6 +326,18 @@ export function HistoryPage({
                   </button>
                 );
               })}
+              {hasActiveFilter && filtered.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQuery('');
+                    setFilter('all');
+                  }}
+                  className="inline-flex min-h-[44px] shrink-0 items-center rounded-full px-3 text-[12px] font-bold text-[#a9d874] transition-colors hover:bg-white/[0.05] sm:min-h-[34px]"
+                >
+                  Reset filters
+                </button>
+              )}
             </div>
           </div>
 
@@ -289,7 +353,7 @@ export function HistoryPage({
                   setQuery('');
                   setFilter('all');
                 }}
-                className="pb-btn-secondary mt-3 min-h-[40px] rounded-[9px] px-4 py-2 text-[13px] font-bold"
+                className="pb-btn-secondary mt-3 min-h-[44px] rounded-[9px] px-4 py-2 text-[13px] font-bold sm:min-h-[40px]"
               >
                 Reset filters
               </button>
@@ -353,12 +417,12 @@ export function HistoryPage({
 
                       {/* Metadata & Accuracy */}
                       <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[12px] text-ink-muted">
-                        <span className="rounded-[5px] bg-[#363330] px-1.5 py-0.5 text-[10.5px] font-bold text-ink-muted">
+                        <span className="rounded-[5px] bg-[#363330] px-1.5 py-0.5 text-[11px] font-bold text-ink-muted">
                           {formatSourceLabel(rec.game.source)}
                         </span>
                         {rec.game.opening && (
                           <span className="inline-flex min-w-0 items-center gap-1.5">
-                            <span className="rounded-[4px] bg-[#1e1d1a] px-1.5 py-0.5 font-mono text-[10px] font-bold text-ink-dim">
+                            <span className="rounded-[4px] bg-[#1e1d1a] px-1.5 py-0.5 font-mono text-[11px] font-bold text-ink-dim">
                               {rec.game.opening.eco}
                             </span>
                             <span className="truncate max-w-[200px] sm:max-w-[260px]">
@@ -404,14 +468,14 @@ export function HistoryPage({
                               setConfirmDeleteId(null);
                               onDeleteSaved(rec.id);
                             }}
-                            className="min-h-[40px] rounded-[8px] bg-[#ca3431]/25 px-3 py-1.5 text-[12.5px] font-extrabold text-[#f5b4b2] transition-colors hover:bg-[#ca3431]/40"
+                            className="min-h-[44px] rounded-[8px] bg-[#ca3431]/25 px-3 py-1.5 text-[12.5px] font-extrabold text-[#f5b4b2] transition-colors hover:bg-[#ca3431]/40 sm:min-h-[40px]"
                           >
                             Confirm
                           </button>
                           <button
                             type="button"
                             onClick={() => setConfirmDeleteId(null)}
-                            className="pb-btn-ghost min-h-[40px] rounded-[8px] px-3 py-1.5 text-[12.5px] font-bold"
+                            className="pb-btn-ghost min-h-[44px] rounded-[8px] px-3 py-1.5 text-[12.5px] font-bold sm:min-h-[40px]"
                           >
                             Cancel
                           </button>
@@ -421,16 +485,31 @@ export function HistoryPage({
                           <button
                             type="button"
                             onClick={() => onOpenSaved(rec)}
-                            className="pb-btn-primary inline-flex min-h-[40px] flex-1 items-center justify-center rounded-[9px] px-4 py-1.5 text-[13px] font-extrabold sm:flex-initial"
+                            className="pb-btn-primary inline-flex min-h-[44px] flex-1 items-center justify-center rounded-[9px] px-4 py-1.5 text-[13px] font-extrabold sm:min-h-[40px] sm:flex-initial"
                           >
                             Review
                           </button>
+                          {rec.game.pgn?.trim() && (
+                            <button
+                              type="button"
+                              onClick={() => void handleShareSaved(rec)}
+                              aria-label={copiedId === rec.id ? 'PGN copied' : `Share or copy PGN for ${rec.game.white.name} vs ${rec.game.black.name}`}
+                              title={copiedId === rec.id ? 'PGN copied' : 'Share or copy PGN'}
+                              className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-[9px] transition-colors sm:h-10 sm:w-10 ${
+                                copiedId === rec.id
+                                  ? 'bg-[#2a3821] text-[#a9d874]'
+                                  : 'text-ink-dim hover:bg-white/[0.06] hover:text-ink'
+                              }`}
+                            >
+                              {copiedId === rec.id ? <Check size={16} /> : <Share2 size={16} />}
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => setConfirmDeleteId(rec.id)}
                             aria-label={`Delete ${rec.game.white.name} vs ${rec.game.black.name}`}
                             title="Delete game"
-                            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[9px] text-ink-dim transition-colors hover:bg-[#3d1f1e] hover:text-[#f27977]"
+                            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[9px] text-ink-dim transition-colors hover:bg-[#3d1f1e] hover:text-[#f27977] sm:h-10 sm:w-10"
                           >
                             <Trash2 size={16} />
                           </button>

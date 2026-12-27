@@ -19,6 +19,7 @@ import {
 } from '@project-brilliant/chess-core';
 import {
   ArrowRight,
+  ArrowUpDown,
   Calendar,
   Check,
   ChevronDown,
@@ -30,6 +31,7 @@ import {
   RotateCw,
   Shuffle,
   SlidersHorizontal,
+  Square,
   Timer,
   Trophy,
   X,
@@ -151,6 +153,7 @@ export function PuzzleWorkspace({
   const [hintArrow, setHintArrow] = useState<BoardArrow | null>(null);
   const [pendingPromo, setPendingPromo] = useState<{ orig: string; dest: string; color: Color } | null>(null);
   const [boardSyncNonce, setBoardSyncNonce] = useState(0);
+  const [boardFlipped, setBoardFlipped] = useState(false);
   const [failedCurrentPuzzle, setFailedCurrentPuzzle] = useState(false);
 
   // Rush / Survival state
@@ -177,6 +180,11 @@ export function PuzzleWorkspace({
     const baseColor = colorFromFen(puzzle.fen);
     return hasSetupMove ? (baseColor === 'white' ? 'black' : 'white') : baseColor;
   }, [puzzle.fen, hasSetupMove]);
+  const boardOrientation: Color = boardFlipped
+    ? solverColor === 'white'
+      ? 'black'
+      : 'white'
+    : solverColor;
 
   const dests = useMemo(() => getLegalDests(currentFen), [currentFen]);
   const puzzleLevelDef = useMemo(() => getLevelForRating(puzzle.rating), [puzzle.rating]);
@@ -229,6 +237,7 @@ export function PuzzleWorkspace({
       setHintArrow(null);
       setLastDelta(null);
       setPendingPromo(null);
+      setBoardFlipped(false);
       setFailedCurrentPuzzle(false);
 
       if (nextPuzzle.hasSetupMove === false) {
@@ -833,7 +842,7 @@ export function PuzzleWorkspace({
     <div className="relative aspect-square w-full">
       <ChessBoardStage
         fen={currentFen}
-        orientation={solverColor}
+        orientation={boardOrientation}
         boardThemeId={prefs.boardThemeId}
         useCustomBoardColors={prefs.useCustomBoardColors}
         customLightHex={prefs.customLightHex}
@@ -865,7 +874,7 @@ export function PuzzleWorkspace({
           color={pendingPromo.color}
           pieceSetId={prefs.pieceSetId}
           square={pendingPromo.dest}
-          orientation={solverColor}
+          orientation={boardOrientation}
           onPick={(piece) => {
             const p = pendingPromo;
             setPendingPromo(null);
@@ -936,7 +945,7 @@ export function PuzzleWorkspace({
               role="tab"
               aria-selected={active}
               onClick={() => handleSwitchMode(opt.id)}
-              className={`pb-press rounded-[7px] px-1 py-2 text-[10.5px] font-extrabold transition-colors ${
+              className={`pb-press rounded-[7px] px-1 py-2 text-[11px] font-extrabold transition-colors ${
                 active ? 'bg-[#3b3833] text-ink shadow-xs' : 'text-ink-muted hover:text-ink'
               }`}
             >
@@ -949,11 +958,11 @@ export function PuzzleWorkspace({
       {mode === 'daily' && (
         <div className="space-y-2.5 rounded-[12px] border border-white/8 bg-[#1f1e1c] p-3">
           <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5 text-[10.5px] font-bold uppercase tracking-[0.07em] text-ink-dim">
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.07em] text-ink-dim">
               <Calendar size={11} className="text-[#a9d874]" />
               <span>Daily Puzzle</span>
             </span>
-            <span className="rounded-full bg-white/[0.06] px-2 py-0.5 text-[10.5px] font-bold text-[#a9d874]">
+            <span className="rounded-full bg-white/[0.06] px-2 py-0.5 text-[11px] font-bold text-[#a9d874]">
               Online
             </span>
           </div>
@@ -1013,7 +1022,7 @@ export function PuzzleWorkspace({
           {/* Theme selector header */}
           <div className="flex items-center justify-between gap-2">
             <span className="text-[11.5px] font-bold text-ink-dim">Theme</span>
-            <span className="inline-flex items-center gap-1 rounded-full bg-white/[0.06] px-2 py-0.5 text-[10.5px] font-bold text-ink-muted">
+            <span className="inline-flex items-center gap-1 rounded-full bg-white/[0.06] px-2 py-0.5 text-[11px] font-bold text-ink-muted">
               <Database size={10} className={dbSource === 'lichess-db' ? 'text-[#a9d874]' : 'text-ink-dim'} />
               <span>{dbSource === 'lichess-db' ? 'Online' : 'Offline'}</span>
             </span>
@@ -1026,7 +1035,7 @@ export function PuzzleWorkspace({
                 type="button"
                 disabled={fetchingDb}
                 onClick={() => void handleRetryOnlineFetch()}
-                className="pb-press inline-flex shrink-0 items-center gap-1 rounded-[5px] bg-white/10 px-2 py-0.5 text-[10.5px] font-extrabold text-white hover:bg-white/20 disabled:opacity-50"
+                className="pb-press inline-flex shrink-0 items-center gap-1 rounded-[5px] bg-white/10 px-2 py-0.5 text-[11px] font-extrabold text-white hover:bg-white/20 disabled:opacity-50"
               >
                 <RotateCw size={10} />
                 <span>Retry</span>
@@ -1040,9 +1049,10 @@ export function PuzzleWorkspace({
               const val = e.target.value as PuzzleThemeSelection;
               setSelectedTheme(val);
               handleNextRated(val, selectedLevel);
+              if (mobileSheetOpen) setMobileSheetOpen(false);
             }}
             aria-label="Select puzzle theme"
-            className="pb-input w-full rounded-[9px] px-3 py-2 text-[13px] font-bold"
+            className="pb-input w-full rounded-[9px] px-3 py-2 text-[16px] font-bold sm:text-[13px]"
           >
             <option value="all">All Themes</option>
             {AVAILABLE_THEMES.map((t) => (
@@ -1065,7 +1075,7 @@ export function PuzzleWorkspace({
                   if (mobileSheetOpen) setMobileSheetOpen(false);
                 }}
                 aria-pressed={selectedLevel === 'auto'}
-                className={`min-h-[32px] shrink-0 rounded-full px-3 py-1 text-[10.5px] font-extrabold transition-colors ${
+                className={`min-h-[32px] shrink-0 rounded-full px-3 py-1 text-[11px] font-extrabold transition-colors ${
                   selectedLevel === 'auto'
                     ? 'bg-[#364429] text-[#d9f0ba] ring-1 ring-[#7fbf45]/50'
                     : 'bg-white/[0.06] text-ink-muted hover:text-ink'
@@ -1130,7 +1140,7 @@ export function PuzzleWorkspace({
       <div className="space-y-4">
         <div className="grid grid-cols-2 gap-2.5">
           <div className="rounded-[10px] border border-white/[0.08] bg-[#1f1e1c] px-3 py-3 text-center">
-            <div className="text-[10.5px] font-bold uppercase tracking-[0.04em] text-ink-dim">
+            <div className="text-[11px] font-bold uppercase tracking-[0.04em] text-ink-dim">
               Best
             </div>
             <div className="mt-0.5 font-mono text-[24px] font-black tabular-nums text-[#f2c230]">
@@ -1138,7 +1148,7 @@ export function PuzzleWorkspace({
             </div>
           </div>
           <div className="rounded-[10px] border border-white/[0.08] bg-[#1f1e1c] px-3 py-3 text-center">
-            <div className="text-[10.5px] font-bold uppercase tracking-[0.04em] text-ink-dim">
+            <div className="text-[11px] font-bold uppercase tracking-[0.04em] text-ink-dim">
               Peak Rating
             </div>
             <div className="mt-0.5 font-mono text-[24px] font-black tabular-nums text-[#a9d874]">
@@ -1235,7 +1245,7 @@ export function PuzzleWorkspace({
             </span>
             <div className="flex items-center gap-1.5">
               <span
-                className="rounded-[5px] px-2 py-0.5 text-[10.5px] font-extrabold text-[#161513]"
+                className="rounded-[5px] px-2 py-0.5 text-[11px] font-extrabold text-[#161513]"
                 style={{ backgroundColor: puzzleLevelDef.accent }}
               >
                 {puzzleLevelDef.shortLabel} · {puzzleLevelDef.label}
@@ -1360,7 +1370,7 @@ export function PuzzleWorkspace({
                           {puzzle.themes.slice(0, 4).map((t) => (
                             <span
                               key={t}
-                              className="rounded-full bg-black/25 px-2 py-0.5 text-[10.5px] font-bold"
+                              className="rounded-full bg-black/25 px-2 py-0.5 text-[11px] font-bold"
                             >
                               {PUZZLE_THEME_LABELS[t]}
                             </span>
@@ -1371,7 +1381,7 @@ export function PuzzleWorkspace({
                       <div className="mt-0.5 flex items-center justify-between gap-2 text-[12px] font-medium opacity-80">
                         <span>{solvingSubtitle}</span>
                         {revealResetsStreak && (
-                          <span className="shrink-0 text-[10.5px] font-semibold opacity-70">
+                          <span className="shrink-0 text-[11px] font-semibold opacity-70">
                             Reveal resets streak
                           </span>
                         )}
@@ -1382,11 +1392,11 @@ export function PuzzleWorkspace({
                   {isTimedOrSurvival && runPhase === 'playing' && (
                     <div className="grid grid-cols-3 gap-2 rounded-[10px] border border-white/8 bg-[#1f1e1c] p-2.5 text-center">
                       <div>
-                        <div className="text-[10.5px] font-bold uppercase text-ink-dim">Score</div>
+                        <div className="text-[11px] font-bold uppercase text-ink-dim">Score</div>
                         <div className="font-mono text-[20px] font-black tabular-nums text-[#a9d874]">{rushScore}</div>
                       </div>
                       <div>
-                        <div className="text-[10.5px] font-bold uppercase text-ink-dim">
+                        <div className="text-[11px] font-bold uppercase text-ink-dim">
                           {mode === 'survival' ? 'Mode' : 'Clock'}
                         </div>
                         <div className="inline-flex items-center justify-center gap-1 font-mono text-[18px] font-black tabular-nums text-ink">
@@ -1401,7 +1411,7 @@ export function PuzzleWorkspace({
                         </div>
                       </div>
                       <div>
-                        <div className="text-[10.5px] font-bold uppercase text-ink-dim">Strikes</div>
+                        <div className="text-[11px] font-bold uppercase text-ink-dim">Strikes</div>
                         <div className="mt-1 flex items-center justify-center gap-1">
                           {[0, 1, 2].map((i) => (
                             <span
@@ -1457,15 +1467,15 @@ export function PuzzleWorkspace({
               {setupExpanded && (
                 <div className="mt-auto grid grid-cols-3 gap-2 pt-1">
                   <div className="pb-subcard rounded-[10px] p-2.5 text-center">
-                    <div className="text-[10.5px] font-bold uppercase text-ink-dim">Solved</div>
+                    <div className="text-[11px] font-bold uppercase text-ink-dim">Solved</div>
                     <div className="font-mono text-[16px] font-extrabold tabular-nums text-ink">{stats.totalSolved}</div>
                   </div>
                   <div className="pb-subcard rounded-[10px] p-2.5 text-center">
-                    <div className="text-[10.5px] font-bold uppercase text-ink-dim">Best</div>
+                    <div className="text-[11px] font-bold uppercase text-ink-dim">Best</div>
                     <div className="font-mono text-[16px] font-extrabold tabular-nums text-[#f2c230]">{stats.bestStreak}</div>
                   </div>
                   <div className="pb-subcard rounded-[10px] p-2.5 text-center">
-                    <div className="text-[10.5px] font-bold uppercase text-ink-dim">Peak</div>
+                    <div className="text-[11px] font-bold uppercase text-ink-dim">Peak</div>
                     <div className="font-mono text-[16px] font-extrabold tabular-nums text-[#a9d874]">{stats.peakRating}</div>
                   </div>
                 </div>
@@ -1473,7 +1483,7 @@ export function PuzzleWorkspace({
             </div>
 
             {(!isTimedOrSurvival || runPhase !== 'idle') && (
-            <div className="shrink-0 space-y-2 border-t border-white/8 bg-[#22211f] px-4 pt-3.5 pb-[max(1.25rem,env(safe-area-inset-bottom))] md:pb-5">
+            <div className="shrink-0 space-y-2 border-t border-white/8 bg-[#22211f] px-4 pt-3.5 pb-[max(1.25rem,var(--pb-safe-bottom,env(safe-area-inset-bottom)))] md:pb-5">
               <div className="grid grid-cols-3 gap-2">
                 <button
                   type="button"
@@ -1545,10 +1555,10 @@ export function PuzzleWorkspace({
         </div>
 
         {/* Compact status strip */}
-        <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-white/8 px-3">
-          <div className="flex min-w-0 items-center gap-1.5">
+        <div className="flex min-h-[44px] shrink-0 items-center justify-between gap-1.5 border-b border-white/8 px-2.5">
+          <div className="flex min-w-0 items-center gap-1.5 overflow-hidden">
             <span
-              className="shrink-0 rounded-[5px] px-1.5 py-0.5 text-[10.5px] font-extrabold text-[#161513]"
+              className="shrink-0 rounded-[5px] px-1.5 py-0.5 text-[11px] font-extrabold text-[#161513]"
               style={{ backgroundColor: puzzleLevelDef.accent }}
             >
               {mode === 'rated'
@@ -1573,29 +1583,62 @@ export function PuzzleWorkspace({
               </>
             ) : (
               <>
-                <span className="truncate text-[11.5px] font-bold text-ink-muted">
-                  {selectedTheme === 'all' ? 'All Themes' : PUZZLE_THEME_LABELS[selectedTheme]}
-                </span>
-                <span className="font-mono text-[12px] font-extrabold tabular-nums text-[#a9d874]">
-                  {stats.rating}
-                </span>
+                {mode === 'rated' && (
+                  <>
+                    <span className="truncate text-[11.5px] font-bold text-ink-muted">
+                      {selectedTheme === 'all' ? 'All Themes' : PUZZLE_THEME_LABELS[selectedTheme]}
+                    </span>
+                    <span className="font-mono text-[12px] font-extrabold tabular-nums text-[#a9d874]">
+                      {stats.rating}
+                    </span>
+                  </>
+                )}
                 <span className="inline-flex items-center gap-0.5 font-mono text-[11px] font-bold tabular-nums text-[#f2c230]">
                   <Flame size={11} /> {stats.streak}
                 </span>
               </>
             )}
           </div>
-          <button
-            type="button"
-            onClick={() => setMobileSheetOpen(true)}
-            className="pb-m3-state inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-white/[0.08] px-2.5 text-[11.5px] font-bold text-ink"
-          >
-            <SlidersHorizontal size={13} />
-            <span>Levels</span>
-          </button>
+          <div className="flex shrink-0 items-center gap-1">
+            {isTimedOrSurvival && runPhase === 'playing' && (
+              <button
+                type="button"
+                onClick={() => finishRushRun(rushScore, mode)}
+                aria-label="End run"
+                className="pb-m3-state inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-full border border-[#ca3431]/40 bg-[#3d2120]/80 px-2.5 text-[11.5px] font-bold text-[#f7c0bd] sm:h-8 sm:min-h-0"
+              >
+                <Square size={10} fill="currentColor" />
+                <span>End</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setBoardFlipped((v) => !v)}
+              aria-label="Flip board"
+              aria-pressed={boardFlipped}
+              title="Flip board"
+              className={`pb-m3-state inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-colors sm:h-8 sm:w-8 ${
+                boardFlipped
+                  ? 'bg-[#364429] text-[#d9f0ba] ring-1 ring-[#7fbf45]/45'
+                  : 'bg-white/[0.06] text-ink-muted hover:text-ink'
+              }`}
+            >
+              <ArrowUpDown size={15} />
+            </button>
+            <button
+              type="button"
+              onClick={() => setMobileSheetOpen(true)}
+              aria-label="Puzzle options"
+              className="pb-m3-state inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center gap-1.5 rounded-full bg-white/[0.08] px-2.5 text-[11.5px] font-bold text-ink min-[400px]:px-3 sm:h-8 sm:min-h-0 sm:min-w-0 sm:px-2.5"
+            >
+              <SlidersHorizontal size={13} />
+              <span className="hidden min-[400px]:inline">Options</span>
+            </button>
+          </div>
         </div>
 
-        <div className="flex min-h-0 flex-1 flex-col justify-center gap-2 overflow-hidden py-2">
+        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto py-2">
+          <div className="my-auto flex w-full shrink-0 flex-col gap-2">
           {mode === 'daily' && dailyError && (
             <div className="px-3">
               <div className="pb-shake-x flex items-center justify-between gap-2 rounded-[10px] border border-[#ca3431]/45 bg-[#3d2120] px-3 py-2 text-[12px] font-semibold text-[#f7c0bd]">
@@ -1604,7 +1647,23 @@ export function PuzzleWorkspace({
                   type="button"
                   disabled={fetchingDb}
                   onClick={() => void loadDailyPuzzle(dailyProvider, true)}
-                  className="pb-press inline-flex shrink-0 items-center gap-1 rounded-[6px] bg-white/10 px-2.5 py-1 text-[11px] font-extrabold text-white hover:bg-white/20 disabled:opacity-50"
+                  className="pb-press inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-[6px] bg-white/10 px-3 py-1 text-[11px] font-extrabold text-white hover:bg-white/20 disabled:opacity-50 sm:min-h-0 sm:px-2.5"
+                >
+                  <RotateCw size={11} />
+                  <span>Retry</span>
+                </button>
+              </div>
+            </div>
+          )}
+          {mode === 'rated' && onlineFetchFailed && dbSource === 'offline' && (
+            <div className="px-3">
+              <div className="flex items-center justify-between gap-2 rounded-[10px] border border-white/10 bg-[#2c2a26] px-3 py-2 text-[12px] font-semibold text-ink-muted">
+                <span className="min-w-0 flex-1">Using offline catalog</span>
+                <button
+                  type="button"
+                  disabled={fetchingDb}
+                  onClick={() => void handleRetryOnlineFetch()}
+                  className="pb-press inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-[6px] bg-white/10 px-3 py-1 text-[11px] font-extrabold text-white hover:bg-white/20 disabled:opacity-50 sm:min-h-0 sm:px-2.5"
                 >
                   <RotateCw size={11} />
                   <span>Retry</span>
@@ -1646,7 +1705,7 @@ export function PuzzleWorkspace({
                     <div className="truncate text-[13px] font-extrabold">{statusText}</div>
                     <div className="truncate text-[11px] font-semibold opacity-75">
                       {isRevealed
-                        ? `${puzzle.title} · ${puzzle.rating}`
+                        ? puzzle.title
                         : revealResetsStreak
                           ? `${solvingSubtitle} · Reveal resets streak`
                           : solvingSubtitle}
@@ -1668,15 +1727,17 @@ export function PuzzleWorkspace({
               </div>
             </>
           )}
+          </div>
         </div>
 
-        {/* Bottom 4-slot dock */}
-        <div className="grid h-[calc(62px+env(safe-area-inset-bottom))] shrink-0 grid-cols-[1fr_1fr_1fr_1.6fr] items-center gap-1 border-t border-white/8 bg-[#1f1e1c] px-2 pb-[calc(4px+env(safe-area-inset-bottom))]">
+        {/* Bottom 4-slot dock (hidden when Rush lobby/results card already carries its own primary CTA) */}
+        {!rushBody && (
+        <div className="grid h-[calc(62px+var(--pb-safe-bottom,env(safe-area-inset-bottom)))] shrink-0 grid-cols-[1fr_1fr_1fr_1.6fr] items-center gap-1 border-t border-white/8 bg-[#1f1e1c] px-2 pb-[calc(4px+var(--pb-safe-bottom,env(safe-area-inset-bottom)))]">
           <button
             type="button"
             disabled={!boardInteractive}
             onClick={handleHint}
-            className="pb-m3-state flex h-12 flex-col items-center justify-center gap-0.5 rounded-[10px] text-[10.5px] font-semibold text-ink-muted disabled:opacity-35"
+            className="pb-m3-state flex h-12 flex-col items-center justify-center gap-0.5 rounded-[10px] text-[11px] font-semibold text-ink-muted disabled:opacity-35"
           >
             <HintIcon size={20} />
             <span>Hint</span>
@@ -1685,7 +1746,7 @@ export function PuzzleWorkspace({
             type="button"
             disabled={status === 'solved' || status === 'solution-shown' || (isTimedOrSurvival && runPhase !== 'playing')}
             onClick={handleShowSolution}
-            className="pb-m3-state flex h-12 flex-col items-center justify-center gap-0.5 rounded-[10px] text-[10.5px] font-semibold text-ink-muted disabled:opacity-35"
+            className="pb-m3-state flex h-12 flex-col items-center justify-center gap-0.5 rounded-[10px] text-[11px] font-semibold text-ink-muted disabled:opacity-35"
           >
             <Eye size={18} />
             <span>Reveal</span>
@@ -1693,7 +1754,7 @@ export function PuzzleWorkspace({
           <button
             type="button"
             onClick={() => onAnalyzeGame(puzzleToImportedGame(puzzle))}
-            className="pb-m3-state flex h-12 flex-col items-center justify-center gap-0.5 rounded-[10px] text-[10.5px] font-semibold text-ink-muted"
+            className="pb-m3-state flex h-12 flex-col items-center justify-center gap-0.5 rounded-[10px] text-[11px] font-semibold text-ink-muted"
           >
             <GameReviewIcon size={18} />
             <span>Review</span>
@@ -1731,6 +1792,7 @@ export function PuzzleWorkspace({
             )}
           </button>
         </div>
+        )}
 
         <MobileFullPage
           open={mobileSheetOpen}
@@ -1742,39 +1804,32 @@ export function PuzzleWorkspace({
             {modeControls}
             <div className="grid grid-cols-3 gap-2">
               <div className="pb-subcard rounded-[10px] p-2.5 text-center">
-                <div className="text-[10.5px] font-bold uppercase text-ink-dim">Solved</div>
+                <div className="text-[11px] font-bold uppercase text-ink-dim">Solved</div>
                 <div className="font-mono text-[16px] font-extrabold tabular-nums text-ink">{stats.totalSolved}</div>
               </div>
               <div className="pb-subcard rounded-[10px] p-2.5 text-center">
-                <div className="text-[10.5px] font-bold uppercase text-ink-dim">Best Streak</div>
+                <div className="text-[11px] font-bold uppercase text-ink-dim">Best Streak</div>
                 <div className="font-mono text-[16px] font-extrabold tabular-nums text-[#f2c230]">{stats.bestStreak}</div>
               </div>
               <div className="pb-subcard rounded-[10px] p-2.5 text-center">
-                <div className="text-[10.5px] font-bold uppercase text-ink-dim">Peak</div>
+                <div className="text-[11px] font-bold uppercase text-ink-dim">Peak</div>
                 <div className="font-mono text-[16px] font-extrabold tabular-nums text-[#a9d874]">{stats.peakRating}</div>
               </div>
             </div>
             <div className="grid grid-cols-3 gap-2">
               <div className="pb-subcard rounded-[10px] p-2.5 text-center">
-                <div className="text-[10.5px] font-bold uppercase text-ink-dim">Best 3m</div>
+                <div className="text-[11px] font-bold uppercase text-ink-dim">Best 3m</div>
                 <div className="font-mono text-[16px] font-extrabold tabular-nums text-ink">{stats.bestRush3m}</div>
               </div>
               <div className="pb-subcard rounded-[10px] p-2.5 text-center">
-                <div className="text-[10.5px] font-bold uppercase text-ink-dim">Best 5m</div>
+                <div className="text-[11px] font-bold uppercase text-ink-dim">Best 5m</div>
                 <div className="font-mono text-[16px] font-extrabold tabular-nums text-ink">{stats.bestRush5m}</div>
               </div>
               <div className="pb-subcard rounded-[10px] p-2.5 text-center">
-                <div className="text-[10.5px] font-bold uppercase text-ink-dim">Survival</div>
+                <div className="text-[11px] font-bold uppercase text-ink-dim">Survival</div>
                 <div className="font-mono text-[16px] font-extrabold tabular-nums text-[#f2c230]">{stats.bestSurvival}</div>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={() => setMobileSheetOpen(false)}
-              className="pb-btn-primary inline-flex min-h-[46px] w-full items-center justify-center rounded-[10px] text-[15px] font-black"
-            >
-              Done
-            </button>
           </div>
         </MobileFullPage>
       </div>

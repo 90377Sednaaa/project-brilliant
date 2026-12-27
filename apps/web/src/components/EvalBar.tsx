@@ -145,7 +145,7 @@ export const EvalBar = React.memo(function EvalBar({
       aria-valuenow={Math.round(whitePct * 2 - 100)}
       aria-valuetext={label}
       aria-busy={isAnalyzing || undefined}
-      className="relative h-full w-8 shrink-0 select-none overflow-hidden rounded-[7px] border border-white/10 bg-[#403d39] sm:w-9"
+      className="relative h-full w-8 shrink-0 select-none overflow-hidden rounded-[7px] border border-white/10 bg-[#403d39]"
     >
       {/* Dark side base */}
       <div className="absolute inset-0 bg-[#403d39]" />
@@ -160,7 +160,7 @@ export const EvalBar = React.memo(function EvalBar({
 
       <div
         key={`${labelOnTop ? 'top' : 'bot'}-${whiteAhead ? 'w' : 'b'}-${score.type}`}
-        className={`pb-score-flip absolute inset-x-0 z-10 flex justify-center px-0.5 font-mono text-[10px] font-extrabold leading-none tabular-nums tracking-[-0.04em] transition-colors duration-200 ${
+        className={`pb-score-flip absolute inset-x-0 z-10 flex justify-center px-0 font-mono text-[11px] font-extrabold leading-none tabular-nums tracking-[-0.04em] transition-colors duration-200 ${
           labelOnTop ? 'top-1.5' : 'bottom-1.5'
         } ${labelDarkText ? 'text-[#262421]' : 'text-[#f0eee9]'}`}
       >
@@ -245,8 +245,8 @@ export const HorizontalEvalBar = React.memo(function HorizontalEvalBar({
       className="w-full select-none"
     >
       <div className="mb-1.5 flex items-center justify-between gap-2">
-        <span className="text-[10.5px] font-bold uppercase tracking-[0.06em] text-ink-muted">
-          Stockfish 19 Lite
+        <span className="text-[11px] font-bold uppercase tracking-[0.06em] text-ink-muted">
+          Stockfish 19
         </span>
         <span
           key={`${whiteAhead ? 'w' : 'b'}-${score.type}`}

@@ -14,7 +14,7 @@ import {
   type ImportedGame,
   type PromotionPiece,
 } from '@project-brilliant/chess-core';
-import { BookOpen, Compass, ExternalLink, Info, Loader2, RotateCcw, WifiOff } from 'lucide-react';
+import { ArrowLeft, BookOpen, Compass, ExternalLink, Info, Loader2, RotateCcw, WifiOff } from 'lucide-react';
 import { audioEngine } from '@/lib/audio-engine';
 import { fetchOpeningExplorer, type OpeningExplorerResult } from '@/lib/opening-explorer';
 import {
@@ -54,6 +54,7 @@ interface OpeningExplorerWorkspaceProps {
   prefs: UserPreferences;
   onAnalyzeGame: (game: ImportedGame) => void;
   onOpenSettings: () => void;
+  onImmersiveChange?: (immersive: boolean) => void;
 }
 
 interface ExploredPly {
@@ -87,6 +88,7 @@ export function OpeningExplorerWorkspace({
   prefs,
   onAnalyzeGame,
   onOpenSettings,
+  onImmersiveChange,
 }: OpeningExplorerWorkspaceProps) {
   const startFen = useMemo(() => getStartingFen(), []);
   const [plies, setPlies] = useState<ExploredPly[]>([]);
@@ -157,6 +159,11 @@ export function OpeningExplorerWorkspace({
   );
 
   const isGuideLessonActive = workspaceTab === 'guide' && activeLesson !== null && activeSteps.length > 0;
+
+  useEffect(() => {
+    onImmersiveChange?.(isGuideLessonActive);
+    return () => onImmersiveChange?.(false);
+  }, [isGuideLessonActive, onImmersiveChange]);
   const currentLearnStep = isGuideLessonActive ? activeSteps[Math.min(learnIndex, activeSteps.length - 1)] : undefined;
   const currentPracticeStep =
     isGuideLessonActive && lessonMode === 'practice'
@@ -333,7 +340,14 @@ export function OpeningExplorerWorkspace({
       setWorkspaceTab('explorer');
       return;
     }
-    const maxCount = lessonMode === 'learn' ? learnIndex + 1 : Math.max(1, practiceIndex);
+    const maxCount =
+      lessonMode === 'learn'
+        ? learnIndex + 1
+        : lessonMode === 'challenge'
+          ? activeSteps.length
+          : practiceStatus === 'mastered'
+            ? activeSteps.length
+            : Math.max(1, practiceIndex);
     const slice = activeSteps.slice(0, Math.min(maxCount, activeSteps.length));
     setPlies(
       slice.map((s) => ({
@@ -352,7 +366,7 @@ export function OpeningExplorerWorkspace({
     setCurrentPly(slice.length);
     setOrientation(activeLesson.side);
     setWorkspaceTab('explorer');
-  }, [activeLesson, activeSteps, lessonMode, learnIndex, practiceIndex]);
+  }, [activeLesson, activeSteps, lessonMode, learnIndex, practiceIndex, practiceStatus]);
 
   const handleOpenReviewFromLesson = useCallback(() => {
     if (!activeLesson || activeSteps.length === 0) return;
@@ -678,9 +692,9 @@ export function OpeningExplorerWorkspace({
                   playMove(m.uci.slice(0, 2), m.uci.slice(2, 4), m.uci[4] as PromotionPiece | undefined);
                 }
               }}
-              className="group flex w-full items-center gap-2.5 rounded-[9px] border border-transparent bg-[#2b2926] px-3 py-2 text-left transition-[background-color,border-color,transform] duration-150 hover:border-white/[0.08] hover:bg-[#35322e] active:scale-[0.99]"
+              className="group flex min-h-[44px] w-full items-center gap-2.5 rounded-[9px] border border-transparent bg-[#2b2926] px-3 py-2.5 text-left transition-[background-color,border-color,transform] duration-150 hover:border-white/[0.08] hover:bg-[#35322e] active:scale-[0.99]"
             >
-              <span className="w-12 shrink-0 font-mono text-[13.5px] font-extrabold text-ink transition-colors group-hover:text-white">
+              <span className="min-w-[56px] shrink-0 font-mono text-[13.5px] font-extrabold text-ink transition-colors group-hover:text-white">
                 {m.san}
               </span>
               {isEco ? (
@@ -691,7 +705,7 @@ export function OpeningExplorerWorkspace({
                 </div>
               ) : (
                 <div className="min-w-0 flex-1">
-                  <div className="flex h-4 w-full overflow-hidden rounded-[5px] border border-white/[0.09] bg-[#1a1917] text-[9.5px] font-extrabold leading-none">
+                  <div className="flex h-4 w-full overflow-hidden rounded-[5px] border border-white/[0.09] bg-[#1a1917] text-[11px] font-extrabold leading-none">
                     {wPct > 0 && (
                       <div
                         className="flex items-center justify-center bg-[#f3f0e9] text-[#1f1e1c]"
@@ -719,7 +733,7 @@ export function OpeningExplorerWorkspace({
                   </div>
                 </div>
               )}
-              <span className="w-12 shrink-0 text-right font-mono text-[11px] font-bold tabular-nums text-ink-dim">
+              <span className="w-11 shrink-0 text-right font-mono text-[11px] font-bold tabular-nums text-ink-dim">
                 {isEco ? `${m.variationsCount ?? m.total}` : formatCount(m.total)}
               </span>
             </button>
@@ -752,13 +766,13 @@ export function OpeningExplorerWorkspace({
                 <div className="truncate font-bold text-ink transition-colors group-hover:text-white">
                   {g.white.name} <span className="font-normal text-ink-dim">vs</span> {g.black.name}
                 </div>
-                <div className="mt-0.5 flex items-center gap-1.5 font-mono text-[10.5px] tabular-nums text-ink-dim">
+                <div className="mt-0.5 flex items-center gap-1.5 font-mono text-[11px] tabular-nums text-ink-dim">
                   {g.year ? <span>{g.year}</span> : null}
                   {g.white.rating ? <span>· {g.white.rating}</span> : null}
                 </div>
               </div>
               <div className="flex shrink-0 items-center gap-1.5">
-                <span className={`rounded-[5px] px-1.5 py-0.5 font-mono text-[10.5px] font-extrabold tabular-nums ${resClass}`}>
+                <span className={`rounded-[5px] px-1.5 py-0.5 font-mono text-[11px] font-extrabold tabular-nums ${resClass}`}>
                   {resLabel}
                 </span>
                 <ExternalLink size={13} className="text-ink-dim transition-colors group-hover:text-ink-muted" />
@@ -897,6 +911,7 @@ export function OpeningExplorerWorkspace({
             score={evalScore ?? NEUTRAL_SCORE}
             isAnalyzing={evalLoading}
             hasEval={evalScore !== null}
+            orientation={orientation}
           />
         }
         board={boardNode}
@@ -1061,7 +1076,7 @@ export function OpeningExplorerWorkspace({
           )}
         </div>
 
-        <div className="shrink-0 space-y-2 border-t border-white/8 bg-[#22211f] px-4 pt-3.5 pb-[max(1.25rem,env(safe-area-inset-bottom))] md:pb-5">
+        <div className="shrink-0 space-y-2 border-t border-white/8 bg-[#22211f] px-4 pt-3.5 pb-[max(1.25rem,var(--pb-safe-bottom,env(safe-area-inset-bottom)))] md:pb-5">
           <div className="grid grid-cols-4 gap-2">
             <button
               type="button"
@@ -1116,35 +1131,66 @@ export function OpeningExplorerWorkspace({
 
       {/* ── Mobile (<768px) Zero-Scroll Native Layout ── */}
       <div className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-[#262421] md:hidden">
-        {/* Top Guide / Explorer switch */}
-        <div className="shrink-0 border-b border-white/8 bg-[#1f1e1c] px-3 py-1.5">
-          <div role="tablist" aria-label="Openings mode" className="grid grid-cols-2 gap-1 rounded-[9px] bg-[#161513] p-0.5">
+        {/* Top bar: hoisted lesson header when active, otherwise Guide / Explorer switch */}
+        {isGuideLessonActive && activeLesson ? (
+          <header className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-white/8 bg-[#1f1e1c] px-1">
             <button
               type="button"
-              role="tab"
-              aria-selected={workspaceTab === 'guide'}
-              onClick={() => setWorkspaceTab('guide')}
-              className={`inline-flex h-8 items-center justify-center gap-1.5 rounded-[7px] text-[12px] font-extrabold ${
-                workspaceTab === 'guide' ? 'bg-[#3b3833] text-ink' : 'text-ink-muted'
-              }`}
+              onClick={() => {
+                clearPracticeTimer();
+                setPracticeHintArrow(null);
+                setChallengeHintArrow(null);
+                setActiveLesson(null);
+                setOrientation('white');
+              }}
+              aria-label="Back to openings"
+              className="inline-flex h-11 shrink-0 items-center gap-1 rounded-[8px] px-2 text-[12px] font-bold text-ink-muted active:bg-white/[0.08]"
             >
-              <BookOpen size={13} />
-              <span>Guide</span>
+              <ArrowLeft size={16} />
+              <span>Openings</span>
             </button>
+            <span className="min-w-0 flex-1 truncate text-center text-[13.5px] font-extrabold text-ink">
+              {activeLesson.name}
+            </span>
             <button
               type="button"
-              role="tab"
-              aria-selected={workspaceTab === 'explorer'}
-              onClick={() => setWorkspaceTab('explorer')}
-              className={`inline-flex h-8 items-center justify-center gap-1.5 rounded-[7px] text-[12px] font-extrabold ${
-                workspaceTab === 'explorer' ? 'bg-[#3b3833] text-ink' : 'text-ink-muted'
-              }`}
+              onClick={() => setOrientation((o) => (o === 'white' ? 'black' : 'white'))}
+              aria-label="Flip board"
+              className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-[8px] text-ink-muted active:bg-white/[0.08]"
             >
-              <Compass size={13} />
-              <span>Explorer</span>
+              <FlipBoardIcon size={18} />
             </button>
+          </header>
+        ) : (
+          <div className="shrink-0 border-b border-white/8 bg-[#1f1e1c] px-3 py-1">
+            <div role="tablist" aria-label="Openings mode" className="grid grid-cols-2 gap-1 rounded-[9px] bg-[#161513] p-0.5">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={workspaceTab === 'guide'}
+                onClick={() => setWorkspaceTab('guide')}
+                className={`inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-[7px] text-[12px] font-extrabold ${
+                  workspaceTab === 'guide' ? 'bg-[#3b3833] text-ink' : 'text-ink-muted'
+                }`}
+              >
+                <BookOpen size={13} />
+                <span>Guide</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={workspaceTab === 'explorer'}
+                onClick={() => setWorkspaceTab('explorer')}
+                className={`inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-[7px] text-[12px] font-extrabold ${
+                  workspaceTab === 'explorer' ? 'bg-[#3b3833] text-ink' : 'text-ink-muted'
+                }`}
+              >
+                <Compass size={13} />
+                <span>Explorer</span>
+              </button>
+            </div>
           </div>
-        </div>
+        )}
 
         {workspaceTab === 'guide' && !activeLesson ? (
           <OpeningGuideCatalog
@@ -1159,7 +1205,16 @@ export function OpeningExplorerWorkspace({
           />
         ) : workspaceTab === 'guide' && activeLesson && activeSteps.length > 0 ? (
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-            <div className="mx-auto w-full shrink-0 pt-1.5" style={{ maxWidth: 'min(100vw, 42dvh)' }}>
+            <div className="shrink-0 px-2 pt-1 pb-0.5">
+              <HorizontalEvalBar
+                score={evalScore ?? NEUTRAL_SCORE}
+                orientation={orientation}
+                isAnalyzing={evalLoading}
+                hasEval={evalScore !== null}
+                variant="embedded"
+              />
+            </div>
+            <div className="mx-auto w-full shrink-0" style={{ maxWidth: 'min(calc(100vw - 24px), 38dvh)' }}>
               <div className="pb-play-stage aspect-square w-full">{boardNode}</div>
             </div>
             {renderLessonPlayer(activeLesson)}
@@ -1171,13 +1226,50 @@ export function OpeningExplorerWorkspace({
             score={evalScore ?? NEUTRAL_SCORE}
             isAnalyzing={evalLoading}
             hasEval={evalScore !== null}
+            orientation={orientation}
             variant="embedded"
           />
         </div>
 
-        <div className="mx-auto w-full shrink-0" style={{ maxWidth: 'min(100vw, 44dvh)' }}>
+        <div className="mx-auto w-full shrink-0" style={{ maxWidth: 'min(calc(100vw - 24px), 42dvh)' }}>
           <div className="pb-play-stage aspect-square w-full">{boardNode}</div>
         </div>
+
+        {plies.length > 0 && (
+          <div
+            aria-label="Played moves"
+            className="flex shrink-0 items-center gap-1 overflow-x-auto border-t border-white/8 bg-[#1c1b19] px-2.5 py-1.5 [-ms-overflow-style:none] [scrollbar-width:none]"
+          >
+            <button
+              type="button"
+              onClick={() => setCurrentPly(0)}
+              aria-current={currentPly === 0 ? 'step' : undefined}
+              className={`relative shrink-0 rounded-[5px] px-2 py-1 font-mono text-[11px] font-bold transition-colors before:absolute before:-inset-y-2 before:-inset-x-0.5 before:content-[''] ${
+                currentPly === 0
+                  ? 'bg-[#364429] text-[#d9f0ba]'
+                  : 'bg-white/[0.06] text-ink-muted active:bg-white/[0.12]'
+              }`}
+            >
+              Start
+            </button>
+            {plies.map((m, i) => (
+              <button
+                key={`${i}-${m.uci}`}
+                type="button"
+                onClick={() => setCurrentPly(i + 1)}
+                aria-current={currentPly === i + 1 ? 'step' : undefined}
+                className={`relative shrink-0 rounded-[5px] px-2 py-1 font-mono text-[11px] font-bold transition-colors before:absolute before:-inset-y-2 before:-inset-x-0.5 before:content-[''] ${
+                  currentPly === i + 1
+                    ? 'bg-[#364429] text-[#d9f0ba]'
+                    : 'bg-white/[0.06] text-ink-muted active:bg-white/[0.12]'
+                }`}
+              >
+                {i % 2 === 0 ? `${Math.floor(i / 2) + 1}.` : ''}
+                {m.san}
+              </button>
+            ))}
+          </div>
+        )}
 
         <div className="flex h-8 shrink-0 items-center justify-between gap-2 border-y border-white/8 bg-[#22211f] px-3">
           <span className="truncate text-[11.5px] font-bold text-ink">{openingLabel}</span>
@@ -1185,7 +1277,7 @@ export function OpeningExplorerWorkspace({
             <button
               type="button"
               onClick={() => setGamesSheetOpen(true)}
-              className="shrink-0 rounded-full bg-white/[0.08] px-2 py-0.5 text-[10.5px] font-bold text-ink"
+              className="relative inline-flex min-h-[32px] shrink-0 items-center rounded-full bg-white/[0.08] px-2.5 text-[11px] font-bold text-ink before:absolute before:-inset-y-1.5 before:-inset-x-1 before:content-['']"
             >
               Games
             </button>
@@ -1198,7 +1290,7 @@ export function OpeningExplorerWorkspace({
               key={opt.id}
               type="button"
               onClick={() => setDatabase(opt.id)}
-              className={`rounded-[7px] py-1 text-[11px] font-extrabold ${
+              className={`min-h-[44px] rounded-[7px] py-1 text-[11px] font-extrabold md:min-h-0 ${
                 database === opt.id ? 'bg-[#3b3833] text-ink' : 'text-ink-muted'
               }`}
             >
@@ -1210,7 +1302,7 @@ export function OpeningExplorerWorkspace({
         <div className="pb-move-scroll min-h-0 flex-1 overflow-y-auto px-2 py-1.5">
           {data?.fallbackNotice && (
             <div
-              className={`mb-1.5 flex items-center gap-1.5 rounded-[7px] px-2.5 py-1.5 text-[10.5px] font-semibold leading-snug ${
+              className={`mb-1.5 flex items-center gap-1.5 rounded-[7px] px-2.5 py-1.5 text-[11px] font-semibold leading-snug ${
                 data.fallbackKind === 'auth'
                   ? 'bg-[#2c2a27] text-[#d9d5cc]'
                   : 'bg-[#382b18] text-[#f3ca8c]'
@@ -1227,49 +1319,54 @@ export function OpeningExplorerWorkspace({
           {movesTable}
         </div>
 
-        <div className="grid h-[calc(58px+env(safe-area-inset-bottom))] shrink-0 grid-cols-5 items-center gap-1 border-t border-white/8 bg-[#1f1e1c] px-1.5 pb-[calc(4px+env(safe-area-inset-bottom))]">
+        <div className="grid h-[calc(62px+var(--pb-safe-bottom,env(safe-area-inset-bottom)))] shrink-0 grid-cols-5 items-center gap-1 border-t border-white/8 bg-[#1f1e1c] px-1.5 pb-[calc(4px+var(--pb-safe-bottom,env(safe-area-inset-bottom)))]">
           <button
             type="button"
             onClick={handleReset}
             aria-label="Reset"
-            className="pb-m3-state flex h-11 flex-col items-center justify-center rounded-[9px] text-ink-muted"
+            className="pb-m3-state flex h-12 flex-col items-center justify-center gap-0.5 rounded-[9px] text-[11px] font-semibold leading-none text-ink-muted"
           >
             <RotateCcw size={17} />
+            <span>Reset</span>
           </button>
           <button
             type="button"
             disabled={currentPly <= 0}
             onClick={() => setCurrentPly((c) => Math.max(0, c - 1))}
             aria-label="Back"
-            className="pb-m3-state flex h-11 flex-col items-center justify-center rounded-[9px] text-ink-muted disabled:opacity-30"
+            className="pb-m3-state flex h-12 flex-col items-center justify-center gap-0.5 rounded-[9px] text-[11px] font-semibold leading-none text-ink-muted disabled:opacity-30"
           >
             <PrevIcon size={19} />
+            <span>Back</span>
           </button>
           <button
             type="button"
             disabled={sanMoves.length === 0}
             onClick={handleOpenInReview}
             aria-label="Open in Game Review"
-            className="pb-btn-primary pb-cta-green flex h-11 items-center justify-center rounded-[10px] disabled:opacity-40"
+            className="pb-btn-primary pb-cta-green flex h-11 flex-col items-center justify-center gap-0.5 rounded-[10px] text-[11px] font-extrabold leading-none text-white disabled:opacity-40"
           >
-            <GameReviewIcon size={20} />
+            <GameReviewIcon size={18} />
+            <span>Review</span>
           </button>
           <button
             type="button"
             disabled={currentPly >= plies.length}
             onClick={() => setCurrentPly((c) => Math.min(plies.length, c + 1))}
             aria-label="Forward"
-            className="pb-m3-state flex h-11 flex-col items-center justify-center rounded-[9px] text-ink-muted disabled:opacity-30"
+            className="pb-m3-state flex h-12 flex-col items-center justify-center gap-0.5 rounded-[9px] text-[11px] font-semibold leading-none text-ink-muted disabled:opacity-30"
           >
             <NextIcon size={19} />
+            <span>Next</span>
           </button>
           <button
             type="button"
             onClick={() => setOrientation((o) => (o === 'white' ? 'black' : 'white'))}
             aria-label="Flip board"
-            className="pb-m3-state flex h-11 flex-col items-center justify-center rounded-[9px] text-ink-muted"
+            className="pb-m3-state flex h-12 flex-col items-center justify-center gap-0.5 rounded-[9px] text-[11px] font-semibold leading-none text-ink-muted"
           >
             <FlipBoardIcon size={17} />
+            <span>Flip</span>
           </button>
         </div>
 

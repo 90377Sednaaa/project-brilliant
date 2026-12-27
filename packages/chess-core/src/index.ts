@@ -3,6 +3,7 @@ export * from './tcn.js';
 export * from './pgn.js';
 export * from './openings.js';
 export * from './engine.js';
+export * from './motifs.js';
 export * from './review.js';
 export * from './coach.js';
 export * from './session.js';

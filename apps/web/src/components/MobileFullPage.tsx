@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { BackIcon, CloseIcon } from './NavIcons';
 
 type PagePhase = 'closed' | 'open' | 'closing';
@@ -38,6 +38,12 @@ export function MobileFullPage({
   children,
 }: MobileFullPageProps) {
   const [phase, setPhase] = useState<PagePhase>(open ? 'open' : 'closed');
+  const swipeRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    triggered: boolean;
+  } | null>(null);
 
   useEffect(() => {
     if (open) {
@@ -82,6 +88,38 @@ export function MobileFullPage({
   const panelAnimClass = closing ? 'pb-page-exit' : 'pb-page-enter';
   const backdropAnimClass = closing ? 'pb-backdrop-exit' : 'pb-backdrop-enter';
 
+  const handleEdgePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (closing) return;
+    if (desktopModal && typeof window !== 'undefined' && window.innerWidth >= 768) return;
+    if (e.clientX > 24) return;
+    swipeRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      triggered: false,
+    };
+  };
+
+  const handleEdgePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const swipe = swipeRef.current;
+    if (!swipe || swipe.triggered || swipe.pointerId !== e.pointerId) return;
+    const dx = e.clientX - swipe.startX;
+    const dy = e.clientY - swipe.startY;
+    if (dx > 72 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+      swipe.triggered = true;
+      swipeRef.current = null;
+      onClose();
+    } else if (dx < -12 || (Math.abs(dy) > 24 && Math.abs(dx) < Math.abs(dy))) {
+      swipeRef.current = null;
+    }
+  };
+
+  const handleEdgePointerEnd = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (swipeRef.current?.pointerId === e.pointerId) {
+      swipeRef.current = null;
+    }
+  };
+
   return (
     <div
       role="dialog"
@@ -96,20 +134,24 @@ export function MobileFullPage({
     >
       <div
         onClick={desktopModal ? (e) => e.stopPropagation() : undefined}
+        onPointerDown={handleEdgePointerDown}
+        onPointerMove={handleEdgePointerMove}
+        onPointerUp={handleEdgePointerEnd}
+        onPointerCancel={handleEdgePointerEnd}
         className={`flex h-full min-h-0 w-full flex-col bg-[#262421] ${
           desktopModal
             ? 'pb-page-desktop-dialog md:h-auto md:max-h-[84dvh] md:max-w-[440px] md:overflow-hidden md:rounded-[28px] md:border md:border-white/[0.12] md:shadow-[0_24px_64px_rgba(0,0,0,0.68)]'
             : ''
         } ${panelAnimClass}`}
       >
-        <header className="shrink-0 border-b border-white/8 bg-[#22211f] pt-[env(safe-area-inset-top)] md:pt-0">
+        <header className="shrink-0 border-b border-white/8 bg-[#22211f] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] pt-[env(safe-area-inset-top)] md:pl-0 md:pr-0 md:pt-0">
           <div className="flex h-[52px] items-center justify-between gap-2 pl-2 pr-2 md:pl-5 md:pr-3">
             <div className="flex min-w-0 flex-1 items-center gap-2">
               <button
                 type="button"
                 onClick={onClose}
                 aria-label={backLabel ?? `Back from ${title}`}
-                className={`pb-press flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-ink active:bg-white/10 ${
+                className={`pb-press flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-ink active:bg-white/10 ${
                   desktopModal ? 'md:hidden' : ''
                 }`}
               >
@@ -133,7 +175,7 @@ export function MobileFullPage({
                   type="button"
                   onClick={onClose}
                   aria-label={`Close ${title}`}
-                  className="pb-m3-state hidden h-9 w-9 shrink-0 items-center justify-center rounded-full text-ink-dim hover:bg-white/[0.08] hover:text-ink md:flex"
+                  className="pb-m3-state hidden h-11 w-11 shrink-0 items-center justify-center rounded-full text-ink-dim hover:bg-white/[0.08] hover:text-ink md:flex"
                 >
                   <CloseIcon size={20} />
                 </button>
@@ -143,7 +185,7 @@ export function MobileFullPage({
         </header>
 
         <div
-          className={`pb-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain pb-[max(1rem,env(safe-area-inset-bottom))] ${bodyClassName}`}
+          className={`pb-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain pb-[max(1rem,env(safe-area-inset-bottom))] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] md:pl-0 md:pr-0 ${bodyClassName}`}
         >
           {children}
         </div>

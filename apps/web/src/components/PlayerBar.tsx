@@ -88,7 +88,7 @@ export const PlayerBar = React.memo(function PlayerBar({
             </div>
           ) : (
             <div
-              className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-[5px] border text-[9.5px] font-extrabold leading-none ${
+              className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-[5px] border text-[11px] font-extrabold leading-none ${
                 isActive
                   ? 'border-[#81b64c] ' +
                     (color === 'white'
@@ -111,12 +111,12 @@ export const PlayerBar = React.memo(function PlayerBar({
             </span>
           )}
           {isWinner && (
-            <span className="inline-flex shrink-0 items-center rounded-[4px] bg-[#5e9a34] px-1 py-[1px] text-[9px] font-extrabold tracking-[0.05em] text-white">
+            <span className="inline-flex shrink-0 items-center rounded-[4px] bg-[#4f7f24] px-1 py-[1px] text-[11px] font-extrabold tracking-[0.04em] text-white">
               WIN
             </span>
           )}
           {accuracy !== undefined && (
-            <span className="inline-flex shrink-0 items-center rounded-[4px] bg-[#1c3432] px-1 py-[1px] font-mono text-[10px] font-bold tabular-nums text-[#8df5ed]">
+            <span className="inline-flex shrink-0 items-center rounded-[4px] bg-[#1c3432] px-1 py-[1px] font-mono text-[11px] font-bold tabular-nums text-[#8df5ed]">
               {accuracy.toFixed(1)}%
             </span>
           )}
@@ -186,7 +186,7 @@ export const PlayerBar = React.memo(function PlayerBar({
               </span>
             )}
             {isWinner && (
-              <span className="inline-flex shrink-0 items-center rounded-[5px] bg-[#5e9a34] px-1.5 py-[2px] text-[10px] font-extrabold tracking-[0.06em] text-white">
+              <span className="inline-flex shrink-0 items-center rounded-[5px] bg-[#4f7f24] px-1.5 py-[2px] text-[11px] font-extrabold tracking-[0.05em] text-white">
                 WIN
               </span>
             )}

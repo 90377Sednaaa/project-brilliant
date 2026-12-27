@@ -33,9 +33,13 @@ export const MAX_ARROW_OPACITY = 1;
 const BEST_ARROW_SATURATION = 50.6;
 const BEST_ARROW_LIGHTNESS = 50.8;
 
-const FIXED_ARROW_COLORS: Record<Exclude<ArrowBrush, 'best'>, string> = {
+const FIXED_ARROW_COLORS: Record<Exclude<ArrowBrush, 'best' | 'user'>, string> = {
   whatif: '#27c6bb',
   threat: '#e85b52',
+  'mod-green': '#81b64c',
+  'mod-red': '#eb6150',
+  'mod-blue': '#48c1f9',
+  'mod-orange': '#ffaa00',
 };
 
 /** Clamp and wrap any numeric hue into an integer 0–359. */
@@ -46,6 +50,20 @@ export function normalizeArrowHue(hue: number): number {
 
 /** Flat red used for right-click tile highlights (matches the check tile family). */
 export const HIGHLIGHT_RED_HEX = '#e5483d';
+
+export type HighlightColor = 'red' | 'orange' | 'blue' | 'green';
+
+const HIGHLIGHT_COLORS: Record<HighlightColor, string> = {
+  red: HIGHLIGHT_RED_HEX,
+  orange: '#ffaa00',
+  blue: '#48c1f9',
+  green: '#81b64c',
+};
+
+/** Resolve a square-highlight color key to its flat hex value. */
+export function highlightColorForKey(color: HighlightColor): string {
+  return HIGHLIGHT_COLORS[color];
+}
 
 /** Clamp a highlight opacity to 0.10–0.90, rounded to two decimals. */
 export function normalizeHighlightOpacity(opacity: number): number {
@@ -111,7 +129,7 @@ function hueToHex(hue: number, saturation: number, lightness: number): string {
  * cyan/red colors so branches remain easy to tell apart.
  */
 export function arrowColorForHue(hue: number, brush: ArrowBrush = 'best'): string {
-  if (brush !== 'best') return FIXED_ARROW_COLORS[brush];
+  if (brush !== 'best' && brush !== 'user') return FIXED_ARROW_COLORS[brush];
   return hueToHex(normalizeArrowHue(hue), BEST_ARROW_SATURATION, BEST_ARROW_LIGHTNESS);
 }
 
@@ -164,10 +182,9 @@ export function buildBoardArrowGeometry(
   const isKnight = (df === 1 && dr === 2) || (df === 2 && dr === 1);
 
   const headLength = 36;
-  const headHalf = 21.5;
-  const shaftHalf = 10;
+  const headHalf = 26;
+  const shaftHalf = 11;
   const fmt = (n: number) => n.toFixed(1);
-  const originPoint = { x: from.x, y: from.y };
 
   if (isKnight) {
     // Two-square leg first, then the one-square leg — a crisp, mitered L bend.
@@ -191,12 +208,17 @@ export function buildBoardArrowGeometry(
     const px = -uy;
     const py = ux;
 
+    const startOffset = 36;
+    const startX = from.x + u1x * startOffset;
+    const startY = from.y + u1y * startOffset;
+    const originPoint = { x: startX, y: startY };
+
     const tipX = to.x;
     const tipY = to.y;
     const neckX = tipX - ux * headLength;
     const neckY = tipY - uy * headLength;
 
-    const shaftPath = `M ${fmt(from.x)} ${fmt(from.y)} L ${fmt(elbowX)} ${fmt(elbowY)} L ${fmt(neckX)} ${fmt(neckY)}`;
+    const shaftPath = `M ${fmt(startX)} ${fmt(startY)} L ${fmt(elbowX)} ${fmt(elbowY)} L ${fmt(neckX)} ${fmt(neckY)}`;
     const headPath = [
       `M ${fmt(tipX)} ${fmt(tipY)}`,
       `L ${fmt(neckX + px * headHalf)} ${fmt(neckY + py * headHalf)}`,
@@ -207,7 +229,7 @@ export function buildBoardArrowGeometry(
     const mx = (p1x + px) * shaftHalf;
     const my = (p1y + py) * shaftHalf;
     const outlinePath = [
-      `M ${fmt(from.x + p1x * shaftHalf)} ${fmt(from.y + p1y * shaftHalf)}`,
+      `M ${fmt(startX + p1x * shaftHalf)} ${fmt(startY + p1y * shaftHalf)}`,
       `L ${fmt(elbowX + mx)} ${fmt(elbowY + my)}`,
       `L ${fmt(neckX + px * shaftHalf)} ${fmt(neckY + py * shaftHalf)}`,
       `L ${fmt(neckX + px * headHalf)} ${fmt(neckY + py * headHalf)}`,
@@ -215,7 +237,7 @@ export function buildBoardArrowGeometry(
       `L ${fmt(neckX - px * headHalf)} ${fmt(neckY - py * headHalf)}`,
       `L ${fmt(neckX - px * shaftHalf)} ${fmt(neckY - py * shaftHalf)}`,
       `L ${fmt(elbowX - mx)} ${fmt(elbowY - my)}`,
-      `L ${fmt(from.x - p1x * shaftHalf)} ${fmt(from.y - p1y * shaftHalf)}`,
+      `L ${fmt(startX - p1x * shaftHalf)} ${fmt(startY - p1y * shaftHalf)}`,
       'Z',
     ].join(' ');
 
@@ -232,12 +254,17 @@ export function buildBoardArrowGeometry(
   const px = -uy;
   const py = ux;
 
+  const startOffset = Math.min(36, Math.max(0, len - headLength - 8));
+  const startX = from.x + ux * startOffset;
+  const startY = from.y + uy * startOffset;
+  const originPoint = { x: startX, y: startY };
+
   const tipX = to.x;
   const tipY = to.y;
   const neckX = tipX - ux * headLength;
   const neckY = tipY - uy * headLength;
 
-  const shaftPath = `M ${fmt(from.x)} ${fmt(from.y)} L ${fmt(neckX)} ${fmt(neckY)}`;
+  const shaftPath = `M ${fmt(startX)} ${fmt(startY)} L ${fmt(neckX)} ${fmt(neckY)}`;
   const headPath = [
     `M ${fmt(tipX)} ${fmt(tipY)}`,
     `L ${fmt(neckX + px * headHalf)} ${fmt(neckY + py * headHalf)}`,
@@ -245,13 +272,13 @@ export function buildBoardArrowGeometry(
     'Z',
   ].join(' ');
   const outlinePath = [
-    `M ${fmt(from.x + px * shaftHalf)} ${fmt(from.y + py * shaftHalf)}`,
+    `M ${fmt(startX + px * shaftHalf)} ${fmt(startY + py * shaftHalf)}`,
     `L ${fmt(neckX + px * shaftHalf)} ${fmt(neckY + py * shaftHalf)}`,
     `L ${fmt(neckX + px * headHalf)} ${fmt(neckY + py * headHalf)}`,
     `L ${fmt(tipX)} ${fmt(tipY)}`,
     `L ${fmt(neckX - px * headHalf)} ${fmt(neckY - py * headHalf)}`,
     `L ${fmt(neckX - px * shaftHalf)} ${fmt(neckY - py * shaftHalf)}`,
-    `L ${fmt(from.x - px * shaftHalf)} ${fmt(from.y - py * shaftHalf)}`,
+    `L ${fmt(startX - px * shaftHalf)} ${fmt(startY - py * shaftHalf)}`,
     'Z',
   ].join(' ');
 

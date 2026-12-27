@@ -150,16 +150,19 @@ export const CoachCard = React.memo(function CoachCard({
     return (
       <div className="pb-fade-slide-in flex items-start gap-3">
         <CoachAvatar gender={coachGender} size={76} className="shrink-0 pt-0.5" />
-        <div className="relative min-w-0 flex-1 rounded-[12px] bg-white px-3.5 py-3 text-[#1f1e1c] shadow-sm">
+        <div className="relative min-w-0 flex-1 rounded-[12px] border border-[#d5cfc4] bg-[#e7e3da] px-3.5 py-3 text-[#1c1b19] shadow-sm">
           <span
             aria-hidden="true"
-            className="absolute -left-[6px] top-7 h-3.5 w-3.5 rotate-45 rounded-[2px] bg-white"
+            className="absolute -left-[6px] top-7 h-3.5 w-3.5 rotate-45 rounded-[2px] border-b border-l border-[#d5cfc4] bg-[#e7e3da]"
           />
           <div className="relative mb-1 flex min-w-0 flex-wrap items-center gap-1.5">
             <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#dff3f1] text-[#0f5f5a]">
               <GitBranch size={12} />
             </span>
-            <span className="shrink-0 rounded-[4px] bg-[#1baca6] px-1.5 py-[1px] font-mono text-[10px] font-extrabold uppercase tracking-[0.06em] text-white">
+            <span
+              className="shrink-0 rounded-[4px] px-1.5 py-[1px] font-mono text-[11px] font-extrabold uppercase tracking-[0.06em]"
+              style={{ backgroundColor: '#1baca6', color: chipInk('#1baca6') }}
+            >
               What-If
             </span>
             {variationScoreLabel && (
@@ -168,17 +171,17 @@ export const CoachCard = React.memo(function CoachCard({
               </span>
             )}
           </div>
-          <h3 className="relative text-[14.5px] font-extrabold leading-snug tracking-[-0.015em] text-[#1f1e1c]">
+          <h3 className="relative text-[14.5px] font-extrabold leading-snug tracking-[-0.015em] text-[#1c1b19]">
             Exploring What-If
           </h3>
           {branchMoves.length > 0 && (
-            <p className="relative mt-0.5 truncate font-mono text-[12px] font-semibold text-[#3a3833]">
+            <p className="relative mt-0.5 truncate font-mono text-[12px] font-semibold text-[#4a463f]">
               {branchMoves.join(' ')}
             </p>
           )}
           {replyLine.length > 0 && (
-            <div className="relative mt-2 flex items-center gap-2 overflow-x-auto rounded-[7px] bg-[#f1efe9] px-2.5 py-1.5 text-[11.5px] text-[#4c4842]">
-              <span className="shrink-0 font-bold text-[#1f1e1c]">Engine line</span>
+            <div className="relative mt-2 flex items-center gap-2 overflow-x-auto rounded-[7px] border border-[#d5cfc4] bg-[#f1efe9] px-2.5 py-1.5 text-[11.5px] text-[#4a463f]">
+              <span className="shrink-0 font-bold text-[#1c1b19]">Engine line</span>
               <span className="h-3 w-px shrink-0 bg-black/15" />
               <span className="whitespace-nowrap font-mono tabular-nums text-[#2f2d2a]">
                 {replyLine.join(' ')}
@@ -216,15 +219,15 @@ export const CoachCard = React.memo(function CoachCard({
     return (
       <div className="flex items-center gap-3">
         <CoachAvatar gender={coachGender} size={76} className="shrink-0" />
-        <div className="relative min-w-0 flex-1 rounded-[12px] bg-white px-3.5 py-3 text-[#1f1e1c] shadow-sm">
+        <div className="relative min-w-0 flex-1 rounded-[12px] border border-[#d5cfc4] bg-[#e7e3da] px-3.5 py-3 text-[#1c1b19] shadow-sm">
           <span
             aria-hidden="true"
-            className="absolute -left-[6px] top-1/2 h-3.5 w-3.5 -translate-y-1/2 rotate-45 rounded-[2px] bg-white"
+            className="absolute -left-[6px] top-1/2 h-3.5 w-3.5 -translate-y-1/2 rotate-45 rounded-[2px] border-b border-l border-[#d5cfc4] bg-[#e7e3da]"
           />
-          <p className="relative text-[14.5px] font-extrabold leading-snug tracking-[-0.015em] text-[#1f1e1c]">
+          <p className="relative text-[14.5px] font-extrabold leading-snug tracking-[-0.015em] text-[#1c1b19]">
             {headline}
           </p>
-          <p className="relative mt-1 text-[13px] leading-[1.42] text-[#3a3833]">{body}</p>
+          <p className="relative mt-1 text-[13px] leading-[1.42] text-[#4a463f]">{body}</p>
         </div>
       </div>
     );
@@ -246,16 +249,16 @@ export const CoachCard = React.memo(function CoachCard({
     <div key={move.ply} className="pb-fade-slide-in flex items-start gap-3">
       <CoachAvatar gender={coachGender} size={76} className="shrink-0 pt-0.5" />
 
-      <div className="relative min-w-0 flex-1 rounded-[12px] bg-white px-3.5 py-3 text-[#1f1e1c] shadow-sm">
+      <div className="relative min-w-0 flex-1 rounded-[12px] border border-[#d5cfc4] bg-[#e7e3da] px-3.5 py-3 text-[#1c1b19] shadow-sm">
         <span
           aria-hidden="true"
-          className="absolute -left-[6px] top-7 h-3.5 w-3.5 rotate-45 rounded-[2px] bg-white"
+          className="absolute -left-[6px] top-7 h-3.5 w-3.5 rotate-45 rounded-[2px] border-b border-l border-[#d5cfc4] bg-[#e7e3da]"
         />
         {/* Header row: badge + classification + move + tactical tag */}
         <div className="relative mb-1 flex min-w-0 flex-wrap items-center gap-1.5">
-          <ClassificationBadge classification={analyzed.classification} size="sm" animate />
+          <ClassificationBadge classification={analyzed.classification} size="xs" animate />
           <span
-            className="shrink-0 rounded-[4px] px-1.5 py-[1px] font-mono text-[10px] font-extrabold uppercase tracking-[0.06em]"
+            className="shrink-0 rounded-[4px] px-1.5 py-[1px] font-mono text-[11px] font-extrabold uppercase tracking-[0.06em]"
             style={{ backgroundColor: meta.color, color: chipInk(meta.color) }}
           >
             {meta.label}
@@ -263,26 +266,41 @@ export const CoachCard = React.memo(function CoachCard({
           <span className="shrink-0 font-mono text-[11.5px] font-bold tabular-nums text-[#262421]">
             {move.moveNumber}.{move.color === 'black' ? '..' : ''} {move.san}
           </span>
+          {analyzed.isDubiousBook && (
+            <span className="pb-chip-pop shrink-0 rounded-[4px] bg-[#fef3c7] px-1.5 py-[1px] text-[11px] font-bold uppercase tracking-[0.05em] text-[#92400e]">
+              Dubious line
+            </span>
+          )}
           {analyzed.coach.tacticalTag && (
-            <span className="pb-chip-pop truncate rounded-[4px] bg-[#efede8] px-1.5 py-[1px] text-[9.5px] font-bold uppercase tracking-[0.05em] text-[#3a3833]">
+            <span className="pb-chip-pop truncate rounded-[4px] bg-[#efede8] px-1.5 py-[1px] text-[11px] font-bold uppercase tracking-[0.05em] text-[#3a3833]">
               {analyzed.coach.tacticalTag}
             </span>
           )}
         </div>
 
-        <h3 className="relative text-[14.5px] font-extrabold leading-snug tracking-[-0.015em] text-[#1f1e1c]">
+        <h3 className="relative text-[14.5px] font-extrabold leading-snug tracking-[-0.015em] text-[#1c1b19]">
           {analyzed.coach.headline}
         </h3>
-        <p className="relative mt-0.5 text-[13px] leading-[1.45] text-[#3a3833]">
+        <p className="relative mt-0.5 text-[13px] leading-[1.45] text-[#4a463f]">
           {analyzed.coach.explanation}
         </p>
 
         {analyzed.bestLineSan.length > 0 && (
-          <div className="relative mt-2 flex items-center gap-2 overflow-x-auto rounded-[7px] bg-[#f1efe9] px-2.5 py-1.5 text-[11.5px] text-[#4c4842]">
-            <span className="shrink-0 font-bold text-[#1f1e1c]">Best line</span>
+          <div className="relative mt-2 flex items-center gap-2 overflow-x-auto rounded-[7px] border border-[#d5cfc4] bg-[#f1efe9] px-2.5 py-1.5 text-[11.5px] text-[#4a463f]">
+            <span className="shrink-0 font-bold text-[#1c1b19]">Best line</span>
             <span className="h-3 w-px shrink-0 bg-black/15" />
             <span className="whitespace-nowrap font-mono tabular-nums text-[#2f2d2a]">
               {analyzed.bestLineSan.join(' ')}
+            </span>
+          </div>
+        )}
+
+        {analyzed.coach.refutationLineSan && analyzed.coach.refutationLineSan.length > 0 && (
+          <div className="relative mt-1.5 flex items-center gap-2 overflow-x-auto rounded-[7px] bg-[#fbeceb] px-2.5 py-1.5 text-[11.5px] text-[#7f1d1d]">
+            <span className="shrink-0 font-bold text-[#991b1b]">Refutation</span>
+            <span className="h-3 w-px shrink-0 bg-[#991b1b]/20" />
+            <span className="whitespace-nowrap font-mono tabular-nums text-[#7f1d1d]">
+              {analyzed.coach.refutationLineSan.join(' ')}
             </span>
           </div>
         )}
@@ -418,13 +436,13 @@ export const CoachCard = React.memo(function CoachCard({
                 value={question}
                 onChange={(e) => setQuestion(e.target.value)}
                 placeholder="Ask a follow-up question…"
-                className="h-8 min-w-0 flex-1 rounded-[7px] border border-black/10 bg-white px-2.5 text-[12px] text-[#1f1e1c] placeholder:text-[#777167] focus:border-[#4f7f24] focus:outline-none"
+                className="h-11 min-w-0 flex-1 rounded-[7px] border border-black/10 bg-white px-2.5 text-[16px] text-[#1f1e1c] placeholder:text-[#777167] focus:border-[#4f7f24] focus:outline-none sm:h-8 sm:text-[12px]"
               />
               <button
                 type="submit"
                 disabled={manualLoading}
                 aria-label="Ask AI coach"
-                className="inline-flex h-8 shrink-0 items-center gap-1 rounded-[7px] bg-[#4f7f24] px-2.5 text-[11.5px] font-extrabold text-white hover:bg-[#588b2a] disabled:opacity-50"
+                className="inline-flex h-11 shrink-0 items-center gap-1 rounded-[7px] bg-[#4f7f24] px-3 text-[12px] font-extrabold text-white hover:bg-[#588b2a] disabled:opacity-50 sm:h-8 sm:px-2.5 sm:text-[11.5px]"
               >
                 {manualLoading ? <Loader2 size={13} className="animate-spin" /> : <Send size={12} />}
                 <span>Ask</span>

@@ -23,6 +23,7 @@ import {
   CheckCircle2,
   Clock,
   Database,
+  FlipVertical2,
   GraduationCap,
   Lightbulb,
   Loader2,
@@ -30,6 +31,8 @@ import {
   RotateCcw,
   Sparkles,
   Star,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import { audioEngine } from '@/lib/audio-engine';
 import {
@@ -79,7 +82,6 @@ export function LessonsWorkspace({
   const [activeTrackFilter, setActiveTrackFilter] = useState<LessonTrackId | 'all'>('all');
   const [liveCategoryFilter, setLiveCategoryFilter] = useState<LiveLessonCategory | 'all'>('all');
   const [liveTopics, setLiveTopics] = useState<LiveLessonTopic[]>(() => getFallbackLiveTopics());
-  const [liveTopicsSource, setLiveTopicsSource] = useState<'lichess-api' | 'offline'>('offline');
   const [loadingTopicId, setLoadingTopicId] = useState<string | null>(null);
   const [liveError, setLiveError] = useState<string | null>(null);
   const [activeLiveTopic, setActiveLiveTopic] = useState<LiveLessonTopic | null>(null);
@@ -101,6 +103,8 @@ export function LessonsWorkspace({
   const [earnedStars, setEarnedStars] = useState<1 | 2 | 3>(3);
   const [pendingPromo, setPendingPromo] = useState<{ orig: string; dest: string; color: Color } | null>(null);
   const [boardSyncNonce, setBoardSyncNonce] = useState(0);
+  const [boardFlipped, setBoardFlipped] = useState(false);
+  const [voiceMuted, setVoiceMuted] = useState(false);
 
   const timerRef = useRef<number | null>(null);
   const coachGender = resolveCoachGender(prefs);
@@ -127,10 +131,9 @@ export function LessonsWorkspace({
   useEffect(() => {
     setProgress(loadLessonProgress());
     let active = true;
-    void fetchLiveLessonTopics().then(({ topics, source }) => {
+    void fetchLiveLessonTopics().then(({ topics }) => {
       if (!active) return;
       setLiveTopics(topics);
-      setLiveTopicsSource(source);
     });
     return () => {
       active = false;
@@ -155,7 +158,7 @@ export function LessonsWorkspace({
       setHintTier(0);
       setPendingPromo(null);
 
-      if (prefs.ttsEnabled && prefs.ttsAutoRead && onSpeakText) {
+      if (!voiceMuted && prefs.ttsEnabled && prefs.ttsAutoRead && onSpeakText) {
         onSpeakText(`${step.title}. ${step.coachText}`);
       }
 
@@ -186,7 +189,7 @@ export function LessonsWorkspace({
         setFeedback('idle');
       }
     },
-    [clearTimer, onStopSpeak, onSpeakText, prefs.ttsAutoRead, prefs.ttsEnabled]
+    [clearTimer, onStopSpeak, onSpeakText, prefs.ttsAutoRead, prefs.ttsEnabled, voiceMuted]
   );
 
   const startLesson = useCallback(
@@ -197,6 +200,7 @@ export function LessonsWorkspace({
       setHintsUsed(0);
       setLessonComplete(false);
       setEarnedStars(3);
+      setBoardFlipped(false);
       loadStep(lesson, 0, false);
     },
     [loadStep]
@@ -208,7 +212,6 @@ export function LessonsWorkspace({
       setLoadingTopicId(topic.id);
       try {
         const lesson = await buildLiveLessonForTopic(topic);
-        setLiveTopicsSource('lichess-api');
         startLesson(lesson, topic);
       } catch (err) {
         setLiveError(
@@ -229,7 +232,18 @@ export function LessonsWorkspace({
     setActiveLesson(null);
     setActiveLiveTopic(null);
     setLessonComplete(false);
+    setBoardFlipped(false);
   }, [clearTimer, onStopSpeak]);
+
+  const handleToggleVoiceMute = useCallback(() => {
+    const next = !voiceMuted;
+    setVoiceMuted(next);
+    if (next) {
+      onStopSpeak?.();
+    } else if (prefs.ttsEnabled && onSpeakText && currentStep && !lessonComplete && feedback !== 'solved') {
+      onSpeakText(`${currentStep.title}. ${currentStep.coachText}`);
+    }
+  }, [currentStep, feedback, lessonComplete, onSpeakText, onStopSpeak, prefs.ttsEnabled, voiceMuted]);
 
   const finishLesson = useCallback(
     (lesson: ChessLesson, totalMistakes: number, totalHints: number) => {
@@ -352,7 +366,7 @@ export function LessonsWorkspace({
         setSolutionIdx(currentStep.solution.length);
         setFeedback('solved');
         void audioEngine.play('Confirmation');
-        if (prefs.ttsEnabled && prefs.ttsAutoRead && onSpeakText && currentStep.successText) {
+        if (!voiceMuted && prefs.ttsEnabled && prefs.ttsAutoRead && onSpeakText && currentStep.successText) {
           onSpeakText(currentStep.successText);
         }
         return;
@@ -385,7 +399,7 @@ export function LessonsWorkspace({
         }
       }, 340);
     },
-    [currentStep, solutionIdx, currentFen, prefs.ttsEnabled, prefs.ttsAutoRead, onSpeakText]
+    [currentStep, solutionIdx, currentFen, prefs.ttsEnabled, prefs.ttsAutoRead, onSpeakText, voiceMuted]
   );
 
   // Derived stats for the Course Hub
@@ -456,9 +470,9 @@ export function LessonsWorkspace({
         : LESSON_TRACKS.filter((t) => t.id === activeTrackFilter);
 
     return (
-      <div className="pb-view-enter mx-auto w-full max-w-[960px] px-4 pb-[calc(5.5rem+env(safe-area-inset-bottom))] pt-5 sm:px-8 sm:py-8 md:pb-10">
+      <div className="pb-view-enter mx-auto w-full max-w-[960px] px-4 pb-[calc(5.5rem+var(--pb-safe-bottom,env(safe-area-inset-bottom)))] pt-3 sm:px-8 sm:py-8 md:pb-10">
         {/* Header */}
-        <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="hidden flex-wrap items-start justify-between gap-4 md:flex">
           <div className="flex items-start gap-3.5">
             <span className="hidden h-11 w-11 shrink-0 items-center justify-center rounded-[12px] bg-[#34312d] sm:flex">
               <LearnIcon size={28} />
@@ -483,7 +497,7 @@ export function LessonsWorkspace({
         </div>
 
         {/* Hero Progress + Continue CTA Card */}
-        <div className="pb-card mt-5 rounded-[16px] p-4 sm:p-5">
+        <div className="pb-card mt-1 rounded-[16px] p-3.5 sm:mt-5 sm:p-5">
           <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
             <div className="min-w-0 flex-1 space-y-2.5">
               <div className="flex flex-wrap items-center gap-2">
@@ -512,7 +526,7 @@ export function LessonsWorkspace({
                 <div className="mt-0.5 truncate text-[17px] font-extrabold text-ink">
                   {nextRecommendedLesson.title}
                 </div>
-                <p className="mt-0.5 text-[12.5px] text-ink-muted">
+                <p className="mt-0.5 hidden text-[12.5px] text-ink-muted sm:block">
                   {nextRecommendedLesson.subtitle}
                 </p>
               </div>
@@ -572,13 +586,13 @@ export function LessonsWorkspace({
         {hubTab === 'guide' ? (
           <>
             {/* Track Filter Pills */}
-            <div className="mt-4 flex flex-wrap gap-2" role="tablist" aria-label="Lesson tracks">
+            <div className="mt-4 flex flex-nowrap gap-2 overflow-x-auto pb-1 [-ms-overflow-style:none] [scrollbar-width:none] sm:flex-wrap sm:overflow-visible sm:pb-0 [&::-webkit-scrollbar]:hidden" role="tablist" aria-label="Lesson tracks">
               <button
                 type="button"
                 role="tab"
                 aria-selected={activeTrackFilter === 'all'}
                 onClick={() => setActiveTrackFilter('all')}
-                className={`pb-press rounded-full px-3.5 py-1.5 text-[12px] font-extrabold transition-colors ${
+                className={`pb-press inline-flex min-h-[44px] shrink-0 items-center whitespace-nowrap rounded-full px-3.5 py-1.5 text-[12px] font-extrabold transition-colors sm:min-h-0 ${
                   activeTrackFilter === 'all'
                     ? 'bg-[#364429] text-[#d9f0ba] ring-1 ring-[#7fbf45]/50'
                     : 'bg-[#252421] text-ink-muted hover:text-ink'
@@ -597,7 +611,7 @@ export function LessonsWorkspace({
                     role="tab"
                     aria-selected={active}
                     onClick={() => setActiveTrackFilter(track.id)}
-                    className={`pb-press inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12px] font-extrabold transition-colors ${
+                    className={`pb-press inline-flex min-h-[44px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 py-1.5 text-[12px] font-extrabold transition-colors sm:min-h-0 ${
                       active
                         ? 'bg-[#364429] text-[#d9f0ba] ring-1 ring-[#7fbf45]/50'
                         : 'bg-[#252421] text-ink-muted hover:text-ink'
@@ -609,7 +623,7 @@ export function LessonsWorkspace({
                       style={{ backgroundColor: track.accent }}
                     />
                     <span>{track.label}</span>
-                    <span className="font-mono text-[10.5px] opacity-75">
+                    <span className="font-mono text-[11px] opacity-75">
                       {doneInTrack}/{lessonsInTrack.length}
                     </span>
                   </button>
@@ -634,7 +648,7 @@ export function LessonsWorkspace({
                       style={{ backgroundColor: track.accent }}
                     />
                     <h2 className="text-[16px] font-extrabold text-ink">{track.label}</h2>
-                    <span className="rounded-[5px] bg-white/[0.06] px-2 py-0.5 font-mono text-[10.5px] font-bold text-ink-muted">
+                    <span className="rounded-[5px] bg-white/[0.06] px-2 py-0.5 font-mono text-[11px] font-bold text-ink-muted">
                       {track.ratingRange} Elo
                     </span>
                   </div>
@@ -666,7 +680,7 @@ export function LessonsWorkspace({
                         <div>
                           <div className="flex items-center justify-between gap-2">
                             <span
-                              className="inline-flex items-center gap-1 rounded-[5px] px-2 py-0.5 font-mono text-[10.5px] font-extrabold text-[#161513]"
+                              className="inline-flex items-center gap-1 rounded-[5px] px-2 py-0.5 font-mono text-[11px] font-extrabold text-[#161513]"
                               style={{ backgroundColor: track.accent }}
                             >
                               Lesson {lesson.order}
@@ -678,13 +692,9 @@ export function LessonsWorkspace({
                                     key={s}
                                     size={13}
                                     fill={s <= rec.stars ? '#f2c230' : 'transparent'}
-                                    className={s <= rec.stars ? 'text-[#f2c230]' : 'text-white/20'}
+                                    className={s <= rec.stars ? 'text-[#f2c230]' : 'text-white/35'}
                                   />
                                 ))}
-                              </span>
-                            ) : isNext ? (
-                              <span className="rounded-full bg-[#364429] px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-[0.05em] text-[#d9f0ba]">
-                                Up Next
                               </span>
                             ) : null}
                           </div>
@@ -722,22 +732,7 @@ export function LessonsWorkspace({
         </div>
           </>
         ) : (
-          <div className="mt-4 space-y-5">
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-[12px] border border-white/8 bg-[#1f1e1c] px-4 py-3">
-              <div className="min-w-0">
-                <div className="flex items-center gap-2 text-[13px] font-extrabold text-ink">
-                  <Database size={14} className={liveTopicsSource === 'lichess-api' ? 'text-[#a9d874]' : 'text-ink-dim'} />
-                  <span>{liveTopics.length} lessons · online library</span>
-                </div>
-                <p className="mt-0.5 text-[11.5px] text-ink-muted">
-                  Lichess CC0 Motifs &amp; Openings · Elite 158k+ GM Masterclasses · GitHub ECO Repertoires — zero login, unlimited sets.
-                </p>
-              </div>
-              <span className="shrink-0 rounded-full bg-white/[0.07] px-2.5 py-1 font-mono text-[10.5px] font-bold text-[#a9d874]">
-                {liveTopicsSource === 'lichess-api' ? 'API Connected' : 'Connecting…'}
-              </span>
-            </div>
-
+          <div className="mt-4 space-y-4">
             {liveError && (
               <div className="pb-shake-x rounded-[10px] border border-[#ca3431]/45 bg-[#3d2120] px-3.5 py-2.5 text-[12px] font-semibold text-[#f7c0bd]">
                 {liveError}
@@ -745,13 +740,13 @@ export function LessonsWorkspace({
             )}
 
             {/* Category filter pills */}
-            <div className="flex flex-wrap gap-2" role="tablist" aria-label="Live lesson categories">
+            <div className="flex flex-nowrap gap-2 overflow-x-auto pb-1 [-ms-overflow-style:none] [scrollbar-width:none] sm:flex-wrap sm:overflow-visible sm:pb-0 [&::-webkit-scrollbar]:hidden" role="tablist" aria-label="Live lesson categories">
               <button
                 type="button"
                 role="tab"
                 aria-selected={liveCategoryFilter === 'all'}
                 onClick={() => setLiveCategoryFilter('all')}
-                className={`pb-press rounded-full px-3.5 py-1.5 text-[12px] font-extrabold transition-colors ${
+                className={`pb-press inline-flex min-h-[44px] shrink-0 items-center whitespace-nowrap rounded-full px-3.5 py-1.5 text-[12px] font-extrabold transition-colors sm:min-h-0 ${
                   liveCategoryFilter === 'all'
                     ? 'bg-[#364429] text-[#d9f0ba] ring-1 ring-[#7fbf45]/50'
                     : 'bg-[#252421] text-ink-muted hover:text-ink'
@@ -769,7 +764,7 @@ export function LessonsWorkspace({
                     role="tab"
                     aria-selected={active}
                     onClick={() => setLiveCategoryFilter(cat.id)}
-                    className={`pb-press inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12px] font-extrabold transition-colors ${
+                    className={`pb-press inline-flex min-h-[44px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 py-1.5 text-[12px] font-extrabold transition-colors sm:min-h-0 ${
                       active
                         ? 'bg-[#364429] text-[#d9f0ba] ring-1 ring-[#7fbf45]/50'
                         : 'bg-[#252421] text-ink-muted hover:text-ink'
@@ -781,7 +776,7 @@ export function LessonsWorkspace({
                       style={{ backgroundColor: cat.accent }}
                     />
                     <span>{cat.label}</span>
-                    <span className="font-mono text-[10.5px] opacity-75">{count}</span>
+                    <span className="font-mono text-[11px] opacity-75">{count}</span>
                   </button>
                 );
               })}
@@ -808,7 +803,7 @@ export function LessonsWorkspace({
                       <div>
                         <div className="flex items-center justify-between gap-2">
                           <span
-                            className="inline-flex items-center gap-1 rounded-[5px] px-2 py-0.5 font-mono text-[9.5px] font-extrabold uppercase text-[#161513]"
+                            className="inline-flex items-center gap-1 rounded-[5px] px-2 py-0.5 font-mono text-[11px] font-extrabold uppercase text-[#161513]"
                             style={{ backgroundColor: topic.accent }}
                           >
                             {topic.sourceLabel}
@@ -820,7 +815,7 @@ export function LessonsWorkspace({
                                   key={s}
                                   size={12}
                                   fill={s <= rec.stars ? '#f2c230' : 'transparent'}
-                                  className={s <= rec.stars ? 'text-[#f2c230]' : 'text-white/20'}
+                                  className={s <= rec.stars ? 'text-[#f2c230]' : 'text-white/35'}
                                 />
                               ))}
                             </span>
@@ -857,11 +852,17 @@ export function LessonsWorkspace({
   }
 
   // ── 2. INTERACTIVE LESSON PLAYER VIEW ────────────────────────────────────
+  const effectiveOrientation: Color = boardFlipped
+    ? activeLesson.orientation === 'white'
+      ? 'black'
+      : 'white'
+    : activeLesson.orientation;
+
   const boardNode = (
     <div className="relative aspect-square w-full">
       <ChessBoardStage
         fen={currentFen || activeLesson.steps[0]!.fen}
-        orientation={activeLesson.orientation}
+        orientation={effectiveOrientation}
         boardThemeId={prefs.boardThemeId}
         useCustomBoardColors={prefs.useCustomBoardColors}
         customLightHex={prefs.customLightHex}
@@ -886,7 +887,7 @@ export function LessonsWorkspace({
           color={pendingPromo.color}
           pieceSetId={prefs.pieceSetId}
           square={pendingPromo.dest}
-          orientation={activeLesson.orientation}
+          orientation={effectiveOrientation}
           onPick={(piece) => {
             const p = pendingPromo;
             setPendingPromo(null);
@@ -945,17 +946,17 @@ export function LessonsWorkspace({
 
       <div className="grid grid-cols-2 gap-2">
         <div className="rounded-[9px] bg-black/25 px-3 py-2">
-          <div className="text-[10px] font-bold uppercase text-ink-dim">Mistakes</div>
+          <div className="text-[11px] font-bold uppercase text-ink-dim">Mistakes</div>
           <div className="font-mono text-[16px] font-black tabular-nums text-ink">{mistakes}</div>
         </div>
         <div className="rounded-[9px] bg-black/25 px-3 py-2">
-          <div className="text-[10px] font-bold uppercase text-ink-dim">Hints</div>
+          <div className="text-[11px] font-bold uppercase text-ink-dim">Hints</div>
           <div className="font-mono text-[16px] font-black tabular-nums text-ink">{hintsUsed}</div>
         </div>
       </div>
 
       <div className="rounded-[10px] bg-black/20 p-3 text-left">
-        <div className="mb-1.5 text-[10.5px] font-extrabold uppercase tracking-[0.07em] text-[#a9d874]">
+        <div className="mb-1.5 text-[11px] font-extrabold uppercase tracking-[0.07em] text-[#a9d874]">
           Key Takeaways
         </div>
         <ul className="space-y-1.5 text-[12px] leading-snug text-ink-muted">
@@ -1054,7 +1055,7 @@ export function LessonsWorkspace({
           />
           <div className="relative mb-1 flex flex-wrap items-center gap-1.5">
             <span
-              className={`rounded-[4px] px-1.5 py-[2px] font-mono text-[9.5px] font-extrabold uppercase tracking-[0.06em] ${
+              className={`rounded-[4px] px-1.5 py-[2px] font-mono text-[11px] font-extrabold uppercase tracking-[0.06em] ${
                 currentStep.kind === 'challenge'
                   ? feedback === 'solved'
                     ? 'bg-[#365314] text-white'
@@ -1068,7 +1069,7 @@ export function LessonsWorkspace({
                   : 'Challenge'
                 : 'Explanation'}
             </span>
-            <span className="font-mono text-[10.5px] font-bold text-black/55">
+            <span className="hidden font-mono text-[11px] font-bold text-black/55 md:inline-flex">
               Step {stepIdx + 1} of {activeLesson.steps.length}
             </span>
           </div>
@@ -1115,6 +1116,7 @@ export function LessonsWorkspace({
               loadStep(activeLesson, i, false);
             }}
             title={`Step ${i + 1}: ${s.title}`}
+            aria-label={`Step ${i + 1} of ${activeLesson.steps.length}: ${s.title}`}
             className="group relative h-2 flex-1 overflow-hidden rounded-full bg-white/10"
           >
             <span
@@ -1146,7 +1148,7 @@ export function LessonsWorkspace({
               <span>All Lessons</span>
             </button>
             <span
-              className="rounded-[5px] px-2 py-0.5 text-[10.5px] font-extrabold text-[#161513]"
+              className="rounded-[5px] px-2 py-0.5 text-[11px] font-extrabold text-[#161513]"
               style={{ backgroundColor: activeLiveTopic ? activeLiveTopic.accent : trackMeta.accent }}
             >
               {activeLiveTopic ? activeLiveTopic.sourceLabel : `${trackMeta.label} · Lesson ${activeLesson.order}`}
@@ -1264,11 +1266,11 @@ export function LessonsWorkspace({
       {/* ── Mobile (<768px) Responsive Interactive Lesson Player ── */}
       <div className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-[#262421] md:hidden">
         <div className="shrink-0 space-y-1.5 border-b border-white/8 px-3 pb-2 pt-[max(0.5rem,env(safe-area-inset-top))]">
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center justify-between gap-1.5">
             <button
               type="button"
               onClick={exitLesson}
-              className="inline-flex min-h-[36px] shrink-0 items-center gap-1 rounded-[8px] pr-2 text-[13px] font-bold text-ink-muted transition-colors active:text-ink"
+              className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-[8px] pr-2 text-[13px] font-bold text-ink-muted transition-colors active:text-ink"
             >
               <ArrowLeft size={16} />
               <span>Lessons</span>
@@ -1276,39 +1278,84 @@ export function LessonsWorkspace({
             <span className="min-w-0 flex-1 truncate text-center text-[13px] font-extrabold text-ink">
               {activeLesson.title}
             </span>
-            <span className="shrink-0 font-mono text-[11px] font-bold tabular-nums text-ink-dim">
-              {stepIdx + 1}/{activeLesson.steps.length}
-            </span>
+            <div className="flex shrink-0 items-center gap-0.5">
+              <span className="pr-1 font-mono text-[11px] font-bold tabular-nums text-ink-dim">
+                {stepIdx + 1}/{activeLesson.steps.length}
+              </span>
+              {prefs.ttsEnabled && onSpeakText && (
+                <button
+                  type="button"
+                  onClick={handleToggleVoiceMute}
+                  aria-label={voiceMuted ? 'Unmute coach voice' : 'Mute coach voice'}
+                  aria-pressed={voiceMuted}
+                  title={voiceMuted ? 'Unmute coach voice' : 'Mute coach voice'}
+                  className="pb-m3-state inline-flex h-11 w-11 items-center justify-center rounded-full text-ink-muted transition-colors active:text-ink"
+                >
+                  {voiceMuted ? <VolumeX size={17} /> : <Volume2 size={17} />}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setBoardFlipped((v) => !v)}
+                aria-label="Flip board"
+                aria-pressed={boardFlipped}
+                title="Flip board"
+                className={`pb-m3-state inline-flex h-11 w-11 items-center justify-center rounded-full transition-colors ${
+                  boardFlipped ? 'bg-[#364429] text-[#d9f0ba]' : 'text-ink-muted active:text-ink'
+                }`}
+              >
+                <FlipVertical2 size={17} />
+              </button>
+            </div>
           </div>
           {segmentedProgress}
         </div>
 
         {/* Never use justify-center directly on overflow-y-auto (clips top rows on short viewports).
             Use my-auto on the inner stack so content centers safely when tall and scrolls from rank 8 when short. */}
-        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-3 py-2">
+        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto py-2">
           <div className="my-auto flex w-full shrink-0 flex-col gap-2.5">
             {lessonComplete ? (
-              completionCard
+              <div className="px-3">{completionCard}</div>
             ) : (
               <>
-                <div className="mx-auto w-full shrink-0 max-w-[min(100%,max(220px,calc(100dvh-305px-env(safe-area-inset-top)-env(safe-area-inset-bottom))))]">
+                <div className="mx-auto w-full shrink-0 max-w-[min(100vw,max(220px,calc(100dvh-305px-env(safe-area-inset-top)-env(safe-area-inset-bottom))))]">
                   <div className="pb-play-stage aspect-square w-full">{boardNode}</div>
                 </div>
-                <div className="w-full shrink-0">{renderCoachCard(true)}</div>
+                <div className="w-full shrink-0 px-3">{renderCoachCard(true)}</div>
               </>
             )}
           </div>
         </div>
 
         {!lessonComplete && (
-          <div className="grid h-[calc(62px+env(safe-area-inset-bottom))] shrink-0 grid-cols-[1fr_1fr_1.9fr] items-center gap-1.5 border-t border-white/8 bg-[#1f1e1c] px-2 pb-[calc(4px+env(safe-area-inset-bottom))]">
+          <div className="grid h-[calc(62px+var(--pb-safe-bottom,env(safe-area-inset-bottom)))] shrink-0 grid-cols-[repeat(4,minmax(44px,1fr))_1.8fr] items-center gap-1 border-t border-white/8 bg-[#1f1e1c] px-2 pb-[calc(4px+var(--pb-safe-bottom,env(safe-area-inset-bottom)))]">
+            <button
+              type="button"
+              disabled={stepIdx <= 0}
+              onClick={handlePrevStep}
+              aria-label="Previous step"
+              className="pb-m3-state flex h-12 flex-col items-center justify-center gap-0.5 rounded-[10px] text-[10.5px] font-semibold text-ink-muted disabled:opacity-35"
+            >
+              <ArrowLeft size={17} />
+              <span>Prev</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => loadStep(activeLesson, stepIdx, false)}
+              aria-label="Reset step"
+              className="pb-m3-state flex h-12 flex-col items-center justify-center gap-0.5 rounded-[10px] text-[10.5px] font-semibold text-ink-muted"
+            >
+              <RotateCcw size={17} />
+              <span>Reset</span>
+            </button>
             <button
               type="button"
               disabled={!isChallenge || stepSolved}
               onClick={handleHint}
               className="pb-m3-state flex h-12 flex-col items-center justify-center gap-0.5 rounded-[10px] text-[10.5px] font-semibold text-ink-muted disabled:opacity-35"
             >
-              <HintIcon size={20} />
+              <HintIcon size={18} />
               <span>{hintTier === 0 ? 'Hint' : 'Arrow'}</span>
             </button>
             <button
@@ -1317,17 +1364,17 @@ export function LessonsWorkspace({
               onClick={handleShowSolution}
               className="pb-m3-state flex h-12 flex-col items-center justify-center gap-0.5 rounded-[10px] text-[10.5px] font-semibold text-ink-muted disabled:opacity-35"
             >
-              <Check size={18} />
+              <Check size={17} />
               <span>Solve</span>
             </button>
             <button
               type="button"
               disabled={!canContinue}
               onClick={handleContinue}
-              className="pb-btn-primary pb-cta-green flex h-[46px] items-center justify-center gap-1.5 rounded-[10px] px-3 text-[13.5px] font-extrabold text-white disabled:opacity-45"
+              className="pb-btn-primary pb-cta-green flex h-[46px] items-center justify-center gap-1 rounded-[10px] px-2 whitespace-nowrap text-[12px] font-extrabold text-white disabled:opacity-45"
             >
               <span>
-                {!canContinue ? 'Make Move' : isFinalStep ? 'Finish' : 'Continue'}
+                {!canContinue ? 'Make Move' : isFinalStep ? 'Finish' : 'Next'}
               </span>
               {canContinue && <ArrowRight size={15} />}
             </button>

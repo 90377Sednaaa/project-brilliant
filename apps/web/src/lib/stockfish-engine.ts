@@ -2,16 +2,20 @@ import {
   REVIEW_DEPTH_PRESETS,
   buildGameReview,
   deriveForcedPositionEval,
-  getBookPlies,
+  getBookPliesByFens,
   inspectPositionForReview,
   needsMultiPvRefinement,
   normalizeFenPositionKey,
   parseUciInfoLine,
+  wdlToWinProbability,
+  winProbForColor,
   type AnalysisRequest,
   type Color,
   type EngineAdapter,
   type EngineEvalResult,
   type EngineLine,
+  type EngineScore,
+  type EngineWdl,
   type GameReviewSummary,
   type ImportedGame,
   type ReviewDepthPresetId,
@@ -183,6 +187,7 @@ export class StockfishWasmEngine implements EngineAdapter {
         if (line === 'uciok') {
           uciOk = true;
           this.send(`setoption name Hash value ${this.hashMb}`);
+          this.send('setoption name UCI_ShowWDL value true');
           if (this.isMultiThreaded) {
             const cores = typeof navigator !== 'undefined' ? navigator.hardwareConcurrency || 4 : 4;
             const threads = Math.min(4, Math.max(2, Math.floor(cores / 2)));
@@ -430,12 +435,125 @@ interface ReviewTask {
  * transposition deduplication), a parallel worker pool with reverse-ordered TT-warm chunks,
  * and a targeted MultiPV refinement pass for Brilliant/Great move detection.
  */
+export interface ReviewRemoteCacheOptions {
+  enableCloudEval?: boolean;
+  enableTablebase?: boolean;
+  /** Per-request timeout in ms (default 1500). */
+  timeoutMs?: number;
+}
+
+function countBoardPieces(fen: string): number {
+  const board = fen.split(/\s+/)[0] ?? '';
+  let count = 0;
+  for (const ch of board) {
+    if ((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z')) count++;
+  }
+  return count;
+}
+
+async function fetchJsonWithTimeout<T>(
+  url: string,
+  timeoutMs: number,
+  signal?: AbortSignal
+): Promise<{ status: number; data?: T }> {
+  if (typeof fetch === 'undefined') return { status: 0 };
+  const ctrl = new AbortController();
+  const onParentAbort = () => ctrl.abort();
+  signal?.addEventListener('abort', onParentAbort, { once: true });
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { signal: ctrl.signal });
+    if (!res.ok) return { status: res.status };
+    return { status: res.status, data: (await res.json()) as T };
+  } catch {
+    return { status: 0 };
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', onParentAbort);
+  }
+}
+
+async function tryLichessTablebase(
+  fen: string,
+  timeoutMs: number,
+  signal?: AbortSignal
+): Promise<{ eval?: EngineEvalResult; rateLimited: boolean }> {
+  if (countBoardPieces(fen) > 7) return { rateLimited: false };
+  type TbResp = { wdl: number; dtm?: number | null; moves?: Array<{ uci: string; wdl: number }> };
+  const url = `https://tablebase.lichess.ovh/standard?fen=${encodeURIComponent(fen)}`;
+  const res = await fetchJsonWithTimeout<TbResp>(url, timeoutMs, signal);
+  if (res.status === 429) return { rateLimited: true };
+  if (!res.data || typeof res.data.wdl !== 'number') return { rateLimited: false };
+
+  const sideToMove: Color = fen.split(/\s+/)[1] === 'b' ? 'black' : 'white';
+  const sign = sideToMove === 'white' ? 1 : -1;
+  const whiteWdlVal = res.data.wdl * sign;
+  const wdlWhite: EngineWdl =
+    whiteWdlVal === 2
+      ? { win: 1000, draw: 0, loss: 0 }
+      : whiteWdlVal === 1
+        ? { win: 100, draw: 900, loss: 0 }
+        : whiteWdlVal === 0
+          ? { win: 0, draw: 1000, loss: 0 }
+          : whiteWdlVal === -1
+            ? { win: 0, draw: 900, loss: 100 }
+            : { win: 0, draw: 0, loss: 1000 };
+
+  const score: EngineScore =
+    typeof res.data.dtm === 'number' && res.data.dtm !== 0
+      ? {
+          type: 'mate',
+          value: Math.sign(res.data.dtm * sign) * Math.max(1, Math.ceil(Math.abs(res.data.dtm) / 2)),
+        }
+      : { type: 'cp', value: whiteWdlVal === 2 ? 1000 : whiteWdlVal === -2 ? -1000 : 0 };
+
+  const pv = res.data.moves?.[0]?.uci ? [res.data.moves[0].uci] : [];
+  return {
+    rateLimited: false,
+    eval: {
+      fen,
+      depth: 99,
+      lines: [{ multipv: 1, depth: 99, score, pv, wdl: wdlWhite }],
+    },
+  };
+}
+
+async function tryLichessCloudEval(
+  fen: string,
+  multiPv: number,
+  minDepth: number,
+  timeoutMs: number,
+  signal?: AbortSignal
+): Promise<{ eval?: EngineEvalResult; rateLimited: boolean }> {
+  type CloudResp = { depth: number; pvs: Array<{ moves: string; cp?: number; mate?: number }> };
+  const url = `https://lichess.org/api/cloud-eval?fen=${encodeURIComponent(fen)}&multiPv=${Math.min(5, Math.max(1, multiPv))}`;
+  const res = await fetchJsonWithTimeout<CloudResp>(url, timeoutMs, signal);
+  if (res.status === 429) return { rateLimited: true };
+  if (!res.data || res.data.depth < minDepth || !Array.isArray(res.data.pvs) || res.data.pvs.length === 0) {
+    return { rateLimited: false };
+  }
+  const lines: EngineLine[] = res.data.pvs.map((pv, idx) => ({
+    multipv: idx + 1,
+    depth: res.data!.depth,
+    score:
+      typeof pv.mate === 'number'
+        ? { type: 'mate', value: pv.mate }
+        : { type: 'cp', value: pv.cp ?? 0 },
+    pv: pv.moves.trim().split(/\s+/).filter(Boolean),
+  }));
+  return {
+    rateLimited: false,
+    eval: { fen, depth: res.data.depth, lines },
+  };
+}
+
 export async function runClientGameReview(
   engine: StockfishWasmEngine,
   game: ImportedGame,
   depthPreset: ReviewDepthPresetId,
   onProgress: (progress: ReviewProgress) => void,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  remoteOptions?: ReviewRemoteCacheOptions
 ): Promise<GameReviewSummary> {
   const preset = REVIEW_DEPTH_PRESETS[depthPreset];
   const totalPositions = game.moves.length + 1;
@@ -443,7 +561,8 @@ export async function runClientGameReview(
   const fens: string[] = new Array(totalPositions);
   const posKeys: string[] = new Array(totalPositions);
   const forcedUciByPly = new Map<number, string>();
-  const bookPlies = getBookPlies(game.moves.map((m) => m.san), 16);
+  const allGameFens = [game.initialFen, ...game.moves.map((m) => m.fenAfter)];
+  const bookPlies = getBookPliesByFens(allGameFens);
 
   const hasRefinementPass = preset.multiPv > 1;
   const pass1Weight = hasRefinementPass ? 0.88 : 1.0;
@@ -574,6 +693,44 @@ export async function runClientGameReview(
     }
   }
 
+  // Optional serial Lichess 7-man Syzygy & Cloud Eval prefetch with 429 circuit breaker
+  if (remoteOptions?.enableTablebase || remoteOptions?.enableCloudEval) {
+    const timeoutMs = remoteOptions.timeoutMs ?? 1500;
+    let tbRateLimited = false;
+    let cloudRateLimited = false;
+    for (const [key, task] of Array.from(taskByKey.entries())) {
+      if (signal?.aborted) throw new Error('Analysis cancelled');
+      let remoteEval: EngineEvalResult | undefined;
+      if (remoteOptions.enableTablebase && !tbRateLimited && countBoardPieces(task.fen) <= 7) {
+        const tb = await tryLichessTablebase(task.fen, timeoutMs, signal);
+        if (tb.rateLimited) tbRateLimited = true;
+        else if (tb.eval) remoteEval = tb.eval;
+      }
+      if (!remoteEval && remoteOptions.enableCloudEval && !cloudRateLimited && task.plies[0]! <= 24) {
+        const cloud = await tryLichessCloudEval(task.fen, preset.multiPv, preset.depth, timeoutMs, signal);
+        if (cloud.rateLimited) cloudRateLimited = true;
+        else if (cloud.eval) remoteEval = cloud.eval;
+      }
+      if (remoteEval) {
+        taskByKey.delete(key);
+        for (const ply of task.plies) {
+          positionEvals[ply] = { ...remoteEval, fen: fens[ply]! };
+          completedPositions++;
+          const prevMove = ply > 0 ? game.moves[ply - 1] : undefined;
+          emitProgress({
+            completedPositions,
+            totalPositions,
+            currentPly: ply,
+            currentSan: prevMove?.san,
+            partialEval: positionEvals[ply],
+            phase: 'analyzing',
+            rawRatio: (completedPositions / Math.max(1, totalPositions)) * pass1Weight,
+          });
+        }
+      }
+    }
+  }
+
   const uniqueTasks = Array.from(taskByKey.values()).sort((a, b) => a.plies[0]! - b.plies[0]!);
   const workerCount = Math.min(
     getRecommendedReviewWorkerCount(engine.isMultiThreaded),
@@ -683,9 +840,24 @@ export async function runClientGameReview(
       });
     }
 
-    // Stage D: Targeted MultiPV >= 2 refinement pass for Brilliant/Great candidates
+    // Stage D: Targeted deeper MultiPV >= 2 refinement on matched (ply, ply + 1) pairs
     if (hasRefinementPass) {
+      const refineDepth = preset.depth + 2;
+      const refineNodes = preset.nodesCap ? Math.round(preset.nodesCap * 2) : undefined;
       const refineByKey = new Map<string, { posKey: string; fen: string; plies: number[] }>();
+      const queueRefinePly = (ply: number) => {
+        if (ply < 0 || ply >= totalPositions) return;
+        const existingEval = positionEvals[ply];
+        if (!existingEval || existingEval.depth >= refineDepth) return;
+        const key = posKeys[ply]!;
+        const existing = refineByKey.get(key);
+        if (existing) {
+          if (!existing.plies.includes(ply)) existing.plies.push(ply);
+        } else {
+          refineByKey.set(key, { posKey: key, fen: fens[ply]!, plies: [ply] });
+        }
+      };
+
       for (let i = 0; i < game.moves.length; i++) {
         if (forcedUciByPly.has(i)) continue;
         const move = game.moves[i]!;
@@ -694,31 +866,42 @@ export async function runClientGameReview(
         if (!evalBefore || !evalAfter) continue;
         const evalAfterScore = evalAfter.lines[0]?.score ?? { type: 'cp', value: 0 };
         const isBook = move.ply <= bookPlies;
+
+        let prevWinLoss = 0;
+        if (i > 0) {
+          const prevMove = game.moves[i - 1]!;
+          const pBefore = positionEvals[i - 1]?.lines[0];
+          const pAfter = positionEvals[i]?.lines[0];
+          if (pBefore && pAfter) {
+            prevWinLoss = Math.max(
+              0,
+              winProbForColor(wdlToWinProbability(pBefore.wdl, pBefore.score), prevMove.color) -
+                winProbForColor(wdlToWinProbability(pAfter.wdl, pAfter.score), prevMove.color)
+            );
+          }
+        }
+
         if (
           !needsMultiPvRefinement({
             move,
             evalBefore,
             evalAfterScore,
             isBook,
+            prevMoveWasBlunderOrMistake: prevWinLoss >= 12.5,
+            minRefinedDepth: refineDepth,
           })
         ) {
           continue;
         }
-        const key = posKeys[i]!;
-        const existing = refineByKey.get(key);
-        if (existing) {
-          existing.plies.push(i);
-        } else {
-          refineByKey.set(key, { posKey: key, fen: fens[i]!, plies: [i] });
-        }
+        // Refine BOTH sides of the move so evalBefore and evalAfter share matched depth
+        queueRefinePly(i);
+        queueRefinePly(i + 1);
       }
 
       const refineTasks = Array.from(refineByKey.values());
       if (refineTasks.length > 0) {
         let refineCursor = 0;
         let refineDone = 0;
-        const refineDepth = Math.max(12, preset.depth - 2);
-        const refineNodes = preset.nodesCap ? Math.round(preset.nodesCap * 1.15) : undefined;
 
         const runWorkerRefine = async (worker: StockfishWasmEngine) => {
           while (true) {
@@ -733,8 +916,12 @@ export async function runClientGameReview(
               nodes: refineNodes,
               signal,
             });
-            if (refined.lines.length >= 2) {
-              for (const ply of task.plies) {
+            for (const ply of task.plies) {
+              const existing = positionEvals[ply];
+              if (
+                refined.lines.length >= 2 &&
+                (!existing || refined.depth >= existing.depth)
+              ) {
                 positionEvals[ply] = { ...refined, fen: fens[ply]! };
               }
             }

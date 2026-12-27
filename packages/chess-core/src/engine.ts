@@ -1,4 +1,11 @@
-import type { Color, EngineLine, EngineScore, ReviewDepthPreset, ReviewDepthPresetId } from './types.js';
+import type {
+  Color,
+  EngineLine,
+  EngineScore,
+  EngineWdl,
+  ReviewDepthPreset,
+  ReviewDepthPresetId,
+} from './types.js';
 
 export const REVIEW_DEPTH_PRESETS: Record<ReviewDepthPresetId, ReviewDepthPreset> = {
   fast: {
@@ -6,7 +13,7 @@ export const REVIEW_DEPTH_PRESETS: Record<ReviewDepthPresetId, ReviewDepthPreset
     label: 'Fast',
     depth: 14,
     multiPv: 2,
-    nodesCap: 90_000,
+    nodesCap: 1_500_000,
     description: 'Quick pass ideal for phones and rapid review',
   },
   balanced: {
@@ -14,7 +21,7 @@ export const REVIEW_DEPTH_PRESETS: Record<ReviewDepthPresetId, ReviewDepthPreset
     label: 'Balanced',
     depth: 18,
     multiPv: 2,
-    nodesCap: 250_000,
+    nodesCap: 4_000_000,
     description: 'Recommended accuracy and speed balance',
   },
   deep: {
@@ -22,7 +29,7 @@ export const REVIEW_DEPTH_PRESETS: Record<ReviewDepthPresetId, ReviewDepthPreset
     label: 'Deep',
     depth: 22,
     multiPv: 3,
-    nodesCap: 650_000,
+    nodesCap: 12_000_000,
     description: 'Deeper tactical search for critical games',
   },
 };
@@ -41,6 +48,21 @@ export function evalToWinProbability(score: EngineScore): number {
   const cp = Math.max(-2000, Math.min(2000, score.value));
   const prob = 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * cp)) - 1);
   return Math.max(0, Math.min(100, prob));
+}
+
+/**
+ * Converts a White-perspective Stockfish WDL tuple (per-mille) into White's expected
+ * score [0..100]: E = (W + 0.5 * D) / (W + D + L) * 100.
+ * Falls back to `evalToWinProbability(fallbackScore)` when WDL is absent or invalid.
+ */
+export function wdlToWinProbability(wdl: EngineWdl | undefined, fallbackScore?: EngineScore): number {
+  if (wdl) {
+    const total = wdl.win + wdl.draw + wdl.loss;
+    if (Number.isFinite(total) && total > 0) {
+      return Math.max(0, Math.min(100, ((wdl.win + 0.5 * wdl.draw) / total) * 100));
+    }
+  }
+  return fallbackScore ? evalToWinProbability(fallbackScore) : 50;
 }
 
 /**
@@ -85,7 +107,7 @@ export function winProbForColor(whiteWinProb: number, color: Color): number {
 }
 
 /**
- * Parses a UCI `info` line emitted by Stockfish and normalizes the score to White's perspective.
+ * Parses a UCI `info` line emitted by Stockfish and normalizes score and optional WDL to White's perspective.
  */
 export function parseUciInfoLine(line: string, sideToMove: Color): EngineLine | null {
   if (!line.startsWith('info ') || !line.includes(' score ') || !line.includes(' pv ')) {
@@ -101,6 +123,7 @@ export function parseUciInfoLine(line: string, sideToMove: Color): EngineLine | 
   let multipv = 1;
   let nodes: number | undefined;
   let score: EngineScore | null = null;
+  let wdl: EngineWdl | undefined;
   let pv: string[] = [];
 
   for (let i = 1; i < tokens.length; i++) {
@@ -125,6 +148,17 @@ export function parseUciInfoLine(line: string, sideToMove: Color): EngineLine | 
         score = { type: kind, value: whiteVal === 0 ? 0 : whiteVal };
       }
       i += 2;
+    } else if (t === 'wdl' && tokens[i + 1] && tokens[i + 2] && tokens[i + 3]) {
+      const w = Number(tokens[i + 1]);
+      const d = Number(tokens[i + 2]);
+      const l = Number(tokens[i + 3]);
+      if (Number.isFinite(w) && Number.isFinite(d) && Number.isFinite(l)) {
+        wdl =
+          sideToMove === 'white'
+            ? { win: w, draw: d, loss: l }
+            : { win: l, draw: d, loss: w };
+      }
+      i += 3;
     } else if (t === 'pv') {
       pv = tokens.slice(i + 1);
       break;
@@ -132,5 +166,5 @@ export function parseUciInfoLine(line: string, sideToMove: Color): EngineLine | 
   }
 
   if (!score || pv.length === 0) return null;
-  return { multipv, depth, score, pv, nodes };
+  return { multipv, depth, score, pv, nodes, ...(wdl ? { wdl } : {}) };
 }

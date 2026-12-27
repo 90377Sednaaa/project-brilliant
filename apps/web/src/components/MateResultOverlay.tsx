@@ -64,9 +64,16 @@ export function squareColRow(square: string, orientation: Color): { col: number;
 }
 
 /** Corner center in pixel offsets from board top-left (matches squareToPercentPosition). */
-export function cornerCenterPx(col: number, row: number, squarePx: number): { cx: number; cy: number } {
-  const xInSquare = col === 7 ? 0.8 : 0.91;
-  const yInSquare = row === 0 ? 0.2 : 0.09;
+export function cornerCenterPx(
+  col: number,
+  row: number,
+  squarePx: number,
+  badgeSizePx: number
+): { cx: number; cy: number } {
+  const edgeMargin = 0.02;
+  const visibleHalfRatio = squarePx > 0 ? (badgeSizePx * (100 / 108)) / (2 * squarePx) : 0.19;
+  const xInSquare = col === 7 ? Math.min(0.94, 1 - edgeMargin - visibleHalfRatio) : 0.94;
+  const yInSquare = row === 0 ? Math.max(0.06, edgeMargin + visibleHalfRatio) : 0.06;
   return { cx: (col + xInSquare) * squarePx, cy: (row + yInSquare) * squarePx };
 }
 
@@ -169,7 +176,7 @@ export const MateResultOverlay = React.memo(function MateResultOverlay({
 
   const renderKing = (kind: 'win' | 'loss', cr: { col: number; row: number } | null) => {
     if (!cr) return null;
-    const corner = cornerCenterPx(cr.col, cr.row, sq);
+    const corner = cornerCenterPx(cr.col, cr.row, sq, badgeSizePx);
     const introCx = (cr.col + 0.5) * sq;
     const introCy = (cr.row + (kind === 'loss' ? 0.6 : 0.57)) * sq;
     const sizePx = isIntro ? introBoxPx : badgeSizePx;

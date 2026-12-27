@@ -7,10 +7,11 @@ import {
   type ImportedGame,
   type MoveClassification,
 } from '@project-brilliant/chess-core';
-import { Check, ChevronDown, ChevronUp, Plus, Share2 } from 'lucide-react';
+import { Check, ChevronDown, ChevronUp, CircleHelp, Plus, Share2 } from 'lucide-react';
 import { ClassificationBadge } from './ClassificationBadge';
 import { EvalGraph } from './EvalGraph';
 import {
+  classifyPhaseGrade,
   computePhaseAccuracy,
   getKeyMoments,
   isRetryableClassification,
@@ -46,9 +47,9 @@ const ROWS: MoveClassification[] = [
 ];
 
 const PHASES: Array<{ key: PhaseKey; label: string }> = [
-  { key: 'opening', label: 'Opening' },
-  { key: 'middlegame', label: 'Middlegame' },
-  { key: 'endgame', label: 'Endgame' },
+  { key: 'opening', label: 'Open' },
+  { key: 'middlegame', label: 'Mid' },
+  { key: 'endgame', label: 'End' },
 ];
 
 /**
@@ -69,24 +70,40 @@ export function MobileReviewSummary({
   hideTitle = false,
   innerRef,
 }: MobileReviewSummaryProps) {
+  const [showAccuracyInfo, setShowAccuracyInfo] = React.useState(false);
+  const [showAllKeyMoments, setShowAllKeyMoments] = React.useState(false);
+  React.useEffect(() => {
+    setShowAllKeyMoments(false);
+  }, [game, review]);
+  const accuracyInfoId = React.useId();
   const rows = expanded ? ROWS : ROWS.slice(0, 5);
   const phases = computePhaseAccuracy(game, review);
   const keyMoments = getKeyMoments(review);
+  const KEY_MOMENTS_INITIAL_LIMIT = 6;
+  const visibleKeyMoments = showAllKeyMoments
+    ? keyMoments
+    : keyMoments.slice(0, KEY_MOMENTS_INITIAL_LIMIT);
   const hasPhaseData =
     PHASES.some((p) => phases.white[p.key] !== null || phases.black[p.key] !== null);
 
   return (
     <div ref={innerRef} className="space-y-2 border-b border-white/8 bg-[#262421] px-3 py-2">
-      <div className="flex items-center justify-between">
-        <div>
+      <div className={`flex items-center justify-between gap-2 ${hideTitle ? '-mt-0.5 py-0.5' : ''}`}>
+        <div className="min-w-0">
           {!hideTitle && (
             <h2 className="text-[15px] font-extrabold tracking-[-0.015em] text-ink">Game Review</h2>
           )}
-          <p className="text-[11px] text-ink-dim">
-            Stockfish 19 · Depth {review.targetDepth} · {game.moves.length} moves
+          <p className={`truncate text-ink-dim ${hideTitle ? 'text-[11px] leading-tight' : 'text-[11px]'}`}>
+            {hideTitle
+              ? `Stockfish 19 · D${review.targetDepth} · ${game.moves.length}m`
+              : `Stockfish 19 · Depth ${review.targetDepth} · ${game.moves.length} moves`}
           </p>
         </div>
-        <span className="rounded-[5px] bg-[#1c3533] px-2 py-1 font-mono text-[10.5px] font-bold text-[#7ee7df]">
+        <span
+          className={`shrink-0 rounded-[5px] bg-[#1c3533] font-mono text-[11px] font-bold text-[#7ee7df] ${
+            hideTitle ? 'px-1.5 py-0.5 leading-tight' : 'px-2 py-1'
+          }`}
+        >
           {game.result !== '*' ? game.result : 'Reviewed'}
         </span>
       </div>
@@ -103,7 +120,7 @@ export function MobileReviewSummary({
             {review.whiteAccuracy.toFixed(1)}
           </div>
         </div>
-        <div className="pb-3 text-[10px] font-bold uppercase tracking-[0.08em] text-ink-dim">
+        <div className="pb-3 text-[11px] font-bold uppercase tracking-[0.08em] text-ink-dim">
           Accuracy
         </div>
         <div className="min-w-0">
@@ -115,19 +132,50 @@ export function MobileReviewSummary({
           </div>
         </div>
       </div>
-      <p className="text-center text-[10px] leading-snug text-ink-dim">
-        Expected-points accuracy (book moves excluded, consistency-weighted).
-      </p>
+      <div>
+        <div className="flex items-center justify-center gap-1">
+          <p className="text-center text-[11px] leading-snug text-ink-dim">
+            Measures how closely your moves matched Stockfish&apos;s best.
+          </p>
+          <button
+            type="button"
+            onClick={() => setShowAccuracyInfo((open) => !open)}
+            aria-expanded={showAccuracyInfo}
+            aria-controls={accuracyInfoId}
+            aria-label="How accuracy is calculated"
+            className="relative inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-ink-dim transition-colors before:absolute before:-inset-3 before:content-[''] hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7fbf45]"
+          >
+            <CircleHelp size={13} aria-hidden="true" />
+          </button>
+        </div>
+        {showAccuracyInfo && (
+          <p
+            id={accuracyInfoId}
+            role="note"
+            className="mt-1.5 rounded-[8px] border border-white/8 bg-[#201f1c] px-3 py-2 text-[11px] leading-relaxed text-ink-muted"
+          >
+            Accuracy is scored from expected points (0–100%). Moves in sharper,
+            higher-volatility positions carry more weight, while standard opening
+            book moves are dampened so memorizing theory does not skew your score.
+          </p>
+        )}
+      </div>
+
+      {review.gameNarrative && (
+        <div className="rounded-[9px] border border-white/6 bg-[#201f1c] px-3 py-2 text-[11.5px] leading-relaxed text-ink-muted">
+          {review.gameNarrative}
+        </div>
+      )}
 
       {/* Opening / Middlegame / Endgame split */}
       {hasPhaseData && (
         <div className="overflow-hidden rounded-[9px] bg-[#201f1c]">
-          <div className="grid grid-cols-[54px_repeat(3,1fr)] items-center border-b border-white/6 px-2.5 py-1.5">
-            <span className="text-[10px] font-bold uppercase tracking-[0.07em] text-ink-dim">Phase</span>
+          <div className="grid grid-cols-[64px_repeat(3,1fr)] items-center border-b border-white/6 px-3 py-1.5">
+            <span className="text-[11px] font-bold uppercase tracking-[0.06em] text-ink-dim">Phase</span>
             {PHASES.map((p) => (
               <span
                 key={p.key}
-                className="text-center text-[10px] font-bold uppercase tracking-[0.05em] text-ink-dim"
+                className="text-center text-[11px] font-bold uppercase tracking-[0.05em] text-ink-dim"
               >
                 {p.label}
               </span>
@@ -136,19 +184,28 @@ export function MobileReviewSummary({
           {(['white', 'black'] as const).map((color) => (
             <div
               key={color}
-              className="grid grid-cols-[54px_repeat(3,1fr)] items-center border-t border-white/6 px-2.5 py-1.5 first:border-t-0"
+              className="grid grid-cols-[64px_repeat(3,1fr)] items-center border-t border-white/6 px-3 py-1.5 first:border-t-0"
             >
               <span className="truncate text-[11px] font-bold text-ink">
                 {color === 'white' ? game.white.name : game.black.name}
               </span>
-              {PHASES.map((p) => (
-                <span
-                  key={p.key}
-                  className="text-center font-mono text-[12px] font-bold tabular-nums text-ink"
-                >
-                  {phases[color][p.key] === null ? '—' : `${phases[color][p.key]!.toFixed(1)}%`}
-                </span>
-              ))}
+              {PHASES.map((p) => {
+                const val = phases[color][p.key];
+                const grade = classifyPhaseGrade(val);
+                return (
+                  <span
+                    key={p.key}
+                    className="flex items-center justify-center gap-1 font-mono text-[11.5px] font-bold tabular-nums text-ink"
+                  >
+                    {grade ? (
+                      <ClassificationBadge classification={grade} size="xs" />
+                    ) : (
+                      <span aria-hidden="true" className="h-[18px] w-[18px] shrink-0" />
+                    )}
+                    <span>{val === null ? '—' : `${val.toFixed(1)}%`}</span>
+                  </span>
+                );
+              })}
             </div>
           ))}
         </div>
@@ -157,31 +214,31 @@ export function MobileReviewSummary({
       {/* Key moments with one-tap retry */}
       {keyMoments.length > 0 && (
         <div className="overflow-hidden rounded-[9px] bg-[#201f1c]">
-          <div className="flex items-center justify-between border-b border-white/6 px-2.5 py-1.5">
-            <span className="text-[10.5px] font-bold uppercase tracking-[0.08em] text-ink-dim">
+          <div className="flex items-center justify-between border-b border-white/6 px-3 py-1.5">
+            <span className="text-[11px] font-bold uppercase tracking-[0.08em] text-ink-dim">
               Key moments
             </span>
-            <span className="font-mono text-[10.5px] font-semibold tabular-nums text-ink-dim">
+            <span className="font-mono text-[11px] font-semibold tabular-nums text-ink-dim">
               {keyMoments.length}
             </span>
           </div>
           <div className="divide-y divide-white/6">
-            {keyMoments.map((m) => {
+            {visibleKeyMoments.map((m) => {
               const meta = CLASSIFICATION_META[m.classification];
               const active = m.ply === currentPly;
               const retryable = isRetryableClassification(m.classification) && Boolean(onStartRetryAtPly);
               return (
                 <div
                   key={m.ply}
-                  className={`flex items-center gap-2 px-2.5 py-1.5 ${active ? 'bg-white/[0.05]' : ''}`}
+                  className={`flex items-center gap-2 px-3 py-1 ${active ? 'bg-white/[0.05]' : ''}`}
                 >
                   <button
                     type="button"
                     onClick={() => onSelectPly(m.ply)}
-                    className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                    className="flex min-h-[44px] min-w-0 flex-1 items-center gap-2 py-2 text-left"
                     aria-label={`Jump to move ${m.moveNumber}${m.color === 'black' ? '...' : '.'} ${m.san}, ${meta.label}`}
                   >
-                    <ClassificationBadge classification={m.classification} size="sm" />
+                    <ClassificationBadge classification={m.classification} size="xs" />
                     <span className="shrink-0 font-mono text-[11.5px] font-bold tabular-nums text-ink">
                       {m.moveNumber}
                       {m.color === 'black' ? '…' : '.'} {m.san}
@@ -194,7 +251,7 @@ export function MobileReviewSummary({
                     <button
                       type="button"
                       onClick={() => onStartRetryAtPly?.(m.ply)}
-                      className="shrink-0 rounded-[6px] bg-[#e6f3d8] px-2 py-1 text-[10.5px] font-extrabold leading-none text-[#365314] hover:bg-[#d7eac2]"
+                      className="inline-flex min-h-[36px] shrink-0 items-center justify-center rounded-[7px] bg-[#e6f3d8] px-3 text-[11.5px] font-extrabold leading-none text-[#365314] hover:bg-[#d7eac2] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7fbf45]"
                     >
                       Retry
                     </button>
@@ -203,6 +260,21 @@ export function MobileReviewSummary({
               );
             })}
           </div>
+          {keyMoments.length > KEY_MOMENTS_INITIAL_LIMIT && (
+            <button
+              type="button"
+              onClick={() => setShowAllKeyMoments((v) => !v)}
+              aria-expanded={showAllKeyMoments}
+              className="flex min-h-[44px] w-full items-center justify-center gap-1.5 border-t border-white/8 py-2.5 text-[11.5px] font-bold text-ink-muted transition-colors hover:bg-[#2c2a27] hover:text-ink"
+            >
+              {showAllKeyMoments ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+              <span>
+                {showAllKeyMoments
+                  ? 'Show fewer key moments'
+                  : `Show all ${keyMoments.length} key moments`}
+              </span>
+            </button>
+          )}
         </div>
       )}
 
@@ -211,7 +283,7 @@ export function MobileReviewSummary({
         {rows.map((key, idx) => (
           <div
             key={key}
-            className={`grid grid-cols-[1fr_42px_34px_42px] items-center px-2.5 py-[4px] ${
+            className={`grid grid-cols-[1fr_42px_34px_42px] items-center px-3 py-[4px] ${
               idx > 0 ? 'border-t border-white/6' : ''
             }`}
           >
@@ -222,7 +294,7 @@ export function MobileReviewSummary({
               {review.whiteCounts[key]}
             </span>
             <span className="flex justify-center">
-              <ClassificationBadge classification={key} size="sm" />
+              <ClassificationBadge classification={key} size="xs" />
             </span>
             <span className="text-center font-mono text-[13px] font-bold text-ink tabular-nums">
               {review.blackCounts[key]}
@@ -232,12 +304,12 @@ export function MobileReviewSummary({
 
         {expanded && (review.whiteEstimatedRating || review.blackEstimatedRating) && (
           <div className="border-t border-white/8 px-3 py-3">
-            <div className="mb-2 text-center text-[10.5px] font-bold uppercase tracking-[0.06em] text-ink-dim">
+            <div className="mb-2 text-center text-[11px] font-bold uppercase tracking-[0.06em] text-ink-dim">
               Estimated game rating
             </div>
             <div className="grid grid-cols-[1fr_1fr] gap-2">
               <div>
-                <div className="mb-1 text-center text-[10.5px] font-bold text-ink-muted">
+                <div className="mb-1 text-center text-[11px] font-bold text-ink-muted">
                   {game.white.name} (est.)
                 </div>
                 <div className="flex h-9 items-center justify-center rounded-[7px] bg-[#f0eee9] font-mono text-[14px] font-extrabold text-[#1f1e1c] tabular-nums">
@@ -245,7 +317,7 @@ export function MobileReviewSummary({
                 </div>
               </div>
               <div>
-                <div className="mb-1 text-center text-[10.5px] font-bold text-ink-muted">
+                <div className="mb-1 text-center text-[11px] font-bold text-ink-muted">
                   {game.black.name} (est.)
                 </div>
                 <div className="flex h-9 items-center justify-center rounded-[7px] bg-[#34312d] font-mono text-[14px] font-extrabold text-ink tabular-nums">
@@ -253,7 +325,7 @@ export function MobileReviewSummary({
                 </div>
               </div>
             </div>
-            <p className="mt-2 text-center text-[10px] leading-snug text-ink-dim">
+            <p className="mt-2 text-center text-[11px] leading-snug text-ink-dim">
               Rough estimate from accuracy and the players&apos; known ratings — not an official rating.
             </p>
           </div>
@@ -263,18 +335,18 @@ export function MobileReviewSummary({
           type="button"
           onClick={onToggleExpanded}
           aria-expanded={expanded}
-          className="flex w-full items-center justify-center gap-1.5 border-t border-white/8 py-2 text-[11px] font-bold text-ink-muted transition-colors hover:bg-[#2c2a27] hover:text-ink"
+          className="flex min-h-[44px] w-full items-center justify-center gap-1.5 border-t border-white/8 py-3 text-[11.5px] font-bold text-ink-muted transition-colors hover:bg-[#2c2a27] hover:text-ink"
         >
           {expanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
           <span>{expanded ? 'Show less' : `Show all ${ROWS.length} classifications & ratings`}</span>
         </button>
       </div>
 
-      <div className="grid grid-cols-2 gap-2">
+      <div className="sticky bottom-0 -mx-3 grid grid-cols-2 gap-2 border-t border-white/8 bg-[#262421]/95 px-3 pb-[max(0.5rem,var(--pb-safe-bottom,env(safe-area-inset-bottom)))] pt-2.5 backdrop-blur-sm">
         <button
           type="button"
           onClick={onShare}
-          className="pb-btn-secondary inline-flex h-10 items-center justify-center gap-2 rounded-[8px] text-[12.5px] font-bold"
+          className="pb-btn-secondary inline-flex h-11 items-center justify-center gap-2 rounded-[9px] text-[12.5px] font-bold"
         >
           {shareCopied ? <Check size={15} className="text-[#a3dd63]" /> : <Share2 size={15} />}
           <span>{shareCopied ? 'PGN Copied' : 'Share PGN'}</span>
@@ -282,7 +354,7 @@ export function MobileReviewSummary({
         <button
           type="button"
           onClick={onNewGame}
-          className="pb-btn-secondary inline-flex h-10 items-center justify-center gap-2 rounded-[8px] text-[12.5px] font-bold"
+          className="pb-btn-secondary inline-flex h-11 items-center justify-center gap-2 rounded-[9px] text-[12.5px] font-bold"
         >
           <Plus size={15} />
           <span>New Game</span>

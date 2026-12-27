@@ -12,12 +12,14 @@ import {
 import {
   AlertCircle,
   ArrowRight,
+  Check,
   Clock,
   FileText,
   FileUp,
   Globe,
   Link2,
   Loader2,
+  Share2,
   Sparkles,
   Trash2,
   X,
@@ -105,11 +107,57 @@ export function ImportHub({
   const [error, setError] = useState<string | null>(null);
   const [userGames, setUserGames] = useState<GameSummary[]>([]);
   const [lichessGames, setLichessGames] = useState<GameSummary[]>([]);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const copiedTimerRef = useRef<number | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     setRememberedUsers(loadRememberedUsers());
+    return () => {
+      if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current);
+    };
   }, []);
+
+  useEffect(() => {
+    if (confirmDeleteId && !savedRecords.some((r) => r.id === confirmDeleteId)) {
+      setConfirmDeleteId(null);
+    }
+  }, [confirmDeleteId, savedRecords]);
+
+  const handleShareSaved = async (rec: StoredGameRecord) => {
+    const pgn = rec.game.pgn?.trim();
+    if (!pgn) return;
+    const title = `${rec.game.white.name} vs ${rec.game.black.name}`;
+    try {
+      if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+        await navigator.share({ title, text: pgn });
+        return;
+      }
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+    }
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(pgn);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = pgn;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      }
+      setCopiedId(rec.id);
+      if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current);
+      copiedTimerRef.current = window.setTimeout(() => setCopiedId(null), 1800);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
 
   /**
    * Apply either the user's explicit White/Black override or smart Auto detection
@@ -311,7 +359,7 @@ export function ImportHub({
           <button
             type="button"
             onClick={() => handlePickSummary(g)}
-            className="pb-btn-primary inline-flex min-h-[40px] w-full shrink-0 items-center justify-center rounded-[9px] px-4 py-1.5 text-[13px] font-extrabold sm:min-h-[36px] sm:w-auto"
+            className="pb-btn-primary inline-flex min-h-[44px] w-full shrink-0 items-center justify-center rounded-[9px] px-4 py-1.5 text-[13px] font-extrabold sm:min-h-[36px] sm:w-auto"
           >
             Review
           </button>
@@ -323,7 +371,7 @@ export function ImportHub({
   return (
     <div className="mx-auto w-full max-w-[820px] overflow-x-clip px-4 py-5 sm:px-8 sm:py-8">
       {/* Header */}
-      <div className="mb-5 flex items-center gap-3.5">
+      <div className="mb-5 hidden items-center gap-3.5 md:flex">
         <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[12px] border border-white/10 bg-[#363330]">
           <ImportIcon size={24} />
         </div>
@@ -397,9 +445,9 @@ export function ImportHub({
           <p className="text-[11.5px] text-ink-dim">
             {perspective === 'auto'
               ? rememberedUsers.chesscom || rememberedUsers.lichess
-                ? `Auto-detecting from URL or saved username (${[rememberedUsers.chesscom, rememberedUsers.lichess].filter(Boolean).join(', ')})`
-                : 'Auto-detects from Lichess link or searched username; choose White or Black to override'
-              : `Always open imported games from ${perspective === 'white' ? 'White' : 'Black'}'s side`}
+                ? `Auto (${[rememberedUsers.chesscom, rememberedUsers.lichess].filter(Boolean).join(', ')})`
+                : 'Auto-detects side from link or username'
+              : `Always open as ${perspective === 'white' ? 'White' : 'Black'}`}
           </p>
         </div>
         <div
@@ -422,7 +470,7 @@ export function ImportHub({
                 role="radio"
                 aria-checked={active}
                 onClick={() => setPerspective(opt.id)}
-                className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-[7px] px-3 text-[12px] font-bold transition-colors ${
+                className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-[7px] px-3 text-[12px] font-bold transition-colors sm:min-h-[34px] ${
                   active
                     ? 'bg-[#323d28] text-[#d9f0ba] ring-1 ring-inset ring-[#7fbf45]/45'
                     : 'text-ink-muted hover:text-ink'
@@ -455,7 +503,7 @@ export function ImportHub({
             type="button"
             onClick={() => setError(null)}
             aria-label="Dismiss error"
-            className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-[#f5b4b2]/80 hover:bg-white/10 hover:text-white"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded text-[#f5b4b2]/80 hover:bg-white/10 hover:text-white sm:h-6 sm:w-6"
           >
             <X size={14} />
           </button>
@@ -468,9 +516,7 @@ export function ImportHub({
           onSubmit={handleChessComSubmit}
           className="rounded-[14px] border border-white/8 bg-[#2a2825] p-4 sm:p-6"
         >
-          <div className="mb-1 text-[11px] font-bold uppercase tracking-[0.06em] text-ink-dim">
-            Step 1 · Game URL or Username
-          </div>
+
           <label
             htmlFor="pb-chesscom-input"
             className="mb-2.5 block text-[14.5px] font-bold text-ink"
@@ -481,6 +527,9 @@ export function ImportHub({
             <input
               id="pb-chesscom-input"
               type="text"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
               value={chessComInput}
               onChange={(e) => setChessComInput(e.target.value)}
               placeholder="https://www.chess.com/game/live/... or username"
@@ -507,9 +556,7 @@ export function ImportHub({
           onSubmit={handleLichessSubmit}
           className="rounded-[14px] border border-white/8 bg-[#2a2825] p-4 sm:p-6"
         >
-          <div className="mb-1 text-[11px] font-bold uppercase tracking-[0.06em] text-ink-dim">
-            Step 1 · Game Link, ID, or Username
-          </div>
+
           <label
             htmlFor="pb-lichess-input"
             className="mb-2.5 block text-[14.5px] font-bold text-ink"
@@ -520,6 +567,9 @@ export function ImportHub({
             <input
               id="pb-lichess-input"
               type="text"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
               value={lichessInput}
               onChange={(e) => setLichessInput(e.target.value)}
               placeholder="https://lichess.org/abcdefgh or username"
@@ -548,9 +598,7 @@ export function ImportHub({
         >
           <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
             <div>
-              <div className="text-[11px] font-bold uppercase tracking-[0.06em] text-ink-dim">
-                Step 1 · Offline Transcript or Position
-              </div>
+
               <label
                 htmlFor="pb-pgn-textarea"
                 className="text-[14.5px] font-bold text-ink"
@@ -558,14 +606,30 @@ export function ImportHub({
                 Paste PGN or FEN
               </label>
             </div>
-            <button
-              type="button"
-              onClick={() => fileRef.current?.click()}
-              className="pb-btn-secondary inline-flex min-h-[40px] items-center gap-1.5 rounded-[9px] px-3.5 py-1.5 text-[12.5px] font-bold sm:min-h-[36px]"
-            >
-              <FileUp size={15} />
-              <span>Upload .pgn</span>
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    const text = await navigator.clipboard?.readText?.();
+                    if (text) setPgnInput(text);
+                  } catch {
+                    setError('Clipboard access was denied. Tap inside the box and paste manually.');
+                  }
+                }}
+                className="pb-btn-secondary inline-flex min-h-[44px] items-center gap-1.5 rounded-[9px] px-3.5 py-1.5 text-[12.5px] font-bold sm:min-h-[36px]"
+              >
+                <span>Paste</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => fileRef.current?.click()}
+                className="pb-btn-secondary inline-flex min-h-[44px] items-center gap-1.5 rounded-[9px] px-3.5 py-1.5 text-[12.5px] font-bold sm:min-h-[36px]"
+              >
+                <FileUp size={15} />
+                <span>Upload .pgn</span>
+              </button>
+            </div>
             <input
               ref={fileRef}
               type="file"
@@ -577,6 +641,9 @@ export function ImportHub({
 
           <textarea
             id="pb-pgn-textarea"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
             rows={7}
             value={pgnInput}
             onChange={(e) => setPgnInput(e.target.value)}
@@ -588,21 +655,12 @@ export function ImportHub({
             <span className="text-[12px] text-ink-dim">
               100% offline · Supports standard PGN or FEN
             </span>
-            <div className="flex flex-col gap-2 sm:flex-row">
-              <button
-                type="button"
-                onClick={() => setPgnInput(SAMPLE_GAME_PGN)}
-                className="pb-btn-secondary min-h-[44px] rounded-[9px] px-4 py-2 text-[13px] font-bold sm:min-h-[40px]"
-              >
-                Insert Sample
-              </button>
-              <button
-                type="submit"
-                className="pb-btn-primary min-h-[44px] rounded-[9px] px-5 py-2 text-[13.5px] font-extrabold sm:min-h-[40px]"
-              >
-                Load Position
-              </button>
-            </div>
+            <button
+              type="submit"
+              className="pb-btn-primary min-h-[44px] rounded-[9px] px-5 py-2 text-[13.5px] font-extrabold sm:min-h-[40px]"
+            >
+              Load Position
+            </button>
           </div>
         </form>
       )}
@@ -645,7 +703,7 @@ export function ImportHub({
               <button
                 type="button"
                 onClick={onViewHistory}
-                className="inline-flex min-h-[36px] items-center gap-1 whitespace-nowrap rounded-[8px] px-2 text-[12.5px] font-bold text-[#a9d874] transition-colors hover:bg-white/[0.04] hover:text-[#c0e694]"
+                className="inline-flex min-h-[44px] items-center gap-1 whitespace-nowrap rounded-[8px] px-2 text-[12.5px] font-bold text-[#a9d874] transition-colors hover:bg-white/[0.04] hover:text-[#c0e694] sm:min-h-[36px]"
               >
                 <span>View all in History</span>
                 <ArrowRight size={14} />
@@ -683,21 +741,60 @@ export function ImportHub({
                   </div>
                 </div>
                 <div className="flex shrink-0 items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => onOpenSaved(rec)}
-                    className="pb-btn-secondary inline-flex min-h-[40px] flex-1 items-center justify-center rounded-[8px] px-3.5 py-1.5 text-[12.5px] font-bold sm:min-h-[34px] sm:flex-initial"
-                  >
-                    Open
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onDeleteSaved(rec.id)}
-                    aria-label="Delete saved game"
-                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[8px] text-ink-dim transition-colors hover:bg-[#3d1f1e] hover:text-[#f27977] sm:h-[34px] sm:w-[34px]"
-                  >
-                    <Trash2 size={15} />
-                  </button>
+                  {confirmDeleteId === rec.id ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onDeleteSaved(rec.id);
+                          setConfirmDeleteId(null);
+                        }}
+                        className="inline-flex min-h-[44px] flex-1 items-center justify-center rounded-[8px] bg-[#b53734] px-3 py-1.5 text-[12.5px] font-extrabold text-white transition-colors hover:bg-[#cc413d] sm:min-h-[34px] sm:flex-initial"
+                      >
+                        Confirm
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(null)}
+                        className="pb-btn-secondary inline-flex min-h-[44px] items-center justify-center rounded-[8px] px-3 py-1.5 text-[12.5px] font-bold sm:min-h-[34px]"
+                      >
+                        Cancel
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => onOpenSaved(rec)}
+                        className="pb-btn-secondary inline-flex min-h-[44px] flex-1 items-center justify-center rounded-[8px] px-3.5 py-1.5 text-[12.5px] font-bold sm:min-h-[34px] sm:flex-initial"
+                      >
+                        Open
+                      </button>
+                      {rec.game.pgn?.trim() && (
+                        <button
+                          type="button"
+                          onClick={() => void handleShareSaved(rec)}
+                          aria-label={copiedId === rec.id ? 'PGN copied' : 'Share or copy PGN'}
+                          title={copiedId === rec.id ? 'PGN copied' : 'Share or copy PGN'}
+                          className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-[8px] transition-colors sm:h-[34px] sm:w-[34px] ${
+                            copiedId === rec.id
+                              ? 'bg-[#2a3821] text-[#a9d874]'
+                              : 'text-ink-dim hover:bg-white/[0.06] hover:text-ink'
+                          }`}
+                        >
+                          {copiedId === rec.id ? <Check size={15} /> : <Share2 size={15} />}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(rec.id)}
+                        aria-label="Delete saved game"
+                        className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[8px] text-ink-dim transition-colors hover:bg-[#3d1f1e] hover:text-[#f27977] sm:h-[34px] sm:w-[34px]"
+                      >
+                        <Trash2 size={15} />
+                      </button>
+                    </>
+                  )}
                 </div>
               </div>
             ))}

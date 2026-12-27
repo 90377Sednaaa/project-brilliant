@@ -159,7 +159,7 @@ const ROLE_TO_CODE: Record<Exclude<PieceRole, 'king'>, string> = {
 };
 
 const MOBILE_ACTION_CLASS =
-  'pb-press flex h-11 flex-col items-center justify-center gap-0.5 rounded-[10px] py-1 text-[10.5px] font-bold leading-none text-ink-muted active:bg-white/[0.06] disabled:opacity-40';
+  'pb-press flex h-11 flex-col items-center justify-center gap-0.5 rounded-[10px] py-1 text-[11px] font-bold leading-none text-ink-muted active:bg-white/[0.06] disabled:opacity-40';
 
 const MOBILE_SHEET_ROW_CLASS =
   'pb-sheet-item pb-m3-state flex w-full items-center gap-3 rounded-[14px] bg-[#302e2b] px-4 py-3.5 text-left text-[14.5px] font-bold text-ink hover:bg-[#3a3733] disabled:opacity-40';
@@ -1488,6 +1488,14 @@ export function LocalPlayWorkspace({
     }
   };
 
+  const handleMobileAssistModeChange = (nextMode: BotAssistMode) => {
+    setAssistMode(nextMode);
+    const enabled = nextMode === 'friendly';
+    setShowEvalBarOpt(enabled);
+    setAllowHints(enabled);
+    setAllowUndo(enabled);
+  };
+
   const handleRematch = () => {
     if (playMode === 'bots') {
       startBotGame({ bot: selectedBot, chosenHumanColor: humanColor, reuseBotEngine: true });
@@ -1844,11 +1852,28 @@ export function LocalPlayWorkspace({
             playAs={playAs}
             onChangePlayAs={handleChangePlayAs}
             assistMode={assistMode}
-            onChangeAssistMode={setAssistMode}
+            onChangeAssistMode={handleMobileAssistModeChange}
+            onSyncAssistMode={setAssistMode}
             botStats={botStats}
             timeControl={timeControl}
+            onSelectTimeControl={handleSelectTimeControl}
             onOpenTimePicker={() => setTimePickerOpen(true)}
             onStartMatch={() => startBotGame()}
+            botChatEnabled={botChatEnabled}
+            onChangeBotChatEnabled={setBotChatEnabled}
+            showEvalBar={showEvalBarOpt}
+            onChangeShowEvalBar={setShowEvalBarOpt}
+            allowHints={allowHints}
+            onChangeAllowHints={setAllowHints}
+            allowUndo={allowUndo}
+            onChangeAllowUndo={setAllowUndo}
+            customFen={customFen}
+            onChangeCustomFen={setCustomFen}
+            pieceSetId={prefs.pieceSetId}
+            hasPausedGame={!!pausedBotGame}
+            pausedBotName={pausedBotGame ? getBotProfile(pausedBotGame.botId).name : undefined}
+            onContinueGame={handleContinuePausedGame}
+            onDiscardPausedGame={() => setPausedBotGame(null)}
           />
           {timeControlModal}
         </div>
@@ -1894,25 +1919,34 @@ export function LocalPlayWorkspace({
             type="button"
             onClick={isBotPlaying ? handleChangeBot : onExit}
             aria-label={isBotPlaying ? 'Change bot' : 'Back to Review'}
+            title={isBotPlaying ? 'Change bot' : 'Back to Review'}
             className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[10px] text-ink active:bg-white/[0.06]"
           >
             <BackIcon size={26} />
           </button>
           {isBotPlaying ? (
             <div className="flex min-w-0 items-center gap-1.5">
-              <BrilliantLogo size={20} compact />
+              <span className="hidden shrink-0 min-[390px]:inline-flex">
+                <BrilliantLogo size={20} compact />
+              </span>
               <span className="truncate text-[14px] font-extrabold text-ink">{selectedBot.name}</span>
-              <span className="shrink-0 rounded-[4px] bg-white/[0.07] px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums text-ink-muted">
+              <span className="shrink-0 rounded-[4px] bg-white/[0.07] px-1.5 py-0.5 font-mono text-[11px] font-bold tabular-nums text-ink-muted">
                 {selectedBot.rating}
               </span>
-              <BotStars stars={liveStars} size={12} />
+              <span className="hidden shrink-0 min-[390px]:inline-flex">
+                <BotStars stars={liveStars} size={12} />
+              </span>
               {topClockSec !== undefined && (
                 <span
                   aria-label={`${selectedBot.name} clock ${formatClock(topClockSec)}`}
                   className={`ml-0.5 inline-flex shrink-0 items-center gap-1 rounded-[5px] border px-1.5 py-1 font-mono text-[11px] font-bold leading-none tabular-nums ${
-                    topClockActive
-                      ? 'border-[#6f6a62] bg-[#3a3632] text-ink'
-                      : 'border-white/10 bg-[#24221f] text-ink-muted'
+                    topClockSec <= 10 && topClockActive
+                      ? 'pb-clock-critical border-[#e05252]/65 bg-[#5c1d1c] text-[#ffd6d5]'
+                      : topClockSec <= 30 && topClockActive
+                        ? 'border-[#d69e2e]/55 bg-[#4a3714] text-[#fce7a6]'
+                        : topClockActive
+                          ? 'border-[#6f6a62] bg-[#3a3632] text-ink'
+                          : 'border-white/10 bg-[#24221f] text-ink-muted'
                   }`}
                 >
                   <Clock size={11} aria-hidden="true" />
@@ -1931,7 +1965,7 @@ export function LocalPlayWorkspace({
                 onClick={() => setTabletopMirrored((v) => !v)}
                 aria-pressed={tabletopMirrored}
                 aria-label="Toggle Face-to-Face tabletop mode"
-                className={`inline-flex shrink-0 items-center gap-1 rounded-[6px] px-2 py-1 text-[10.5px] font-bold transition-colors ${
+                className={`relative inline-flex min-h-[36px] shrink-0 items-center gap-1 rounded-[6px] px-2.5 py-1 text-[11px] font-bold transition-colors before:absolute before:-inset-y-1 before:-inset-x-1 before:content-[''] ${
                   tabletopMirrored
                     ? 'bg-[#3f4d33] text-[#d9f0ba]'
                     : 'bg-white/[0.07] text-ink-muted'
@@ -1942,17 +1976,28 @@ export function LocalPlayWorkspace({
               </button>
             </div>
           )}
-          <button
-            type="button"
-            onClick={onOpenSettings}
-            aria-label="Open settings"
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[10px] text-ink-muted active:bg-white/[0.06]"
-          >
-            <SettingsIcon size={21} />
-          </button>
+          <div className="flex shrink-0 items-center">
+            <button
+              type="button"
+              onClick={() => setOrientation((o) => (o === 'white' ? 'black' : 'white'))}
+              aria-label="Flip board"
+              title="Flip board"
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[10px] text-ink-muted active:bg-white/[0.06]"
+            >
+              <FlipBoardIcon size={20} />
+            </button>
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              aria-label="Open settings"
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[10px] text-ink-muted active:bg-white/[0.06]"
+            >
+              <SettingsIcon size={21} />
+            </button>
+          </div>
         </header>
 
-        {/* Centered play area: coach/bot bubble, board, material, eval bar, move strip */}
+        {/* Centered play area: coach/bot bubble, board, material, move strip */}
         <div className="flex min-h-0 flex-1 flex-col justify-center overflow-hidden">
           {/* Top strip: mirrored PlayerBar in Face-to-Face Pass & Play, otherwise coach/bot bubble. */}
           {isTabletopActive ? (
@@ -2098,9 +2143,13 @@ export function LocalPlayWorkspace({
                       <span
                         aria-label={`${isBotPlaying ? 'Your' : 'Bottom player'} clock ${formatClock(bottomClockSec)}`}
                         className={`inline-flex shrink-0 items-center gap-1 rounded-[5px] border px-1.5 py-1 font-mono text-[11px] font-bold leading-none tabular-nums ${
-                          bottomClockActive
-                            ? 'border-[#6f6a62] bg-[#3a3632] text-ink'
-                            : 'border-white/10 bg-[#24221f] text-ink-muted'
+                          bottomClockSec <= 10 && bottomClockActive
+                            ? 'pb-clock-critical border-[#e05252]/65 bg-[#5c1d1c] text-[#ffd6d5]'
+                            : bottomClockSec <= 30 && bottomClockActive
+                              ? 'border-[#d69e2e]/55 bg-[#4a3714] text-[#fce7a6]'
+                              : bottomClockActive
+                                ? 'border-[#6f6a62] bg-[#3a3632] text-ink'
+                                : 'border-white/10 bg-[#24221f] text-ink-muted'
                         }`}
                       >
                         <Clock size={11} aria-hidden="true" />
@@ -2146,7 +2195,7 @@ export function LocalPlayWorkspace({
                         onClick={() => setViewPly(i + 1 >= snap.moves.length ? null : i + 1)}
                         aria-label={`View move ${Math.floor(i / 2) + 1}${isWhiteMove ? '' : '...'} ${m.san}`}
                         aria-current={active ? 'true' : undefined}
-                        className={`pb-press shrink-0 rounded-[7px] px-2 py-1.5 text-[13px] font-bold transition-colors ${
+                        className={`pb-press inline-flex min-h-[44px] shrink-0 items-center rounded-[7px] px-2.5 text-[13px] font-bold transition-colors ${
                           active
                             ? 'pb-active-ply bg-[#3f4d33] text-white'
                             : 'text-[#dedad1] active:bg-white/[0.06]'
@@ -2164,7 +2213,7 @@ export function LocalPlayWorkspace({
                 type="button"
                 onClick={() => setViewPly(null)}
                 aria-label="Back to live"
-                className="pb-chip-pop pb-press shrink-0 rounded-full bg-[#3f4d33] px-2.5 py-1 text-[11px] font-bold leading-none text-white active:bg-[#4a5a3c]"
+                className="pb-chip-pop pb-press relative inline-flex min-h-[36px] shrink-0 items-center rounded-full bg-[#3f4d33] px-3 text-[11px] font-bold leading-none text-white before:absolute before:-inset-y-1 before:-inset-x-1 before:content-[''] active:bg-[#4a5a3c]"
               >
                 Live
               </button>
@@ -2223,20 +2272,6 @@ export function LocalPlayWorkspace({
         {/* Options bottom sheet */}
         <MobileBottomSheet open={optionsOpen} onClose={() => setOptionsOpen(false)} title="Options">
           <div className="space-y-2 px-4 pt-3 pb-2">
-            {playMode === 'local' && (
-              <button
-                type="button"
-                onClick={() => {
-                  setTabletopMirrored((v) => !v);
-                  setOptionsOpen(false);
-                }}
-                aria-pressed={tabletopMirrored}
-                className={MOBILE_SHEET_ROW_CLASS}
-              >
-                <FlipVertical2 size={20} className={tabletopMirrored ? 'text-[#81b64c]' : ''} />
-                <span>{tabletopMirrored ? 'Face-to-Face Tabletop: ON' : 'Face-to-Face Tabletop: OFF'}</span>
-              </button>
-            )}
             <button
               type="button"
               onClick={() => {
@@ -2302,18 +2337,20 @@ export function LocalPlayWorkspace({
                 <span>Play vs. Bots</span>
               </button>
             )}
-            <button
-              type="button"
-              disabled={snap.moves.length === 0}
-              onClick={() => {
-                setOptionsOpen(false);
-                handleSendToReview();
-              }}
-              className={MOBILE_SHEET_ROW_CLASS}
-            >
-              <GameReviewIcon size={21} />
-              <span>Analyze in Game Review</span>
-            </button>
+            {gameOverSummary === null && (
+              <button
+                type="button"
+                disabled={snap.moves.length === 0}
+                onClick={() => {
+                  setOptionsOpen(false);
+                  handleSendToReview();
+                }}
+                className={MOBILE_SHEET_ROW_CLASS}
+              >
+                <GameReviewIcon size={21} />
+                <span>Analyze in Game Review</span>
+              </button>
+            )}
           </div>
         </MobileBottomSheet>
         {timeControlModal}
@@ -2604,7 +2641,7 @@ export function LocalPlayWorkspace({
               <div className="flex shrink-0 items-center justify-between gap-2 px-4 py-2.5">
                 <p className="truncate text-[12px] font-semibold text-ink-muted">{openingLabel}</p>
                 {opening && (
-                  <span className="shrink-0 rounded-[4px] bg-white/[0.06] px-1.5 py-0.5 font-mono text-[10px] font-bold text-ink-muted">
+                  <span className="shrink-0 rounded-[4px] bg-white/[0.06] px-1.5 py-0.5 font-mono text-[11px] font-bold text-ink-muted">
                     {opening.eco}
                   </span>
                 )}

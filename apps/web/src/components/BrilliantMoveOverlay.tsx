@@ -95,7 +95,7 @@ export const BrilliantMoveOverlay = React.memo(function BrilliantMoveOverlay({
   const cfg = VARIANT_CONFIG[variant];
   const isIntro = phase === 'intro';
   const sq = squarePx > 0 ? squarePx : 80;
-  const corner = cornerCenterPx(cr.col, cr.row, sq);
+  const corner = cornerCenterPx(cr.col, cr.row, sq, badgeSizePx);
   const introBoxPx = Math.round(sq * 0.72);
   const introCx = (cr.col + 0.5) * sq;
   const introCy = (cr.row + 0.5) * sq;

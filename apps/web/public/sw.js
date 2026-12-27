@@ -1,7 +1,7 @@
 /* Project Brilliant offline shell. Cache-first for immutable hashed/engine assets,
  * stale-while-revalidate for unhashed static assets (icons, badges, pieces, avatars, sounds),
  * network-first for HTML navigations, never cache cross-origin API/dataset calls. */
-const CACHE = 'pb-shell-v4';
+const CACHE = 'pb-shell-v5';
 const IS_LOCAL_HOST =
   self.location.hostname === 'localhost' || self.location.hostname === '127.0.0.1';
 
@@ -75,8 +75,15 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Lazy-cached Stockfish engine binaries: cache-first.
-  if (url.pathname.startsWith('/engine/')) {
+  // Lazy-cached Stockfish engine binaries and immutable static assets: cache-first.
+  if (
+    url.pathname.startsWith('/engine/') ||
+    url.pathname.startsWith('/pieces/') ||
+    url.pathname.startsWith('/sounds/') ||
+    url.pathname.startsWith('/icons/') ||
+    url.pathname.startsWith('/badges/') ||
+    url.pathname.startsWith('/avatars/')
+  ) {
     event.respondWith(
       caches.match(req).then((cached) => {
         if (cached) return cached;

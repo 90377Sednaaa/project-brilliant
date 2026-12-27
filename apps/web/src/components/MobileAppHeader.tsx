@@ -33,7 +33,7 @@ export function MobileAppHeader({
 }: MobileAppHeaderProps) {
   const TitleTag = titleAs === 'div' ? 'div' : 'h1';
   return (
-    <header className="shrink-0 border-b border-white/8 bg-[#22211f] pt-[env(safe-area-inset-top)] md:hidden">
+    <header className="shrink-0 border-b border-white/8 bg-[#22211f] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] pt-[env(safe-area-inset-top)] md:hidden">
       <div className="flex h-[52px] items-center justify-between gap-2 pl-3 pr-1.5">
         <div className="flex min-w-0 flex-1 items-center gap-2.5">
           {onBack ? (
@@ -55,13 +55,13 @@ export function MobileAppHeader({
             <span className="truncate">{title}</span>
           </TitleTag>
         </div>
-        {right ? <div className="flex shrink-0 items-center gap-0.5">{right}</div> : null}
+        {right ? <div className="flex shrink-0 items-center gap-1">{right}</div> : null}
       </div>
     </header>
   );
 }
 
-/** 40px round icon button used for header actions. */
+/** 44px round icon button used for header actions. */
 export function MobileHeaderAction({
   label,
   onClick,

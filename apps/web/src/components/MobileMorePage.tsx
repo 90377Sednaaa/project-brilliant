@@ -3,7 +3,6 @@
 import React from 'react';
 import { ChevronRight, Download, ExternalLink, GraduationCap, History, Palette, Settings, Upload } from 'lucide-react';
 import { RELEASES_PAGE_URL, REPO_URL } from '@/lib/app-update';
-import { BrilliantLogo } from './BrilliantLogo';
 
 export type MoreDestination = 'lessons' | 'import' | 'history' | 'themes' | 'settings';
 
@@ -74,27 +73,16 @@ const GROUPS: Array<{
  */
 export function MobileMorePage({ onNavigate }: MobileMorePageProps) {
   return (
-    <div className="px-4 py-4">
-      {/* App identity card */}
-      <div className="mb-5 flex items-center gap-3.5 rounded-[16px] border border-white/[0.06] bg-[#312f2c] px-4 py-4">
-        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[12px] bg-[#1f1e1c]">
-          <BrilliantLogo size={32} compact />
-        </span>
-        <div className="min-w-0">
-          <div className="truncate text-[16px] font-extrabold tracking-[-0.015em] text-ink">
-            Project Brilliant
-          </div>
-          <div className="mt-0.5 truncate text-[12px] font-medium text-ink-muted">
-            Local Stockfish review, puzzles &amp; play
-          </div>
-        </div>
-      </div>
+    <div className="px-4 py-3">
+      <p className="mb-3 truncate px-2 text-[12.5px] font-medium text-ink-muted">
+        Local Stockfish review, puzzles &amp; play
+      </p>
 
       {GROUPS.map((group) => (
         <div key={group.label} className="mb-4 last:mb-0">
-          <div className="px-2 pb-1.5 font-mono text-[10.5px] font-bold uppercase tracking-[0.12em] text-ink-dim">
+          <h2 className="px-2 pb-2 text-[13px] font-bold tracking-[-0.01em] text-ink-muted">
             {group.label}
-          </div>
+          </h2>
           <div className="overflow-hidden rounded-[16px] border border-white/[0.06] bg-[#2c2a27]">
             {group.items.map((item, idx) => (
               <button
@@ -124,9 +112,9 @@ export function MobileMorePage({ onNavigate }: MobileMorePageProps) {
       ))}
 
       <div className="mb-4 last:mb-0">
-        <div className="px-2 pb-1.5 font-mono text-[10.5px] font-bold uppercase tracking-[0.12em] text-ink-dim">
+        <h2 className="px-2 pb-2 text-[13px] font-bold tracking-[-0.01em] text-ink-muted">
           Links
-        </div>
+        </h2>
         <div className="overflow-hidden rounded-[16px] border border-white/[0.06] bg-[#2c2a27]">
           <a
             href={RELEASES_PAGE_URL}

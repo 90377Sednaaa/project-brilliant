@@ -19,7 +19,7 @@ import {
   type PieceSetId,
   type SoundPackId,
 } from '@project-brilliant/chess-core';
-import { Check, FolderOpen, Trash2, Upload, Volume2, VolumeX } from 'lucide-react';
+import { Check, ChevronDown, FolderOpen, Trash2, Upload, Volume2, VolumeX } from 'lucide-react';
 import { ALL_SOUND_KEYS, audioEngine, matchSoundKeyFromFilename } from '@/lib/audio-engine';
 import {
   deleteCustomSoundPack,
@@ -49,6 +49,8 @@ const ARROW_HUE_PRESETS = [
 ] as const;
 
 export function ThemeCustomizer({ prefs, onUpdate }: ThemeCustomizerProps) {
+  const [activeTab, setActiveTab] = useState<'boards' | 'arrows' | 'pieces' | 'sounds'>('boards');
+  const [customImportOpen, setCustomImportOpen] = useState(false);
   const [playingKey, setPlayingKey] = useState<string | null>(null);
   const [customPack, setCustomPack] = useState<StoredCustomSoundPack | null>(null);
   const [importStatus, setImportStatus] = useState<{ kind: 'idle' | 'ok' | 'error'; message: string }>({
@@ -162,9 +164,9 @@ export function ThemeCustomizer({ prefs, onUpdate }: ThemeCustomizerProps) {
   const previewDark = prefs.useCustomBoardColors ? safeDarkHex : previewTheme.darkSquare;
 
   return (
-    <div className="mx-auto max-w-[1040px] space-y-10 px-4 py-6 sm:px-8 sm:py-8">
-      <div className="flex items-start gap-3.5">
-        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[12px] bg-[#1c3a38] sm:h-12 sm:w-12">
+    <div className="mx-auto max-w-[1040px] space-y-6 px-4 py-4 sm:space-y-10 sm:px-8 sm:py-8">
+      <div className="hidden items-start gap-3.5 md:flex">
+        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[12px] bg-[#252d20] sm:h-12 sm:w-12">
           <ThemesIcon size={28} />
         </span>
         <div>
@@ -178,8 +180,43 @@ export function ThemeCustomizer({ prefs, onUpdate }: ThemeCustomizerProps) {
         </div>
       </div>
 
+      {/* Mobile-only category tabs */}
+      <div
+        role="tablist"
+        aria-label="Theme customization sections"
+        className="grid grid-cols-4 gap-1 rounded-[12px] border border-white/8 bg-[#1e1d1a] p-1 md:hidden"
+      >
+        {(
+          [
+            { id: 'boards', label: 'Boards' },
+            { id: 'arrows', label: 'Arrows' },
+            { id: 'pieces', label: 'Pieces' },
+            { id: 'sounds', label: 'Sounds' },
+          ] as const
+        ).map((tab) => {
+          const selected = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={selected}
+              aria-controls={`theme-panel-${tab.id}`}
+              onClick={() => setActiveTab(tab.id)}
+              className={`min-h-[44px] rounded-[9px] text-[12.5px] font-extrabold transition-colors ${
+                selected
+                  ? 'bg-[#364429] text-[#d9f0ba] ring-1 ring-[#7fbf45]/45'
+                  : 'text-ink-muted hover:text-ink'
+              }`}
+            >
+              {tab.label}
+            </button>
+          );
+        })}
+      </div>
+
       {/* Board Themes */}
-      <section>
+      <section id="theme-panel-boards" className={activeTab === 'boards' ? 'block' : 'hidden md:block'}>
         <div className="mb-4 flex flex-col items-start gap-2.5 sm:flex-row sm:items-center sm:justify-between border-b border-white/[0.06] pb-3">
           <div>
             <h2 className="text-[17px] font-extrabold tracking-[-0.015em] text-ink">
@@ -221,7 +258,7 @@ export function ThemeCustomizer({ prefs, onUpdate }: ThemeCustomizerProps) {
                 }
                 className={`pb-theme-card group relative flex flex-col rounded-[12px] border p-2.5 text-left ${
                   active
-                    ? 'border-[#27c6bb] bg-[#1d3533] ring-1 ring-[#27c6bb]/40'
+                    ? 'border-[#7fbf45] bg-[#252d20] ring-1 ring-[#7fbf45]/40'
                     : 'border-white/8 bg-[#262421] hover:border-white/22 hover:bg-[#2c2a27]'
                 }`}
               >
@@ -295,7 +332,7 @@ export function ThemeCustomizer({ prefs, onUpdate }: ThemeCustomizerProps) {
                   </div>
 
                   {active && (
-                    <span className="pb-badge-pop absolute right-1.5 top-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-[#27c6bb] text-[#141311] shadow-[0_2px_6px_rgba(0,0,0,0.45)]">
+                    <span className="pb-badge-pop absolute right-1.5 top-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-[#7fbf45] text-[#141311] shadow-[0_2px_6px_rgba(0,0,0,0.45)]">
                       <Check size={14} strokeWidth={3} />
                     </span>
                   )}
@@ -327,7 +364,7 @@ export function ThemeCustomizer({ prefs, onUpdate }: ThemeCustomizerProps) {
                 type="color"
                 value={prefs.customLightHex}
                 onChange={(e) => onUpdate({ customLightHex: e.target.value })}
-                className="h-8 w-10 cursor-pointer rounded border border-white/15 bg-transparent"
+                className="h-11 w-11 cursor-pointer rounded border border-white/15 bg-transparent sm:h-8 sm:w-10"
               />
               <span className="font-mono text-[12px] font-medium text-ink-muted tabular-nums">
                 {prefs.customLightHex}
@@ -339,7 +376,7 @@ export function ThemeCustomizer({ prefs, onUpdate }: ThemeCustomizerProps) {
                 type="color"
                 value={prefs.customDarkHex}
                 onChange={(e) => onUpdate({ customDarkHex: e.target.value })}
-                className="h-8 w-10 cursor-pointer rounded border border-white/15 bg-transparent"
+                className="h-11 w-11 cursor-pointer rounded border border-white/15 bg-transparent sm:h-8 sm:w-10"
               />
               <span className="font-mono text-[12px] font-medium text-ink-muted tabular-nums">
                 {prefs.customDarkHex}
@@ -350,7 +387,7 @@ export function ThemeCustomizer({ prefs, onUpdate }: ThemeCustomizerProps) {
       </section>
 
       {/* Board Arrows */}
-      <section aria-labelledby="board-arrows-heading">
+      <section id="theme-panel-arrows" aria-labelledby="board-arrows-heading" className={activeTab === 'arrows' ? 'block' : 'hidden md:block'}>
         <div className="mb-4 flex flex-wrap items-end justify-between gap-2 border-b border-white/[0.06] pb-3">
           <div>
             <h2
@@ -410,7 +447,10 @@ export function ThemeCustomizer({ prefs, onUpdate }: ThemeCustomizerProps) {
               />
             </div>
             <p className="mt-2 text-center text-[11.5px] font-medium text-ink-dim">
-              Knight arrow + right-click tile preview
+              Arrow <span className="hidden md:inline">+ right-click tile </span>preview
+            </p>
+            <p className="mt-0.5 hidden text-center text-[11px] leading-tight text-ink-dim md:block">
+              Shift green · Ctrl red/orange · Alt blue
             </p>
           </div>
 
@@ -418,7 +458,10 @@ export function ThemeCustomizer({ prefs, onUpdate }: ThemeCustomizerProps) {
             <div>
               <div className="mb-2 flex items-center justify-between gap-2">
                 <span className="text-[12.5px] font-bold text-ink">Presets</span>
-                <span className="rounded-[5px] bg-[#1b1a18] px-2 py-0.5 font-mono text-[11px] font-bold text-ink-muted tabular-nums">
+                <span
+                  className="rounded-[5px] border bg-[#1b1a18] px-2 py-0.5 font-mono text-[11px] font-bold text-ink-muted tabular-nums"
+                  style={{ borderColor: `${arrowColor}66` }}
+                >
                   {arrowColor.toUpperCase()}
                 </span>
               </div>
@@ -433,7 +476,7 @@ export function ThemeCustomizer({ prefs, onUpdate }: ThemeCustomizerProps) {
                       aria-pressed={active}
                       title={`${preset.name} · ${preset.hue}°`}
                       onClick={() => onUpdate({ arrowHue: preset.hue })}
-                      className={`pb-press h-8 w-8 rounded-[8px] border border-white/15 transition-transform hover:scale-105 ${
+                      className={`pb-press h-11 w-11 rounded-[8px] border border-white/15 transition-transform hover:scale-105 sm:h-8 sm:w-8 ${
                         active ? 'ring-2 ring-white/85 ring-offset-2 ring-offset-[#22211e]' : ''
                       }`}
                       style={{ backgroundColor: arrowColorForHue(preset.hue, 'best') }}
@@ -461,10 +504,10 @@ export function ThemeCustomizer({ prefs, onUpdate }: ThemeCustomizerProps) {
                 value={arrowHue}
                 aria-valuetext={`${arrowHue} degrees, ${arrowColor}`}
                 onChange={(e) => onUpdate({ arrowHue: Number(e.target.value) })}
-                className="pb-range pb-range-arrow w-full"
+                className="pb-range pb-range-arrow w-full focus-visible:!outline-[var(--arrow-preview)]"
                 style={{ ['--arrow-preview' as string]: arrowColor }}
               />
-              <div className="mt-0.5 flex justify-between font-mono text-[10px] font-medium text-ink-dim tabular-nums">
+              <div className="mt-0.5 flex justify-between font-mono text-[11px] font-medium text-ink-dim tabular-nums">
                 <span>0°</span>
                 <span>180°</span>
                 <span>359°</span>
@@ -489,10 +532,10 @@ export function ThemeCustomizer({ prefs, onUpdate }: ThemeCustomizerProps) {
                 value={highlightPct}
                 aria-valuetext={`${highlightPct} percent opacity`}
                 onChange={(e) => onUpdate({ highlightOpacity: Number(e.target.value) / 100 })}
-                className="pb-range pb-range-arrow w-full"
+                className="pb-range pb-range-arrow w-full focus-visible:!outline-[var(--arrow-preview)]"
                 style={{ ['--arrow-preview' as string]: HIGHLIGHT_RED_HEX }}
               />
-              <div className="mt-0.5 flex justify-between font-mono text-[10px] font-medium text-ink-dim tabular-nums">
+              <div className="mt-0.5 flex justify-between font-mono text-[11px] font-medium text-ink-dim tabular-nums">
                 <span>10% · lighter</span>
                 <span>90% · stronger</span>
               </div>
@@ -516,16 +559,16 @@ export function ThemeCustomizer({ prefs, onUpdate }: ThemeCustomizerProps) {
                 value={arrowPct}
                 aria-valuetext={`${arrowPct} percent opacity`}
                 onChange={(e) => onUpdate({ arrowOpacity: Number(e.target.value) / 100 })}
-                className="pb-range pb-range-arrow w-full"
+                className="pb-range pb-range-arrow w-full focus-visible:!outline-[var(--arrow-preview)]"
                 style={{ ['--arrow-preview' as string]: arrowColor }}
               />
-              <div className="mt-0.5 flex justify-between font-mono text-[10px] font-medium text-ink-dim tabular-nums">
+              <div className="mt-0.5 flex justify-between font-mono text-[11px] font-medium text-ink-dim tabular-nums">
                 <span>20% · subtle</span>
                 <span>100% · bold</span>
               </div>
             </div>
 
-            <p className="text-[12px] leading-relaxed text-ink-muted">
+            <p className="hidden text-[12px] leading-relaxed text-ink-muted md:block">
               Hue and intensity apply to the best-move arrow and your right-click arrows. Red tile
               intensity sets how strong the semi-transparent right-click highlight looks. Engine
               threats stay red so tactical ideas stay easy to tell apart.
@@ -535,7 +578,7 @@ export function ThemeCustomizer({ prefs, onUpdate }: ThemeCustomizerProps) {
       </section>
 
       {/* Piece Sets */}
-      <section>
+      <section id="theme-panel-pieces" className={activeTab === 'pieces' ? 'block' : 'hidden md:block'}>
         <div className="mb-4 border-b border-white/[0.06] pb-3">
           <h2 className="text-[17px] font-extrabold tracking-[-0.015em] text-ink">Piece Sets</h2>
           <p className="mt-0.5 text-[12.5px] text-ink-muted">
@@ -553,7 +596,7 @@ export function ThemeCustomizer({ prefs, onUpdate }: ThemeCustomizerProps) {
                 onClick={() => onUpdate({ pieceSetId: set.id as PieceSetId })}
                 className={`pb-theme-card group relative flex flex-col rounded-[12px] border p-3 text-left ${
                   active
-                    ? 'border-[#27c6bb] bg-[#1d3533] ring-1 ring-[#27c6bb]/40'
+                    ? 'border-[#7fbf45] bg-[#252d20] ring-1 ring-[#7fbf45]/40'
                     : 'border-white/8 bg-[#262421] hover:border-white/22 hover:bg-[#2c2a27]'
                 }`}
               >
@@ -578,7 +621,7 @@ export function ThemeCustomizer({ prefs, onUpdate }: ThemeCustomizerProps) {
                     </div>
                   ))}
                   {active && (
-                    <span className="pb-badge-pop absolute right-1.5 top-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-[#27c6bb] text-[#141311] shadow-[0_2px_6px_rgba(0,0,0,0.45)]">
+                    <span className="pb-badge-pop absolute right-1.5 top-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-[#7fbf45] text-[#141311] shadow-[0_2px_6px_rgba(0,0,0,0.45)]">
                       <Check size={14} strokeWidth={3} />
                     </span>
                   )}
@@ -598,7 +641,7 @@ export function ThemeCustomizer({ prefs, onUpdate }: ThemeCustomizerProps) {
       </section>
 
       {/* Sound Packs */}
-      <section>
+      <section id="theme-panel-sounds" className={activeTab === 'sounds' ? 'block' : 'hidden md:block'}>
         <div className="mb-4 border-b border-white/[0.06] pb-3">
           <h2 className="text-[17px] font-extrabold tracking-[-0.015em] text-ink">Sound Effects</h2>
           <p className="mt-0.5 text-[12.5px] text-ink-muted">
@@ -614,7 +657,7 @@ export function ThemeCustomizer({ prefs, onUpdate }: ThemeCustomizerProps) {
                 key={pack.id}
                 className={`flex flex-col rounded-[12px] border p-4 transition-colors ${
                   active
-                    ? 'border-[#27c6bb] bg-[#1d3533] ring-1 ring-[#27c6bb]/40'
+                    ? 'border-[#7fbf45] bg-[#252d20] ring-1 ring-[#7fbf45]/40'
                     : 'border-white/8 bg-[#262421] hover:border-white/18'
                 }`}
               >
@@ -633,18 +676,18 @@ export function ThemeCustomizer({ prefs, onUpdate }: ThemeCustomizerProps) {
                         <VolumeX size={15} className="shrink-0 text-ink-dim" />
                       ) : packPlaying ? (
                         <span className="inline-flex h-3.5 shrink-0 items-end gap-[2px]" aria-hidden="true">
-                          <span className="pb-eq-bar h-full w-[2.5px] rounded-full bg-[#27c6bb]" />
-                          <span className="pb-eq-bar h-full w-[2.5px] rounded-full bg-[#27c6bb] [animation-delay:150ms]" />
-                          <span className="pb-eq-bar h-full w-[2.5px] rounded-full bg-[#27c6bb] [animation-delay:300ms]" />
+                          <span className="pb-eq-bar h-full w-[2.5px] rounded-full bg-[#7fbf45]" />
+                          <span className="pb-eq-bar h-full w-[2.5px] rounded-full bg-[#7fbf45] [animation-delay:150ms]" />
+                          <span className="pb-eq-bar h-full w-[2.5px] rounded-full bg-[#7fbf45] [animation-delay:300ms]" />
                         </span>
                       ) : (
-                        <Volume2 size={15} className={`shrink-0 ${active ? 'text-[#27c6bb]' : 'text-ink-dim'}`} />
+                        <Volume2 size={15} className={`shrink-0 ${active ? 'text-[#7fbf45]' : 'text-ink-dim'}`} />
                       )}
                       <span className="truncate">{pack.name}</span>
                     </span>
                     <div className="flex shrink-0 items-center gap-1.5">
                       <span
-                        className={`rounded-[5px] px-1.5 py-[2px] font-mono text-[9.5px] font-bold uppercase tracking-[0.04em] ${
+                        className={`rounded-[5px] px-1.5 py-[2px] font-mono text-[11px] font-bold uppercase tracking-[0.04em] ${
                           pack.id === 'classic' || pack.id === 'piano'
                             ? 'bg-[#2a3821] text-[#a9d874]'
                             : 'bg-white/[0.06] text-ink-dim'
@@ -655,7 +698,7 @@ export function ThemeCustomizer({ prefs, onUpdate }: ThemeCustomizerProps) {
                           : 'Silent'}
                       </span>
                       {active && (
-                        <span className="pb-badge-pop flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#27c6bb] text-[#141311]">
+                        <span className="pb-badge-pop flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#7fbf45] text-[#141311]">
                           <Check size={12} strokeWidth={3} />
                         </span>
                       )}
@@ -675,7 +718,7 @@ export function ThemeCustomizer({ prefs, onUpdate }: ThemeCustomizerProps) {
                           type="button"
                           onClick={() => triggerSoundPreview(pack.id as SoundPackId, cue)}
                           className={`pb-btn-secondary pb-press inline-flex items-center gap-1.5 rounded-[7px] px-2.5 py-1.5 text-[11.5px] font-bold ${
-                            isThisCue ? '!border-[#27c6bb] !text-[#8df5ed]' : ''
+                            isThisCue ? '!border-[#7fbf45] !text-[#d9f0ba]' : ''
                           }`}
                         >
                           <Volume2 size={12} /> {cue}
@@ -685,8 +728,8 @@ export function ThemeCustomizer({ prefs, onUpdate }: ThemeCustomizerProps) {
                   </div>
                 )}
                 {pack.license && (
-                  <div className="mt-auto pt-3">
-                    <div className="border-t border-white/8 pt-2 text-[10.5px] font-medium text-ink-dim">
+                  <div className="mt-auto hidden pt-3 md:block">
+                    <div className="border-t border-white/8 pt-2 text-[11px] font-medium text-ink-dim">
                       {pack.license}
                     </div>
                   </div>
@@ -698,13 +741,31 @@ export function ThemeCustomizer({ prefs, onUpdate }: ThemeCustomizerProps) {
 
         {/* Custom Sound Pack Importer (stored locally in IndexedDB) */}
         <div className="pb-subcard mt-4 rounded-[12px] p-4 sm:p-5">
+          <button
+            type="button"
+            onClick={() => setCustomImportOpen((v) => !v)}
+            aria-expanded={customImportOpen}
+            className="flex min-h-[44px] w-full items-center justify-between gap-2 text-left md:hidden"
+          >
+            <div className="flex items-center gap-2">
+              <span className="text-[14px] font-extrabold text-ink">Import Custom Sound Pack</span>
+              <span className="rounded-[5px] bg-white/[0.07] px-1.5 py-[2px] font-mono text-[10.5px] font-bold uppercase tracking-[0.04em] text-ink-muted">
+                Local
+              </span>
+            </div>
+            <ChevronDown
+              size={16}
+              className={`shrink-0 text-ink-muted transition-transform ${customImportOpen ? 'rotate-180' : ''}`}
+            />
+          </button>
+          <div className={customImportOpen ? 'mt-3 block md:mt-0' : 'hidden md:block'}>
           <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
             <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="hidden flex-wrap items-center gap-2 md:flex">
                 <h3 className="text-[14.5px] font-extrabold text-ink">
                   Import Custom Sound Pack
                 </h3>
-                <span className="rounded-[5px] bg-white/[0.07] px-1.5 py-[2px] font-mono text-[9.5px] font-bold uppercase tracking-[0.04em] text-ink-muted">
+                <span className="rounded-[5px] bg-white/[0.07] px-1.5 py-[2px] font-mono text-[11px] font-bold uppercase tracking-[0.04em] text-ink-muted">
                   Local Only
                 </span>
               </div>
@@ -758,6 +819,7 @@ export function ThemeCustomizer({ prefs, onUpdate }: ThemeCustomizerProps) {
               </button>
             </div>
           </div>
+          </div>
 
           {importStatus.kind !== 'idle' && (
             <p
@@ -776,7 +838,7 @@ export function ThemeCustomizer({ prefs, onUpdate }: ThemeCustomizerProps) {
             <div
               className={`mt-3.5 rounded-[11px] border p-3.5 transition-colors ${
                 prefs.soundPackId === 'custom'
-                  ? 'border-[#27c6bb] bg-[#1d3533] ring-1 ring-[#27c6bb]/40'
+                  ? 'border-[#7fbf45] bg-[#252d20] ring-1 ring-[#7fbf45]/40'
                   : 'border-white/10 bg-[#262421]'
               }`}
             >
@@ -792,16 +854,16 @@ export function ThemeCustomizer({ prefs, onUpdate }: ThemeCustomizerProps) {
                 >
                   <Volume2
                     size={15}
-                    className={prefs.soundPackId === 'custom' ? 'text-[#27c6bb]' : 'text-ink-dim'}
+                    className={prefs.soundPackId === 'custom' ? 'text-[#7fbf45]' : 'text-ink-dim'}
                   />
                   <span className="truncate text-[14px] font-extrabold text-ink">
                     {customPack.name}
                   </span>
-                  <span className="shrink-0 rounded-[5px] bg-white/[0.08] px-1.5 py-[2px] font-mono text-[10px] font-bold text-ink-muted tabular-nums">
+                  <span className="shrink-0 rounded-[5px] bg-white/[0.08] px-1.5 py-[2px] font-mono text-[11px] font-bold text-ink-muted tabular-nums">
                     {Object.keys(customPack.cues).length}/{ALL_SOUND_KEYS.length} cues
                   </span>
                   {prefs.soundPackId === 'custom' && (
-                    <span className="pb-badge-pop flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#27c6bb] text-[#141311]">
+                    <span className="pb-badge-pop flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#7fbf45] text-[#141311]">
                       <Check size={12} strokeWidth={3} />
                     </span>
                   )}
@@ -815,7 +877,7 @@ export function ThemeCustomizer({ prefs, onUpdate }: ThemeCustomizerProps) {
                         type="button"
                         onClick={() => triggerSoundPreview('custom', cue)}
                         className={`pb-btn-secondary pb-press inline-flex items-center gap-1 rounded-[7px] px-2.5 py-1 text-[11.5px] font-bold ${
-                          isThisCue ? '!border-[#27c6bb] !text-[#8df5ed]' : ''
+                          isThisCue ? '!border-[#7fbf45] !text-[#d9f0ba]' : ''
                         }`}
                       >
                         <Volume2 size={12} /> {cue}

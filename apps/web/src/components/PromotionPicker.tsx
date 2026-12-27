@@ -67,13 +67,13 @@ export function PromotionPicker({
         role="dialog"
         aria-modal="true"
         aria-label="Choose promotion piece"
-        onPointerDown={onCancel}
+        onClick={onCancel}
         className="absolute inset-0 z-30 rounded-[7px] bg-black/28"
       >
         <div
-          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
           style={{
-            left: `${anchoredCol * 12.5}%`,
+            left: `clamp(6px, ${anchoredCol * 12.5}%, calc(87.5% - 6px))`,
             width: '12.5%',
             ...(isTopEdge ? { top: 0 } : { bottom: 0 }),
           }}
@@ -84,7 +84,7 @@ export function PromotionPicker({
               type="button"
               onClick={onCancel}
               aria-label="Cancel promotion"
-              className="flex h-7 w-full items-center justify-center bg-[#262421] text-ink-muted hover:bg-[#35322e] hover:text-ink"
+              className="flex min-h-[44px] w-full items-center justify-center bg-[#262421] text-ink-muted hover:bg-[#35322e] hover:text-ink md:h-7 md:min-h-0"
             >
               <CloseIcon size={14} />
             </button>
@@ -112,7 +112,7 @@ export function PromotionPicker({
               type="button"
               onClick={onCancel}
               aria-label="Cancel promotion"
-              className="flex h-7 w-full items-center justify-center bg-[#262421] text-ink-muted hover:bg-[#35322e] hover:text-ink"
+              className="flex min-h-[44px] w-full items-center justify-center bg-[#262421] text-ink-muted hover:bg-[#35322e] hover:text-ink md:h-7 md:min-h-0"
             >
               <CloseIcon size={14} />
             </button>
@@ -127,11 +127,11 @@ export function PromotionPicker({
       role="dialog"
       aria-modal="true"
       aria-label="Choose promotion piece"
-      onPointerDown={onCancel}
+      onClick={onCancel}
       className="pb-fade-in absolute inset-0 z-30 flex items-center justify-center rounded-[7px] bg-black/62 p-3 md:backdrop-blur-[2px]"
     >
       <div
-        onPointerDown={(e) => e.stopPropagation()}
+        onClick={(e) => e.stopPropagation()}
         className="pb-panel pb-promo-card w-full max-w-[330px] rounded-[12px] p-3"
       >
         <div className="mb-2.5 flex items-center justify-between gap-2 px-1">
@@ -142,7 +142,7 @@ export function PromotionPicker({
             type="button"
             onClick={onCancel}
             aria-label="Cancel promotion"
-            className="pb-btn-secondary flex h-6 w-6 items-center justify-center rounded-[6px] text-ink-muted hover:text-ink"
+            className="pb-btn-secondary relative flex h-6 w-6 items-center justify-center rounded-[6px] text-ink-muted before:absolute before:-inset-2.5 before:content-[''] hover:text-ink"
           >
             <CloseIcon size={15} />
           </button>
@@ -162,7 +162,7 @@ export function PromotionPicker({
                 draggable={false}
                 className="h-14 w-14 transition-transform duration-150 group-hover:scale-105"
               />
-              <span className="text-[10.5px] font-bold text-ink-muted group-hover:text-ink">
+              <span className="text-[11px] font-bold text-ink-muted group-hover:text-ink">
                 {choice.label}
               </span>
             </button>

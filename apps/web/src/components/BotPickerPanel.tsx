@@ -42,6 +42,8 @@ interface BotPickerPanelProps {
   onSelectTimeControl?: (preset: TimeControlPreset) => void;
   onOpenTimePicker: () => void;
   onStartMatch: () => void;
+  /** Sync assistMode label without bulk-overwriting individual assist toggles. */
+  onSyncAssistMode?: (mode: 'friendly' | 'challenge') => void;
   /** Desktop: granular game toggles shown inside the Options panel. */
   botChatEnabled?: boolean;
   onChangeBotChatEnabled?: (enabled: boolean) => void;
@@ -94,17 +96,9 @@ function ColorKingIcon({
     return (
       <span
         aria-hidden="true"
-        className="inline-flex h-full w-full items-center justify-center rounded-[7px] text-[15px] font-black leading-none"
-        style={{
-          background: 'linear-gradient(135deg, #f3f0e9 50%, #1c1b19 50%)',
-        }}
+        className="inline-flex h-full w-full items-center justify-center rounded-[7px] bg-[#3b3833] text-[15px] font-black leading-none text-ink"
       >
-        <span
-          className="text-[#1a1816]"
-          style={{ textShadow: '0 1px 0 rgba(255,255,255,0.85), 0 -1px 0 rgba(255,255,255,0.65)' }}
-        >
-          ?
-        </span>
+        ?
       </span>
     );
   }
@@ -151,16 +145,9 @@ function OptionToggle({
       </div>
       <span
         aria-hidden="true"
-        className={`relative inline-flex h-[24px] w-[42px] shrink-0 items-center rounded-full p-0.5 transition-colors duration-[300ms] ease-[cubic-bezier(0.16,1,0.3,1)] ${
-          checked ? 'bg-[#81b64c]' : 'bg-[#45423d]'
-        }`}
-      >
-        <span
-          className={`pb-toggle-knob h-[20px] w-[20px] rounded-full bg-white shadow-sm ${
-            checked ? 'translate-x-[18px]' : 'translate-x-0'
-          }`}
-        />
-      </span>
+        data-checked={checked}
+        className="pb-toggle shrink-0"
+      />
     </button>
   );
 }
@@ -174,6 +161,7 @@ export function BotPickerPanel({
   onChangePlayAs,
   assistMode,
   onChangeAssistMode,
+  onSyncAssistMode,
   botStats,
   timeControl,
   onSelectTimeControl,
@@ -199,6 +187,7 @@ export function BotPickerPanel({
   const [activeTier, setActiveTier] = useState<BotTierId>(selectedBot.tier);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [optionsOpen, setOptionsOpen] = useState(false);
+  const [mobileAdvancedOpen, setMobileAdvancedOpen] = useState(false);
   const [setupMode, setSetupMode] = useState(!hasPausedGame);
   const [positionMode, setPositionMode] = useState<'standard' | 'custom'>(
     customFen.trim() ? 'custom' : 'standard'
@@ -278,7 +267,7 @@ export function BotPickerPanel({
                 type="button"
                 onClick={() => onChangePlayMode(item.id)}
                 aria-pressed={playMode === item.id}
-                className={`h-8 rounded-[7px] px-1.5 text-[11.5px] font-bold transition-colors ${
+                className={`min-h-[44px] rounded-[7px] px-1.5 text-[11.5px] font-bold transition-colors ${
                   playMode === item.id ? 'bg-[#3b3833] text-ink' : 'text-ink-muted active:bg-white/[0.04]'
                 }`}
               >
@@ -289,7 +278,7 @@ export function BotPickerPanel({
           <span
             title={`${totalSummary.beaten}/${totalSummary.total} bots beaten`}
             aria-label={`${totalSummary.earned} of ${totalSummary.max} bot stars earned, ${totalSummary.beaten} of ${totalSummary.total} bots beaten`}
-            className="inline-flex h-8 shrink-0 items-center gap-1 rounded-[9px] bg-[#1e1d1a] px-2.5 font-mono text-[11px] font-bold tabular-nums text-[#f2c230]"
+            className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-[9px] bg-[#1e1d1a] px-2.5 font-mono text-[11px] font-bold tabular-nums text-[#f2c230]"
           >
             <StarGlyphIcon size={13} />
             <span>
@@ -314,7 +303,7 @@ export function BotPickerPanel({
                   aria-controls={`bot-tier-panel-${tier.id}`}
                   aria-label={`${tier.label} (${summary.earned}/${summary.max} stars, ELO ${tier.eloRange})`}
                   onClick={() => setActiveTier(tier.id)}
-                  className={`flex h-9 items-center justify-center rounded-[8px] px-1 text-[11px] font-extrabold leading-none transition-colors ${
+                  className={`flex min-h-[44px] items-center justify-center rounded-[8px] px-1 text-[11px] font-extrabold leading-none transition-colors ${
                     active
                       ? 'bg-[#3b3833] text-ink'
                       : 'text-ink-muted active:bg-white/[0.04] hover:text-ink'
@@ -376,7 +365,7 @@ export function BotPickerPanel({
                   >
                     {bot.name}
                   </span>
-                  <span className="font-mono text-[9.5px] font-semibold leading-tight tabular-nums text-ink-dim">
+                  <span className="font-mono text-[11px] font-semibold leading-tight tabular-nums text-ink-dim">
                     {bot.rating}
                   </span>
                 </button>
@@ -385,10 +374,10 @@ export function BotPickerPanel({
           </div>
         </div>
 
-        {/* Compact pinned footer: selected-bot summary (+ expandable bio/banter), options, Play */}
-        <div className="shrink-0 space-y-2 border-t border-white/8 bg-[#22211f] px-3 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
+        {/* Compact pinned footer: selected-bot summary (+ expandable bio/banter), options, Play / Resume */}
+        <div className="shrink-0 space-y-1.5 border-t border-white/8 bg-[#22211f] px-3 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
           {detailsOpen && (
-            <div className="space-y-2 rounded-[10px] border border-white/8 bg-[#282624] p-2.5">
+            <div className="space-y-1.5 rounded-[10px] border border-white/8 bg-[#282624] p-2">
               <p className="text-[12px] leading-snug text-ink-muted">{selectedBot.bio}</p>
               <div className="rounded-[8px] bg-[#f4f2ee] px-2.5 py-1.5 text-[11.5px] font-semibold leading-snug text-[#24221f]">
                 {selectedBot.banter.greeting[0]}
@@ -406,11 +395,11 @@ export function BotPickerPanel({
           )}
 
           {/* Selected bot compact strip */}
-          <div className="flex items-center gap-2.5 rounded-[10px] border border-white/8 bg-[#2b2926] px-2.5 py-1.5">
+          <div className="flex items-center gap-2 rounded-[10px] border border-white/8 bg-[#2b2926] px-2 py-1">
             <div className="relative shrink-0">
               <BotAvatar
                 bot={selectedBot}
-                size={40}
+                size={36}
                 className="rounded-[8px] border-2 border-[#81b64c]"
               />
               {selectedRecord?.beatenChallenge && (
@@ -424,18 +413,18 @@ export function BotPickerPanel({
             </div>
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-[14px] font-extrabold leading-tight text-ink">{selectedBot.name}</span>
-                <span className="rounded-[4px] bg-white/[0.08] px-1.5 py-[1px] font-mono text-[10px] font-bold tabular-nums text-ink-muted">
+                <span className="text-[13.5px] font-extrabold leading-tight text-ink">{selectedBot.name}</span>
+                <span className="rounded-[4px] bg-white/[0.08] px-1.5 py-[1px] font-mono text-[11px] font-bold tabular-nums text-ink-muted">
                   {selectedBot.rating}
                 </span>
-                <span className="rounded-[4px] bg-[#2e3528] px-1.5 py-[1px] text-[10px] font-bold text-[#a9d874]">
+                <span className="rounded-[4px] bg-[#2e3528] px-1.5 py-[1px] text-[11px] font-bold text-[#a9d874]">
                   {STYLE_LABELS[selectedBot.style]}
                 </span>
               </div>
-              <div className="mt-1 flex items-center gap-2">
+              <div className="mt-0.5 flex items-center gap-1.5">
                 <BotStars
                   stars={selectedStars}
-                  size={11}
+                  size={10}
                   variant={selectedRecord?.beatenChallenge ? 'crown' : 'star'}
                 />
                 <span className="truncate text-[11px] font-medium text-ink-muted">
@@ -449,7 +438,7 @@ export function BotPickerPanel({
               aria-expanded={detailsOpen}
               aria-label={detailsOpen ? `Hide ${selectedBot.name} details` : `About ${selectedBot.name}`}
               title={`About ${selectedBot.name}`}
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[8px] text-ink-muted active:bg-white/[0.06]"
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[8px] text-ink-muted active:bg-white/[0.06]"
             >
               <ChevronDown
                 size={18}
@@ -459,92 +448,225 @@ export function BotPickerPanel({
             </button>
           </div>
 
-          {/* Time control + Assist mode on one compact row */}
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={onOpenTimePicker}
-              aria-label={`Time control: ${timeControl.label} (${timeControl.category}). Tap to change`}
-              className="flex h-9 w-[122px] shrink-0 items-center justify-between gap-1.5 rounded-[9px] border border-white/10 bg-[#2e2c29] px-2.5 text-ink active:bg-[#383531]"
-            >
-              <span className="inline-flex min-w-0 items-center gap-1.5">
-                <TimeControlIcon
-                  category={timeControl.category}
-                  unlimited={timeControl.unlimited}
-                  size={18}
-                  className="shrink-0"
-                />
-                <span className="truncate text-[12px] font-extrabold tracking-[-0.01em]">
-                  {timeControl.label}
-                </span>
-              </span>
-              <ChevronDown size={14} className="shrink-0 text-ink-muted" aria-hidden="true" />
-            </button>
-
-            <div
-              role="group"
-              aria-label="Assist mode"
-              className="grid h-9 flex-1 grid-cols-2 gap-1 rounded-[9px] bg-[#191816] p-0.5"
-            >
+          {isLandingPaused ? (
+            <div className="space-y-1.5 pt-0.5">
               <button
                 type="button"
-                onClick={() => onChangeAssistMode('friendly')}
-                aria-pressed={assistMode === 'friendly'}
-                title="Friendly mode: eval bar and hints enabled"
-                className={`rounded-[7px] px-2 text-[12px] font-bold transition-colors ${
-                  assistMode === 'friendly' ? 'bg-[#3b3833] text-ink' : 'text-ink-muted'
-                }`}
+                onClick={() => onContinueGame?.()}
+                className="pb-btn-primary inline-flex h-[46px] w-full items-center justify-center gap-2 rounded-[11px] px-4 text-[15.5px] font-extrabold tracking-[-0.01em]"
               >
-                Friendly
+                <PlayGlyphIcon size={20} className="shrink-0" />
+                <span className="truncate">Continue{pausedBotName ? ` vs ${pausedBotName}` : ''}</span>
               </button>
               <button
                 type="button"
-                onClick={() => onChangeAssistMode('challenge')}
-                aria-pressed={assistMode === 'challenge'}
-                title="Challenge mode: no eval or hints"
-                className={`rounded-[7px] px-2 text-[12px] font-bold transition-colors ${
-                  assistMode === 'challenge' ? 'bg-[#3b3833] text-ink' : 'text-ink-muted'
-                }`}
+                onClick={() => {
+                  onDiscardPausedGame?.();
+                  setSetupMode(true);
+                }}
+                className="flex min-h-[44px] w-full items-center justify-center rounded-[10px] bg-[#363430] px-4 text-[14px] font-extrabold text-ink active:bg-[#2f2d29]"
               >
-                Challenge
+                New Game
               </button>
             </div>
-          </div>
-
-          {/* Play as color — roomy full-width segmented row */}
-          <div
-            role="group"
-            aria-label="Play as color"
-            className="grid h-9 grid-cols-3 gap-1 rounded-[9px] bg-[#191816] p-0.5"
-          >
-            {(['white', 'random', 'black'] as const).map((choice) => {
-              const active = playAs === choice;
-              const label = choice === 'white' ? 'White' : choice === 'random' ? 'Random' : 'Black';
-              return (
+          ) : (
+            <>
+              {/* Time control + Assist mode on one compact row */}
+              <div className="flex items-center gap-1.5">
                 <button
-                  key={choice}
                   type="button"
-                  onClick={() => onChangePlayAs(choice)}
-                  aria-pressed={active}
-                  className={`rounded-[7px] px-2 text-[12px] font-bold transition-colors ${
-                    active ? 'bg-[#3b3833] text-ink' : 'text-ink-muted'
+                  onClick={onOpenTimePicker}
+                  aria-label={`Time control: ${timeControl.label} (${timeControl.category}). Tap to change`}
+                  className="flex min-h-[44px] w-[122px] shrink-0 items-center justify-between gap-1.5 rounded-[9px] border border-white/10 bg-[#2e2c29] px-2.5 text-ink active:bg-[#383531]"
+                >
+                  <span className="inline-flex min-w-0 items-center gap-1.5">
+                    <TimeControlIcon
+                      category={timeControl.category}
+                      unlimited={timeControl.unlimited}
+                      size={17}
+                      className="shrink-0"
+                    />
+                    <span className="truncate text-[12px] font-extrabold tracking-[-0.01em]">
+                      {timeControl.label}
+                    </span>
+                  </span>
+                  <ChevronDown size={14} className="shrink-0 text-ink-muted" aria-hidden="true" />
+                </button>
+
+                <div
+                  role="group"
+                  aria-label="Assist mode"
+                  className="grid min-h-[44px] flex-1 grid-cols-2 gap-1 rounded-[9px] bg-[#191816] p-0.5"
+                >
+                  <button
+                    type="button"
+                    onClick={() => onChangeAssistMode('friendly')}
+                    aria-pressed={assistMode === 'friendly'}
+                    title="Friendly mode: eval bar, hints, and undo enabled"
+                    className={`rounded-[7px] px-2 text-[12px] font-bold transition-colors ${
+                      assistMode === 'friendly' ? 'bg-[#3b3833] text-ink' : 'text-ink-muted'
+                    }`}
+                  >
+                    Friendly
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onChangeAssistMode('challenge')}
+                    aria-pressed={assistMode === 'challenge'}
+                    title="Challenge mode: no eval, hints, or undo"
+                    className={`rounded-[7px] px-2 text-[12px] font-bold transition-colors ${
+                      assistMode === 'challenge' ? 'bg-[#3b3833] text-ink' : 'text-ink-muted'
+                    }`}
+                  >
+                    Challenge
+                  </button>
+                </div>
+              </div>
+
+              {/* Play as color + collapsible Assist & Custom FEN disclosure */}
+              <div className="flex items-center gap-1.5">
+                <div
+                  role="group"
+                  aria-label="Play as color"
+                  className="grid min-h-[44px] flex-1 grid-cols-3 gap-0.5 rounded-[9px] bg-[#191816] p-0.5"
+                >
+                  {(['white', 'random', 'black'] as const).map((choice) => {
+                    const active = playAs === choice;
+                    const label = choice === 'white' ? 'White' : choice === 'random' ? 'Random' : 'Black';
+                    return (
+                      <button
+                        key={choice}
+                        type="button"
+                        onClick={() => onChangePlayAs(choice)}
+                        aria-pressed={active}
+                        className={`rounded-[7px] px-1.5 text-[11.5px] font-bold transition-colors ${
+                          active ? 'bg-[#3b3833] text-ink' : 'text-ink-muted'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setMobileAdvancedOpen((v) => !v)}
+                  aria-expanded={mobileAdvancedOpen}
+                  aria-controls="mobile-bot-advanced"
+                  className={`flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-[9px] border px-2.5 text-[11.5px] font-bold transition-colors ${
+                    mobileAdvancedOpen || (positionMode === 'custom' && !!fenDraft.trim())
+                      ? 'border-[#81b64c]/60 bg-[#2d3426] text-ink'
+                      : 'border-white/10 bg-[#2e2c29] text-ink-muted active:bg-[#383531]'
                   }`}
                 >
-                  {label}
+                  <SlidersHorizontal size={14} aria-hidden="true" />
+                  <span>Assist &amp; FEN</span>
                 </button>
-              );
-            })}
-          </div>
+              </div>
 
-          {/* Full-width Play CTA */}
-          <button
-            type="button"
-            onClick={onStartMatch}
-            className="pb-btn-primary inline-flex h-[46px] w-full items-center justify-center gap-2 rounded-[11px] px-4 text-[15.5px] font-extrabold tracking-[-0.01em]"
-          >
-            <PlayGlyphIcon size={20} className="shrink-0" />
-            <span className="truncate">Play {selectedBot.name}</span>
-          </button>
+              {mobileAdvancedOpen && (
+                <div
+                  id="mobile-bot-advanced"
+                  className="pb-scroll max-h-[28dvh] space-y-2 overflow-y-auto rounded-[10px] border border-white/8 bg-[#282624] p-2.5"
+                >
+                  <div className="space-y-0.5">
+                    <OptionToggle
+                      label="Bot Chat"
+                      checked={botChatEnabled}
+                      onChange={(next) => onChangeBotChatEnabled?.(next)}
+                    />
+                    <OptionToggle
+                      label="Evaluation Bar"
+                      checked={showEvalBar}
+                      onChange={(next) => {
+                        onChangeShowEvalBar?.(next);
+                        (onSyncAssistMode ?? onChangeAssistMode)(!next && !allowHints && !allowUndo ? 'challenge' : 'friendly');
+                      }}
+                    />
+                    <OptionToggle
+                      label="Allow Hints"
+                      checked={allowHints}
+                      onChange={(next) => {
+                        onChangeAllowHints?.(next);
+                        (onSyncAssistMode ?? onChangeAssistMode)(!showEvalBar && !next && !allowUndo ? 'challenge' : 'friendly');
+                      }}
+                    />
+                    <OptionToggle
+                      label="Allow Undo"
+                      checked={allowUndo}
+                      onChange={(next) => {
+                        onChangeAllowUndo?.(next);
+                        (onSyncAssistMode ?? onChangeAssistMode)(!showEvalBar && !allowHints && !next ? 'challenge' : 'friendly');
+                      }}
+                    />
+                  </div>
+                  <div className="space-y-1.5 border-t border-white/8 pt-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <label htmlFor="mobile-bot-custom-fen" className="text-[11px] font-bold text-ink-muted">
+                        Custom Starting FEN
+                      </label>
+                      {fenDraft.trim() && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPositionMode('standard');
+                            setFenDraft('');
+                            onChangeCustomFen?.('');
+                          }}
+                          className="text-[11px] font-bold text-[#a9d874]"
+                        >
+                          Reset
+                        </button>
+                      )}
+                    </div>
+                    <input
+                      id="mobile-bot-custom-fen"
+                      type="text"
+                      value={fenDraft}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setFenDraft(val);
+                        if (!val.trim()) {
+                          setPositionMode('standard');
+                          onChangeCustomFen?.('');
+                          return;
+                        }
+                        setPositionMode('custom');
+                        try {
+                          parseFenGame(val.trim());
+                          onChangeCustomFen?.(val.trim());
+                        } catch {
+                          // wait until valid before updating live board preview
+                        }
+                      }}
+                      placeholder="Paste FEN (optional)"
+                      className="w-full rounded-[7px] border border-white/10 bg-[#1e1d1a] px-2.5 py-2 font-mono text-[16px] text-ink placeholder:text-ink-dim focus:border-[#81b64c] focus:outline-none"
+                    />
+                    {fenDraft.trim() && (
+                      <p
+                        className={`text-[11px] font-semibold ${
+                          fenValidation.valid ? 'text-[#a9d874]' : 'text-[#e07975]'
+                        }`}
+                      >
+                        {fenValidation.valid ? 'Valid position ready to play' : fenValidation.error}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* Full-width Play CTA */}
+              <button
+                type="button"
+                onClick={onStartMatch}
+                disabled={positionMode === 'custom' && !!fenDraft.trim() && !fenValidation.valid}
+                className="pb-btn-primary inline-flex h-[46px] w-full items-center justify-center gap-2 rounded-[11px] px-4 text-[15.5px] font-extrabold tracking-[-0.01em] disabled:opacity-45"
+              >
+                <PlayGlyphIcon size={20} className="shrink-0" />
+                <span className="truncate">Play {selectedBot.name}</span>
+              </button>
+            </>
+          )}
         </div>
       </div>
     );
@@ -573,7 +695,7 @@ export function BotPickerPanel({
           />
           <span className="truncate">Options</span>
           <span
-            className={`ml-0.5 truncate rounded-[5px] bg-white/[0.07] px-1.5 py-0.5 font-mono text-[10.5px] font-semibold text-ink-muted transition-[opacity,scale] duration-[280ms] ease-[cubic-bezier(0.16,1,0.3,1)] ${
+            className={`ml-0.5 truncate rounded-[5px] bg-white/[0.07] px-1.5 py-0.5 font-mono text-[11px] font-semibold text-ink-muted transition-[opacity,scale] duration-[280ms] ease-[cubic-bezier(0.16,1,0.3,1)] ${
               optionsOpen ? 'pointer-events-none scale-95 opacity-0' : 'scale-100 opacity-100'
             }`}
           >
@@ -678,7 +800,7 @@ export function BotPickerPanel({
                   {selectedBot.tagline}
                 </p>
                 <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                  <span className="rounded-[5px] bg-[#2e3528] px-1.5 py-0.5 text-[10.5px] font-bold text-[#a9d874]">
+                  <span className="rounded-[5px] bg-[#2e3528] px-1.5 py-0.5 text-[11px] font-bold text-[#a9d874]">
                     {STYLE_LABELS[selectedBot.style]}
                   </span>
                   <BotStars
@@ -709,7 +831,7 @@ export function BotPickerPanel({
             </div>
             <div className="flex shrink-0 items-center gap-1.5">
               {selectedTotalGames > 0 && selectedRecord ? (
-                <span className="inline-flex items-center gap-1 rounded-[5px] bg-[#1e1d1a] px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums text-ink-muted">
+                <span className="inline-flex items-center gap-1 rounded-[5px] bg-[#1e1d1a] px-1.5 py-0.5 font-mono text-[11px] font-bold tabular-nums text-ink-muted">
                   <span className="text-[#a9d874]">{selectedRecord.wins}W</span>
                   <span>{selectedRecord.draws}D</span>
                   <span className="text-[#e07975]">{selectedRecord.losses}L</span>
@@ -717,7 +839,7 @@ export function BotPickerPanel({
               ) : (
                 <span
                   title={`${totalSummary.beaten}/${totalSummary.total} bots beaten`}
-                  className="inline-flex items-center gap-1 rounded-[5px] bg-[#1e1d1a] px-1.5 py-0.5 font-mono text-[10.5px] font-bold tabular-nums text-[#f2c230]"
+                  className="inline-flex items-center gap-1 rounded-[5px] bg-[#1e1d1a] px-1.5 py-0.5 font-mono text-[11px] font-bold tabular-nums text-[#f2c230]"
                 >
                   <StarGlyphIcon size={11} />
                   <span>
@@ -795,7 +917,7 @@ export function BotPickerPanel({
                   </span>
                   <span className="flex shrink-0 items-center gap-2">
                     {summary.earned > 0 && (
-                      <span className="inline-flex items-center gap-0.5 font-mono text-[10.5px] font-bold tabular-nums text-[#f2c230]">
+                      <span className="inline-flex items-center gap-0.5 font-mono text-[11px] font-bold tabular-nums text-[#f2c230]">
                         <StarGlyphIcon size={10} />
                         {summary.earned}/{summary.max}
                       </span>
@@ -1043,7 +1165,7 @@ export function BotPickerPanel({
                         }
                       }}
                       placeholder="rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
-                      className="w-full rounded-[7px] border border-white/10 bg-[#2a2825] px-2.5 py-2 font-mono text-[11.5px] text-ink placeholder:text-ink-dim/70 transition-colors focus:border-[#81b64c] focus:outline-none"
+                      className="w-full rounded-[7px] border border-white/10 bg-[#2a2825] px-2.5 py-2 font-mono text-[16px] text-ink placeholder:text-ink-dim transition-colors focus:border-[#81b64c] focus:outline-none sm:text-[11.5px]"
                     />
                     {fenDraft.trim() ? (
                       <p
