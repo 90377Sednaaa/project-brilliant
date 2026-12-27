@@ -21,6 +21,7 @@ import { BoardArrowOverlay, type CustomBoardArrow } from './BoardArrowOverlay';
 import { ClassificationBadge } from './ClassificationBadge';
 import {
   BRILLIANT_CALLOUT_HOLD_MS,
+  GREAT_CALLOUT_HOLD_MS,
   BrilliantMoveOverlay,
 } from './BrilliantMoveOverlay';
 import {
@@ -573,18 +574,23 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
   const settledMate = isMateSequence && effectiveMatePhase === 'settled';
   const effectiveCheckColor: Color | false = settledMate ? false : checkColor;
 
-  // Brilliant move sequence: matches the Checkmate / Winner two-stage morph
-  // (teal square wash + popping "!!" glyph + "Brilliant" pill -> corner medallion).
-  const isBrilliantBadge = badge?.classification === 'brilliant';
+  // Brilliant / Great move sequence: matches the Checkmate / Winner two-stage morph
+  // (flat square wash + popping "!!"/"!" glyph + callout pill -> corner medallion).
+  const calloutVariant: 'brilliant' | 'great' | null =
+    badge?.classification === 'brilliant'
+      ? 'brilliant'
+      : badge?.classification === 'great'
+        ? 'great'
+        : null;
   const collidesWithMateKing = Boolean(
     isMateSequence &&
       badge &&
       (badge.square === winBadge?.square || badge.square === lossBadge?.square)
   );
-  const isBrilliantSequence = Boolean(isBrilliantBadge && badge && !collidesWithMateKing);
+  const isBrilliantSequence = Boolean(calloutVariant && badge && !collidesWithMateKing);
   const brilliantPositionKey =
-    isBrilliantSequence && badge
-      ? `${fen.split(' ').slice(0, 4).join(' ')}:${badge.square}`
+    isBrilliantSequence && badge && calloutVariant
+      ? `${calloutVariant}:${fen.split(' ').slice(0, 4).join(' ')}:${badge.square}`
       : '';
   const brilliantPlayedRef = useRef<Set<string>>(new Set());
   const [brilliantSequence, setBrilliantSequence] = useState<{
@@ -614,24 +620,25 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
       return;
     }
 
+    const holdMs = calloutVariant === 'great' ? GREAT_CALLOUT_HOLD_MS : BRILLIANT_CALLOUT_HOLD_MS;
     setBrilliantSequence({ key: brilliantPositionKey, phase: 'intro', showPill: true });
     const holdTimer = window.setTimeout(() => {
       brilliantPlayedRef.current.add(brilliantPositionKey);
       setBrilliantSequence((prev) =>
         prev.key === brilliantPositionKey ? { ...prev, phase: 'settled', showPill: true } : prev
       );
-    }, BRILLIANT_CALLOUT_HOLD_MS);
+    }, holdMs);
     const removePillTimer = window.setTimeout(() => {
       setBrilliantSequence((prev) =>
         prev.key === brilliantPositionKey ? { ...prev, showPill: false } : prev
       );
-    }, BRILLIANT_CALLOUT_HOLD_MS + 380);
+    }, holdMs + 380);
 
     return () => {
       window.clearTimeout(holdTimer);
       window.clearTimeout(removePillTimer);
     };
-  }, [brilliantPositionKey, isBrilliantSequence, reducedMotion]);
+  }, [brilliantPositionKey, calloutVariant, isBrilliantSequence, reducedMotion]);
 
   const effectiveBrilliantPhase: 'intro' | 'settled' = !isBrilliantSequence
     ? 'settled'
@@ -1132,9 +1139,10 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
           )}
 
           {badge && badgePos && (
-            isBrilliantSequence ? (
+            isBrilliantSequence && calloutVariant ? (
               <BrilliantMoveOverlay
-                key={`brilliant-${brilliantPositionKey}`}
+                key={`callout-${brilliantPositionKey}`}
+                variant={calloutVariant}
                 square={badge.square}
                 orientation={orientation}
                 phase={effectiveBrilliantPhase}

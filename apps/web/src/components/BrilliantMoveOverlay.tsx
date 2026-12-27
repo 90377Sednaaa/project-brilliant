@@ -11,10 +11,25 @@ import {
 
 /** Stage 1 hold duration (ms) for the "Brilliant" board callout. */
 export const BRILLIANT_CALLOUT_HOLD_MS = 1150;
-/** Duration (ms) for the !! glyph to glide from square center into the corner badge. */
+/** Stage 1 hold duration (ms) for the "Great" board callout (slightly brisker than Brilliant). */
+export const GREAT_CALLOUT_HOLD_MS = 920;
+/** Duration (ms) for the glyph to glide from square center into the corner badge. */
 export const BRILLIANT_MORPH_MS = CHECKMATE_MORPH_MS;
 
-const BRILLIANT_BG = '#1BACA6';
+const VARIANT_CONFIG = {
+  brilliant: {
+    bg: '#1BACA6',
+    pillColor: '#13948f',
+    label: 'Brilliant',
+    halfWidthSquares: 0.7,
+  },
+  great: {
+    bg: '#5C8BB0',
+    pillColor: '#467397',
+    label: 'Great',
+    halfWidthSquares: 0.58,
+  },
+} as const;
 
 /**
  * Exact white "!!" glyph from public/badges/brilliant.svg on the same
@@ -31,7 +46,21 @@ function BrilliantGlyphGroup() {
   );
 }
 
+/**
+ * Exact white "!" glyph from public/badges/great.svg on the same
+ * `-4 -4 108 108` viewBox so it never clips and never shifts during the morph.
+ */
+function GreatGlyphGroup() {
+  return (
+    <g transform="translate(17 17) scale(2.75)">
+      <rect x="9.9" y="4.2" width="4.2" height="10.4" rx="1.4" fill="#FFFFFF" />
+      <rect x="9.9" y="16.2" width="4.2" height="3.7" rx="1.4" fill="#FFFFFF" />
+    </g>
+  );
+}
+
 interface BrilliantMoveOverlayProps {
+  variant?: 'brilliant' | 'great';
   square: string;
   orientation: Color;
   phase: 'intro' | 'settled';
@@ -42,14 +71,16 @@ interface BrilliantMoveOverlayProps {
 }
 
 /**
- * Two-stage brilliant move board animation matching MateResultOverlay:
- * 1. 'intro': flat teal (#1BACA6) tile wash + popping white "!!" glyph centered
- *    on the destination square, with a floating "Brilliant" callout pill above.
+ * Two-stage brilliant / great move board animation matching MateResultOverlay:
+ * 1. 'intro': flat tile wash (#1BACA6 for Brilliant, #5C8BB0 for Great) + popping
+ *    white "!!" / "!" glyph centered on the destination square, with a floating
+ *    callout pill above.
  * 2. 'settled': the glyph glides into the top-right square corner inside its
- *    circular teal medallion as the tile wash fades out, rendered as pure inline
+ *    circular medallion as the tile wash fades out, rendered as pure inline
  *    vector <svg> with no persistent CSS transform or filter.
  */
 export const BrilliantMoveOverlay = React.memo(function BrilliantMoveOverlay({
+  variant = 'brilliant',
   square,
   orientation,
   phase,
@@ -61,6 +92,7 @@ export const BrilliantMoveOverlay = React.memo(function BrilliantMoveOverlay({
   const cr = squareColRow(square, orientation);
   if (!cr) return null;
 
+  const cfg = VARIANT_CONFIG[variant];
   const isIntro = phase === 'intro';
   const sq = squarePx > 0 ? squarePx : 80;
   const corner = cornerCenterPx(cr.col, cr.row, sq);
@@ -73,27 +105,29 @@ export const BrilliantMoveOverlay = React.memo(function BrilliantMoveOverlay({
 
   return (
     <>
-      {/* Flat teal tile wash on the brilliant move's square (fades out in settled stage) */}
+      {/* Flat tile wash on the destination square (fades out in settled stage) */}
       <div
         aria-hidden="true"
-        data-brilliant-wash="true"
+        data-brilliant-wash={variant === 'brilliant' ? 'true' : undefined}
+        data-great-wash={variant === 'great' ? 'true' : undefined}
         className="pb-mate-wash pointer-events-none absolute z-[3]"
         style={{
           left: `${cr.col * 12.5}%`,
           top: `${cr.row * 12.5}%`,
           width: '12.5%',
           height: '12.5%',
-          backgroundColor: BRILLIANT_BG,
+          backgroundColor: cfg.bg,
           backgroundImage: 'none',
           opacity: isIntro ? 1 : 0,
           transition: reducedMotion ? 'none' : 'opacity 460ms ease',
         }}
       />
 
-      {/* Morphing !! glyph -> corner circular medallion */}
+      {/* Morphing glyph -> corner circular medallion */}
       <div
         data-move-badge="true"
-        data-brilliant-badge="true"
+        data-brilliant-badge={variant === 'brilliant' ? 'true' : undefined}
+        data-great-badge={variant === 'great' ? 'true' : undefined}
         className="pb-mate-badge-morph pointer-events-none absolute z-20 leading-none"
         style={{
           left: Math.round(centerX - sizePx / 2),
@@ -107,34 +141,34 @@ export const BrilliantMoveOverlay = React.memo(function BrilliantMoveOverlay({
       >
         <div
           className={`h-full w-full ${isIntro && !reducedMotion ? 'pb-mate-icon-pop' : ''}`}
-          aria-label="Brilliant"
+          aria-label={cfg.label}
         >
           <svg viewBox="-4 -4 108 108" className="block h-full w-full" aria-hidden="true">
             <circle
               cx="50"
               cy="50"
               r="50"
-              fill={BRILLIANT_BG}
+              fill={cfg.bg}
               style={{
                 opacity: isIntro ? 0 : 1,
                 transition: reducedMotion ? 'none' : 'opacity 380ms ease 90ms',
               }}
             />
-            <BrilliantGlyphGroup />
+            {variant === 'great' ? <GreatGlyphGroup /> : <BrilliantGlyphGroup />}
           </svg>
         </div>
       </div>
 
       {pillMounted && (
         <CalloutPill
-          label="Brilliant"
-          color="#13948f"
+          label={cfg.label}
+          color={cfg.pillColor}
           square={square}
           orientation={orientation}
           squarePx={sq}
           exiting={!isIntro}
           delayMs={40}
-          halfWidthSquares={0.7}
+          halfWidthSquares={cfg.halfWidthSquares}
           fontScale={0.2}
         />
       )}
