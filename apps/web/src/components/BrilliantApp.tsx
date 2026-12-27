@@ -1,5 +1,6 @@
 'use client';
 
+import { Capacitor } from '@capacitor/core';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import {
@@ -536,11 +537,12 @@ export function BrilliantApp() {
     };
   }, []);
 
-  // Register the offline service worker in production builds only (skip dev so
-  // Turbopack's unhashed /_next/static/ chunks are never served stale from cache).
+  // Register the offline service worker on production WEB builds only.
+  // Skip in dev (avoid caching unhashed Turbopack chunks) and skip in Capacitor
+  // native apps (assets are already bundled locally on disk; SW adds IPC overhead).
   useEffect(() => {
     if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
-    if (process.env.NODE_ENV !== 'production') {
+    if (process.env.NODE_ENV !== 'production' || Capacitor.isNativePlatform()) {
       navigator.serviceWorker
         .getRegistrations()
         .then((regs) => Promise.all(regs.map((r) => r.unregister())))

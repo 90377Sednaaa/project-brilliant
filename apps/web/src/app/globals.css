@@ -420,8 +420,20 @@ body {
     0 0 0 1px rgba(255, 255, 255, 0.06);
 }
 
+@media (max-width: 767px) {
+  .pb-board-shell {
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.06);
+  }
+}
+
 .pb-board-wrap {
   isolation: isolate;
+  contain: layout style;
+}
+
+.pb-board-wrap cg-board piece {
+  will-change: transform;
+  backface-visibility: hidden;
 }
 
 .pb-board-wrap .cg-wrap {

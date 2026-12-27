@@ -128,9 +128,6 @@ interface ChessBoardStageProps {
   tabletopMirrored?: boolean;
 }
 
-/** Wait for the opponent's 170ms move animation to settle before playing a queued premove. */
-const PREMOVE_PLAY_DELAY_MS = 190;
-
 function hexWithAlpha(hex: string, alpha: number): string {
   const clean = hex.replace('#', '');
   const r = parseInt(clean.slice(0, 2), 16);
@@ -692,6 +689,10 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
     // A queued premove can only be played once it's the premovable side's turn and
     // legal destinations have synced. Wait out the opponent's move animation so
     // Chessground can animate the premove cleanly afterwards.
+    if (playTimerRef.current !== null) {
+      window.clearTimeout(playTimerRef.current);
+      playTimerRef.current = null;
+    }
     if (
       canPremove &&
       movableColor === turnColor &&
@@ -708,7 +709,8 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
         }
         current.playPremove();
       };
-      playTimerRef.current = window.setTimeout(tryPlay, PREMOVE_PLAY_DELAY_MS);
+      const playDelayMs = effectiveAnimMs > 0 ? effectiveAnimMs + 20 : 16;
+      playTimerRef.current = window.setTimeout(tryPlay, playDelayMs);
     }
   }, [
     fen,

@@ -838,7 +838,7 @@ export function PlayFriendWorkspace({
         onMove={(orig, dest) => executeMove(orig, dest)}
       />
       {pendingPromo && (
-        <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/50 backdrop-blur-[1px]">
+        <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/60 md:backdrop-blur-[1px]">
           <div className="flex gap-2 rounded-[12px] border border-white/15 bg-[#22211f] p-2.5 shadow-xl">
             {(['q', 'r', 'b', 'n'] as PromotionPiece[]).map((role) => (
               <button

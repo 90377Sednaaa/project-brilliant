@@ -1,5 +1,6 @@
 'use client';
 
+import { Capacitor } from '@capacitor/core';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BotTransport,
@@ -112,6 +113,7 @@ interface PendingPromotion {
   orig: string;
   dest: string;
   color: Color;
+  isPremove?: boolean;
 }
 
 interface PgnMeta {
@@ -1025,58 +1027,71 @@ export function LocalPlayWorkspace({
     const ply = snap.moves.length;
     let lastEvalProgressAt = 0;
 
-    void (async () => {
-      try {
-        if (!evalEngineRef.current) {
-          evalEngineRef.current = acquireStockfishWorker();
-        }
-        const res = await evalEngineRef.current.analyze({
-          fen: snap.fen,
-          depth: 14,
-          multiPv: 1,
-          signal: ctrl.signal,
-          onProgress: (line) => {
-            if (ctrl.signal.aborted || line.multipv !== 1) return;
-            // Skip ultra-shallow guesses and throttle bursts so the bar glides smoothly
-            // toward stable depth lines instead of darting on every UCI info line.
-            if (line.depth < 3 && line.score.type !== 'mate') return;
-            const now = performance.now();
-            if (now - lastEvalProgressAt < 120 && line.score.type !== 'mate') return;
-            lastEvalProgressAt = now;
-            setEvalScore(line.score);
-          },
-        });
-        if (ctrl.signal.aborted) return;
-        const top = res.lines[0];
-        if (top) {
-          setEvalScore(top.score);
-          prevEvalByPlyRef.current.set(ply, top.score);
-          // Detect dramatic eval swings for reactive banter in Friendly bot games.
-          if (isBotPlaying && ply > 0 && swungPlyRef.current !== ply) {
-            const prevScore = prevEvalByPlyRef.current.get(ply - 1);
-            const lastMove = snap.moves[ply - 1];
-            if (prevScore && lastMove) {
-              const sign = lastMove.color === 'white' ? 1 : -1;
-              const deltaForMover = (scoreToCpApprox(top.score) - scoreToCpApprox(prevScore)) * sign;
-              if (lastMove.color === botColor && deltaForMover <= -220) {
-                swungPlyRef.current = ply;
-                setBotMessage(pickBotBanter(selectedBot, 'blunder'));
-              } else if (lastMove.color === humanColor && deltaForMover >= 220) {
-                swungPlyRef.current = ply;
-                setBotMessage(pickBotBanter(selectedBot, 'brilliant'));
+    const compactOrNative = isMobile || Capacitor.isNativePlatform();
+    const evalDelayMs = compactOrNative ? 260 : 0;
+    const evalDepth = compactOrNative ? 10 : 14;
+    const evalNodes = compactOrNative ? 60_000 : undefined;
+    const progressThrottleMs = compactOrNative ? 200 : 120;
+
+    const timer = window.setTimeout(() => {
+      if (ctrl.signal.aborted) return;
+      void (async () => {
+        try {
+          if (!evalEngineRef.current) {
+            evalEngineRef.current = acquireStockfishWorker();
+          }
+          const res = await evalEngineRef.current.analyze({
+            fen: snap.fen,
+            depth: evalDepth,
+            nodes: evalNodes,
+            multiPv: 1,
+            signal: ctrl.signal,
+            onProgress: (line) => {
+              if (ctrl.signal.aborted || line.multipv !== 1) return;
+              // Skip ultra-shallow guesses and throttle bursts so the bar glides smoothly
+              // toward stable depth lines instead of darting on every UCI info line.
+              if (line.depth < 3 && line.score.type !== 'mate') return;
+              const now = performance.now();
+              if (now - lastEvalProgressAt < progressThrottleMs && line.score.type !== 'mate') return;
+              lastEvalProgressAt = now;
+              setEvalScore(line.score);
+            },
+          });
+          if (ctrl.signal.aborted) return;
+          const top = res.lines[0];
+          if (top) {
+            setEvalScore(top.score);
+            prevEvalByPlyRef.current.set(ply, top.score);
+            // Detect dramatic eval swings for reactive banter in Friendly bot games.
+            if (isBotPlaying && ply > 0 && swungPlyRef.current !== ply) {
+              const prevScore = prevEvalByPlyRef.current.get(ply - 1);
+              const lastMove = snap.moves[ply - 1];
+              if (prevScore && lastMove) {
+                const sign = lastMove.color === 'white' ? 1 : -1;
+                const deltaForMover = (scoreToCpApprox(top.score) - scoreToCpApprox(prevScore)) * sign;
+                if (lastMove.color === botColor && deltaForMover <= -220) {
+                  swungPlyRef.current = ply;
+                  setBotMessage(pickBotBanter(selectedBot, 'blunder'));
+                } else if (lastMove.color === humanColor && deltaForMover >= 220) {
+                  swungPlyRef.current = ply;
+                  setBotMessage(pickBotBanter(selectedBot, 'brilliant'));
+                }
               }
             }
           }
+          setEvalLoading(false);
+        } catch (err) {
+          if (ctrl.signal.aborted) return;
+          if (err instanceof Error && err.message.toLowerCase().includes('cancel')) return;
+          setEvalLoading(false);
         }
-        setEvalLoading(false);
-      } catch (err) {
-        if (ctrl.signal.aborted) return;
-        if (err instanceof Error && err.message.toLowerCase().includes('cancel')) return;
-        setEvalLoading(false);
-      }
-    })();
+      })();
+    }, evalDelayMs);
 
-    return () => ctrl.abort();
+    return () => {
+      window.clearTimeout(timer);
+      ctrl.abort();
+    };
   }, [showEvalBar, snap.fen, snap.status, snap.winner, snap.moves.length, isBotPlaying, botColor, humanColor, selectedBot]);
 
   const previewFen = isBotSelect
@@ -1253,7 +1268,7 @@ export function LocalPlayWorkspace({
 
     const promoColor = isPawnPromotionMove(currentSnap.fen, orig, dest);
     if (promoColor) {
-      setPendingPromotion({ orig, dest, color: promoColor });
+      setPendingPromotion({ orig, dest, color: promoColor, isPremove });
       return;
     }
     void submitBoardMove(orig, dest, undefined, isPremove);
@@ -1997,7 +2012,6 @@ export function LocalPlayWorkspace({
                 syncKey={boardSyncNonce}
                 tabletopMirrored={isTabletopActive}
               />
-              {premoveChip}
               {gameOverReopenChip}
               {gameOverOverlay}
               {pendingPromotion && (
@@ -2009,7 +2023,7 @@ export function LocalPlayWorkspace({
                   onPick={(piece) => {
                     const p = pendingPromotion;
                     setPendingPromotion(null);
-                    void submitBoardMove(p.orig, p.dest, piece);
+                    void submitBoardMove(p.orig, p.dest, piece, p.isPremove);
                   }}
                   onCancel={() => {
                     setPendingPromotion(null);
@@ -2391,7 +2405,7 @@ export function LocalPlayWorkspace({
               onPick={(piece) => {
                 const p = pendingPromotion;
                 setPendingPromotion(null);
-                void submitBoardMove(p.orig, p.dest, piece);
+                void submitBoardMove(p.orig, p.dest, piece, p.isPremove);
               }}
               onCancel={() => {
                 setPendingPromotion(null);
