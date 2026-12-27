@@ -29,7 +29,8 @@
     <a href="#-features">Features</a> ·
     <a href="#-architecture">Architecture</a> ·
     <a href="#-local-development">Quickstart</a> ·
-    <a href="#-deployment--cicd">CI/CD</a>
+    <a href="#-deployment--cicd">CI/CD</a> ·
+    <a href="CHANGELOG.md">Changelog</a>
   </p>
 
   <br />
@@ -173,7 +174,7 @@ npm run build # Builds chess-core, api, and static web export (apps/web/out/)
 ## ♜ Deployment & CI/CD
 
 - **Live Web App:** [project-brilliant-chess.web.app](https://project-brilliant-chess.web.app) (Firebase Hosting, static export).
-- **Android APK:** [GitHub Releases](https://github.com/90377Sednaaa/project-brilliant/releases/latest) (signed `arm64-v8a` builds).
+- **Android APK:** [GitHub Releases](https://github.com/90377Sednaaa/project-brilliant/releases/latest) (signed `arm64-v8a` builds) · [Changelog](CHANGELOG.md).
 - **Workflows:**
   - [`.github/workflows/ci-deploy.yml`](.github/workflows/ci-deploy.yml) — runs `npm test` + `npm run build` on push/PR to `main`, deploys to Firebase Hosting on push to `main` when `FIREBASE_SERVICE_ACCOUNT` is set.
   - [`.github/workflows/android-release.yml`](.github/workflows/android-release.yml) — builds and publishes the Android APK automatically on `v*` tags or manual dispatch.
