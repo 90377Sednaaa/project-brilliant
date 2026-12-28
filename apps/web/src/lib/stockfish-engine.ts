@@ -4,7 +4,6 @@ import {
   deriveForcedPositionEval,
   getBookPliesByFens,
   inspectPositionForReview,
-  needsMultiPvRefinement,
   normalizeFenPositionKey,
   parseUciInfoLine,
   wdlToWinProbability,
@@ -58,9 +57,11 @@ export function getRecommendedReviewWorkerCount(isMultiThreaded: boolean): numbe
   // Keep phones responsive during Game Review: avoid saturating big/little cores and RAM.
   if (compactViewport) {
     if (veryLowMemory || cores <= 4) return 1;
+    // Only high-end phones (8+ cores, 8 GB class memory) get a third worker.
+    if (cores >= 8 && typeof deviceMemory === 'number' && deviceMemory >= 6) return 3;
     return 2;
   }
-  const cap = lowMemory ? 2 : 4;
+  const cap = lowMemory ? 2 : cores >= 12 && typeof deviceMemory === 'number' && deviceMemory >= 8 ? 6 : 4;
   return Math.max(1, Math.min(cap, Math.max(2, Math.floor(cores * 0.75))));
 }
 
@@ -190,7 +191,7 @@ export class StockfishWasmEngine implements EngineAdapter {
           this.send('setoption name UCI_ShowWDL value true');
           if (this.isMultiThreaded) {
             const cores = typeof navigator !== 'undefined' ? navigator.hardwareConcurrency || 4 : 4;
-            const threads = Math.min(4, Math.max(2, Math.floor(cores / 2)));
+            const threads = Math.min(8, Math.max(2, Math.floor(cores / 2)));
             this.send(`setoption name Threads value ${threads}`);
           }
           this.send('isready');
@@ -422,6 +423,36 @@ export function releaseStockfishWorker(engine: StockfishWasmEngine | null | unde
   }
 }
 
+/* Warm pool for the single-threaded auxiliary Game Review workers. Reusing them
+   across reviews skips repeated WASM compilation / worker startup. */
+const AUX_ENGINE_POOL: StockfishWasmEngine[] = [];
+
+function getMaxWarmAuxEngines(): number {
+  if (typeof window === 'undefined') return 0;
+  return window.innerWidth < 768 ? 1 : 3;
+}
+
+function acquireAuxReviewWorker(): StockfishWasmEngine {
+  const reused = AUX_ENGINE_POOL.pop();
+  if (reused) return reused;
+  return new StockfishWasmEngine({ hashMb: 16, forceSingleThreaded: true });
+}
+
+function releaseAuxReviewWorker(engine: StockfishWasmEngine): void {
+  if (!engine.isInitialized()) {
+    engine.dispose();
+    return;
+  }
+  engine.park();
+  if (AUX_ENGINE_POOL.length >= getMaxWarmAuxEngines()) {
+    engine.dispose();
+    return;
+  }
+  if (!AUX_ENGINE_POOL.includes(engine)) {
+    AUX_ENGINE_POOL.push(engine);
+  }
+}
+
 interface ReviewTask {
   posKey: string;
   fen: string;
@@ -432,8 +463,9 @@ interface ReviewTask {
 /**
  * Evaluates every position in an ImportedGame client-side using Stockfish 19 Lite WASM
  * with instant fast-paths (cached start, terminal states, forced moves, book interior,
- * transposition deduplication), a parallel worker pool with reverse-ordered TT-warm chunks,
- * and a targeted MultiPV refinement pass for Brilliant/Great move detection.
+ * transposition deduplication), a parallel worker pool with reverse-ordered TT-warm chunks
+ * running MultiPV 2/3 at the preset depth in a single pass (providing the second-best line
+ * needed for Brilliant/Great detection without a slower second refinement pass).
  */
 export interface ReviewRemoteCacheOptions {
   enableCloudEval?: boolean;
@@ -559,13 +591,9 @@ export async function runClientGameReview(
   const totalPositions = game.moves.length + 1;
   const positionEvals: Array<EngineEvalResult | undefined> = new Array(totalPositions);
   const fens: string[] = new Array(totalPositions);
-  const posKeys: string[] = new Array(totalPositions);
   const forcedUciByPly = new Map<number, string>();
   const allGameFens = [game.initialFen, ...game.moves.map((m) => m.fenAfter)];
   const bookPlies = getBookPliesByFens(allGameFens);
-
-  const hasRefinementPass = preset.multiPv > 1;
-  const pass1Weight = hasRefinementPass ? 0.88 : 1.0;
 
   let completedPositions = 0;
   let maxProgressRatio = 0;
@@ -587,7 +615,6 @@ export async function runClientGameReview(
     const fen = i === 0 ? game.initialFen : prevMove!.fenAfter;
     const posKey = normalizeFenPositionKey(fen);
     fens[i] = fen;
-    posKeys[i] = posKey;
 
     // 1. Standard starting position uses a cached opening evaluation
     if (i === 0 && posKey === STANDARD_START_KEY) {
@@ -600,7 +627,7 @@ export async function runClientGameReview(
         currentPly: i,
         partialEval: startEval,
         phase: 'analyzing',
-        rawRatio: (completedPositions / Math.max(1, totalPositions)) * pass1Weight,
+        rawRatio: (completedPositions / Math.max(1, totalPositions)),
       });
       continue;
     }
@@ -622,7 +649,7 @@ export async function runClientGameReview(
         currentSan: prevMove.san,
         partialEval: terminalEval,
         phase: 'analyzing',
-        rawRatio: (completedPositions / Math.max(1, totalPositions)) * pass1Weight,
+        rawRatio: (completedPositions / Math.max(1, totalPositions)),
       });
       continue;
     }
@@ -646,7 +673,7 @@ export async function runClientGameReview(
         currentSan: prevMove?.san,
         partialEval: terminalEval,
         phase: 'analyzing',
-        rawRatio: (completedPositions / Math.max(1, totalPositions)) * pass1Weight,
+        rawRatio: (completedPositions / Math.max(1, totalPositions)),
       });
       continue;
     }
@@ -666,7 +693,7 @@ export async function runClientGameReview(
         currentSan: prevMove?.san,
         partialEval: drawEval,
         phase: 'analyzing',
-        rawRatio: (completedPositions / Math.max(1, totalPositions)) * pass1Weight,
+        rawRatio: (completedPositions / Math.max(1, totalPositions)),
       });
       continue;
     }
@@ -724,7 +751,7 @@ export async function runClientGameReview(
             currentSan: prevMove?.san,
             partialEval: positionEvals[ply],
             phase: 'analyzing',
-            rawRatio: (completedPositions / Math.max(1, totalPositions)) * pass1Weight,
+            rawRatio: (completedPositions / Math.max(1, totalPositions)),
           });
         }
       }
@@ -739,7 +766,7 @@ export async function runClientGameReview(
 
   const auxWorkers: StockfishWasmEngine[] = [];
   for (let w = 1; w < workerCount; w++) {
-    auxWorkers.push(new StockfishWasmEngine({ hashMb: 16, forceSingleThreaded: true }));
+    auxWorkers.push(acquireAuxReviewWorker());
   }
   const workers: StockfishWasmEngine[] = [engine, ...auxWorkers];
 
@@ -749,7 +776,9 @@ export async function runClientGameReview(
       throw new Error('Analysis cancelled');
     }
 
-    // Stage B: Pass 1 — Parallel reverse-ordered contiguous mini-chunks at MultiPV 1
+    // Stage B: Parallel reverse-ordered contiguous mini-chunks at the preset MultiPV.
+    // Running MultiPV 2/3 at the target depth in this single pass is both faster and
+    // more consistent than a MultiPV 1 pass plus a deeper refinement pass.
     if (uniqueTasks.length > 0) {
       const numChunks = Math.min(uniqueTasks.length, Math.max(1, workerCount * 2));
       const baseSize = Math.floor(uniqueTasks.length / numChunks);
@@ -779,7 +808,7 @@ export async function runClientGameReview(
             const evalRes = await worker.analyze({
               fen: task.fen,
               depth,
-              multiPv: 1,
+              multiPv: preset.multiPv,
               nodes,
               signal,
             });
@@ -797,7 +826,7 @@ export async function runClientGameReview(
                 partialEval: positionEvals[ply],
                 phase: 'analyzing',
                 workerCount,
-                rawRatio: (completedPositions / Math.max(1, totalPositions)) * pass1Weight,
+                rawRatio: (completedPositions / Math.max(1, totalPositions)),
               });
             }
           }
@@ -836,126 +865,21 @@ export async function runClientGameReview(
         partialEval: derived,
         phase: 'analyzing',
         workerCount,
-        rawRatio: (completedPositions / Math.max(1, totalPositions)) * pass1Weight,
+        rawRatio: (completedPositions / Math.max(1, totalPositions)),
       });
-    }
-
-    // Stage D: Targeted deeper MultiPV >= 2 refinement on matched (ply, ply + 1) pairs
-    if (hasRefinementPass) {
-      const refineDepth = preset.depth + 2;
-      const refineNodes = preset.nodesCap ? Math.round(preset.nodesCap * 2) : undefined;
-      const refineByKey = new Map<string, { posKey: string; fen: string; plies: number[] }>();
-      const queueRefinePly = (ply: number) => {
-        if (ply < 0 || ply >= totalPositions) return;
-        const existingEval = positionEvals[ply];
-        if (!existingEval || existingEval.depth >= refineDepth) return;
-        const key = posKeys[ply]!;
-        const existing = refineByKey.get(key);
-        if (existing) {
-          if (!existing.plies.includes(ply)) existing.plies.push(ply);
-        } else {
-          refineByKey.set(key, { posKey: key, fen: fens[ply]!, plies: [ply] });
-        }
-      };
-
-      for (let i = 0; i < game.moves.length; i++) {
-        if (forcedUciByPly.has(i)) continue;
-        const move = game.moves[i]!;
-        const evalBefore = positionEvals[i];
-        const evalAfter = positionEvals[i + 1];
-        if (!evalBefore || !evalAfter) continue;
-        const evalAfterScore = evalAfter.lines[0]?.score ?? { type: 'cp', value: 0 };
-        const isBook = move.ply <= bookPlies;
-
-        let prevWinLoss = 0;
-        if (i > 0) {
-          const prevMove = game.moves[i - 1]!;
-          const pBefore = positionEvals[i - 1]?.lines[0];
-          const pAfter = positionEvals[i]?.lines[0];
-          if (pBefore && pAfter) {
-            prevWinLoss = Math.max(
-              0,
-              winProbForColor(wdlToWinProbability(pBefore.wdl, pBefore.score), prevMove.color) -
-                winProbForColor(wdlToWinProbability(pAfter.wdl, pAfter.score), prevMove.color)
-            );
-          }
-        }
-
-        if (
-          !needsMultiPvRefinement({
-            move,
-            evalBefore,
-            evalAfterScore,
-            isBook,
-            prevMoveWasBlunderOrMistake: prevWinLoss >= 12.5,
-            minRefinedDepth: refineDepth,
-          })
-        ) {
-          continue;
-        }
-        // Refine BOTH sides of the move so evalBefore and evalAfter share matched depth
-        queueRefinePly(i);
-        queueRefinePly(i + 1);
-      }
-
-      const refineTasks = Array.from(refineByKey.values());
-      if (refineTasks.length > 0) {
-        let refineCursor = 0;
-        let refineDone = 0;
-
-        const runWorkerRefine = async (worker: StockfishWasmEngine) => {
-          while (true) {
-            if (signal?.aborted) throw new Error('Analysis cancelled');
-            const idx = refineCursor++;
-            if (idx >= refineTasks.length) break;
-            const task = refineTasks[idx]!;
-            const refined = await worker.analyze({
-              fen: task.fen,
-              depth: refineDepth,
-              multiPv: preset.multiPv,
-              nodes: refineNodes,
-              signal,
-            });
-            for (const ply of task.plies) {
-              const existing = positionEvals[ply];
-              if (
-                refined.lines.length >= 2 &&
-                (!existing || refined.depth >= existing.depth)
-              ) {
-                positionEvals[ply] = { ...refined, fen: fens[ply]! };
-              }
-            }
-            refineDone++;
-            const firstPly = task.plies[0]!;
-            const prevMove = firstPly > 0 ? game.moves[firstPly - 1] : undefined;
-            emitProgress({
-              completedPositions: totalPositions,
-              totalPositions,
-              currentPly: firstPly,
-              currentSan: prevMove?.san,
-              partialEval: positionEvals[firstPly],
-              phase: 'refining',
-              workerCount,
-              rawRatio: pass1Weight + (refineDone / refineTasks.length) * (1 - pass1Weight),
-            });
-          }
-        };
-
-        await Promise.all(workers.map((w) => runWorkerRefine(w)));
-      }
     }
 
     emitProgress({
       completedPositions: totalPositions,
       totalPositions,
       currentPly: game.moves.length,
-      phase: 'refining',
+      phase: 'analyzing',
       workerCount,
       rawRatio: 1,
     });
   } finally {
     for (const w of auxWorkers) {
-      w.dispose();
+      releaseAuxReviewWorker(w);
     }
   }
 

@@ -9,7 +9,7 @@
 
   <p>
     <a href="https://project-brilliant-chess.web.app"><img src="https://img.shields.io/badge/Live_App-Firebase_Hosting-81B64C?style=for-the-badge&logo=firebase&logoColor=white" alt="Launch Web App" /></a>
-    <a href="https://github.com/90377Sednaaa/project-brilliant/releases/latest"><img src="https://img.shields.io/badge/Android_APK-v0.4.3-27C6BB?style=for-the-badge&logo=android&logoColor=white" alt="Download Android APK" /></a>
+    <a href="https://github.com/90377Sednaaa/project-brilliant/releases/latest"><img src="https://img.shields.io/badge/Android_APK-v0.4.4-27C6BB?style=for-the-badge&logo=android&logoColor=white" alt="Download Android APK" /></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL--3.0-3B3833?style=for-the-badge" alt="AGPL-3.0-only" /></a>
   </p>
 
@@ -110,7 +110,7 @@ https://github.com/user-attachments/assets/370ba9fe-c0f2-4efe-abf9-eec17db062c1
 ### ♙ Puzzles, Streamlined Import & Themes
 - **Puzzles:** 300 offline verified puzzles + online Daily/Rated Lichess puzzles, **Rush 3m / 5m**, **Survival (3 strikes)**, hint arrows, step-through solution replay, and Game Review handoff.
 - **Import Hub & History:** Import via **Chess.com** (PubAPI username / URL proxy), **Lichess** (URL / username), **Paste PGN / FEN** (offline), or `.pgn` upload with dedicated searchable Game History.
-- **Customization & Offline PWA:** **10 board themes**, **7 piece sets** (default HD WebP **`brilliant-hd`**), custom flat 2D navigation icons, bundled open-licensed sound packs + **Custom Sound Pack Importer**, installable PWA, minimalist **4-item hover-flyout desktop rail**, and **Android APK** (`v0.4.3`) with in-app **Check for update**.
+- **Customization & Offline PWA:** **10 board themes**, **7 piece sets** (default HD WebP **`brilliant-hd`**), custom flat 2D navigation icons, bundled open-licensed sound packs + **Custom Sound Pack Importer**, installable PWA, minimalist **4-item hover-flyout desktop rail**, and **Android APK** (`v0.4.4`) with in-app **Check for update**.
 
 ---
 

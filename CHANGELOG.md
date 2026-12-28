@@ -10,6 +10,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [0.4.4] — 2026-12-28
+
+### Changed
+- **Faster Stockfish Game Review** (`stockfish-engine.ts`, `BrilliantApp.tsx`):
+  - Game Review now runs MultiPV 2/3 at the selected preset depth in a **single pass** instead of a MultiPV 1 pass followed by a deeper (depth + 2, doubled node-cap) MultiPV refinement pass. This removes duplicate searching on most positions — roughly **2–3× faster on complex middlegames** (e.g. Balanced depth 18 MultiPV 2 ≈ 0.45–0.86 s per position vs depth 20 MultiPV 2 ≈ 1.3–3.0 s) — and gives every analysed position a consistent second-best line for Brilliant/Great detection, matching the “Depth 18 · MultiPV 2” preset label.
+  - Added a warm pool for auxiliary review workers so they are reused across reviews instead of recompiling Stockfish WASM every time.
+  - Starting a review now hands the warm live-evaluation worker over to Game Review instead of compiling a second WASM instance while the first sits parked.
+  - Worker scaling: up to 3 parallel workers on high-end phones (8+ cores, 8 GB class memory), up to 6 on 12+ core desktops with 8+ GB, and multi-threaded builds use up to 8 Stockfish threads.
+  - Review progress is a single continuous “Analyzing X / Y positions” pass (no separate tactics-refinement phase).
+
+---
+
 ## [0.4.3] — 2026-12-28
 
 ### Added

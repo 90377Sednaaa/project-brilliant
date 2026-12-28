@@ -1085,6 +1085,12 @@ export function BrilliantApp() {
 
       let succeeded = false;
       try {
+        // Hand the warm live-eval worker over to the review instead of compiling a
+        // second WASM instance while the first one sits parked.
+        if (liveEngineRef.current) {
+          releaseStockfishWorker(liveEngineRef.current);
+          liveEngineRef.current = null;
+        }
         if (!engineRef.current) {
           engineRef.current = acquireStockfishWorker();
         }
