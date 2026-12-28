@@ -1,3 +1,10 @@
+import {
+  buildGeminiThinkingParams,
+  buildOpenAiThinkingParams,
+  getByokProviderPreset,
+  inferByokProviderPreset,
+  type ByokModelOption,
+} from '@project-brilliant/chess-core';
 import type { ByokCoachConfig } from './storage';
 import type { ByokTtsConfig } from './tts-engine';
 
@@ -113,13 +120,20 @@ export async function testByokCoachConnection(config: ByokCoachConfig): Promise<
 
   if (config.provider === 'gemini') {
     const model = config.model?.trim() || DEFAULT_GEMINI_MODEL;
+    const thinking = buildGeminiThinkingParams(model, config.thinkingLevel);
+    const generationConfig: Record<string, unknown> = {
+      maxOutputTokens: Math.max(8, config.thinkingLevel && config.thinkingLevel !== 'default' && config.thinkingLevel !== 'off' ? thinking.maxOutputTokens : 8),
+    };
+    if (thinking.thinkingConfig) {
+      generationConfig.thinkingConfig = thinking.thinkingConfig;
+    }
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`;
     const res = await postProbe({
       url,
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         contents: [{ role: 'user', parts: [{ text: probe }] }],
-        generationConfig: { maxOutputTokens: 8 },
+        generationConfig,
       }),
       timeoutMs: COACH_PROBE_TIMEOUT_MS,
       label: 'Gemini',
@@ -134,17 +148,25 @@ export async function testByokCoachConnection(config: ByokCoachConfig): Promise<
   const rawEndpoint = config.endpointUrl?.trim();
   const url = rawEndpoint ? validateEndpointUrl(rawEndpoint) : 'https://api.openai.com/v1/chat/completions';
   const model = config.model?.trim() || DEFAULT_OPENAI_MODEL;
+  const thinking = buildOpenAiThinkingParams(model, config.thinkingLevel);
+  const body: Record<string, unknown> = {
+    model,
+    messages: [{ role: 'user', content: probe }],
+    max_tokens:
+      config.thinkingLevel && config.thinkingLevel !== 'default' && config.thinkingLevel !== 'off'
+        ? thinking.maxTokens
+        : 8,
+  };
+  if (thinking.reasoningEffort) {
+    body.reasoning_effort = thinking.reasoningEffort;
+  }
   const res = await postProbe({
     url,
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${key}`,
     },
-    body: JSON.stringify({
-      model,
-      messages: [{ role: 'user', content: probe }],
-      max_tokens: 8,
-    }),
+    body: JSON.stringify(body),
     timeoutMs: COACH_PROBE_TIMEOUT_MS,
     label: 'AI provider',
   });
@@ -153,6 +175,114 @@ export async function testByokCoachConnection(config: ByokCoachConfig): Promise<
     throw new Error(describeHttpError('AI provider', res.status, providerMessage));
   }
   return `Connected to ${model}.`;
+}
+
+/** Derive a `/models` URL from a `/chat/completions` URL for custom OpenAI-compatible hosts. */
+function deriveModelsUrl(config: ByokCoachConfig): string | undefined {
+  const preset = getByokProviderPreset(inferByokProviderPreset(config));
+  if (config.provider === 'gemini') return preset.modelsUrl;
+  const raw = config.endpointUrl?.trim();
+  if (!raw) return preset.modelsUrl ?? 'https://api.openai.com/v1/models';
+  if (/\/chat\/completions\/?$/i.test(raw)) {
+    return raw.replace(/\/chat\/completions\/?$/i, '/models');
+  }
+  return preset.modelsUrl;
+}
+
+/** Fetches available model IDs from the selected provider, sorting free models to the top. */
+export async function fetchByokCoachModels(config: ByokCoachConfig): Promise<ByokModelOption[]> {
+  const baseUrl = deriveModelsUrl(config);
+  if (!baseUrl) throw new Error('This endpoint does not expose a model list URL.');
+  const validated = validateEndpointUrl(baseUrl);
+  const key = config.apiKey.trim();
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), COACH_PROBE_TIMEOUT_MS);
+  try {
+    if (config.provider === 'gemini') {
+      if (!key) throw new Error('Add a Gemini API key first to load your available models.');
+      const sep = validated.includes('?') ? '&' : '?';
+      const res = await fetch(`${validated}${sep}key=${encodeURIComponent(key)}`, {
+        method: 'GET',
+        signal: controller.signal,
+      });
+      if (!res.ok) {
+        const msg = await readProviderMessage(res, key);
+        throw new Error(describeHttpError('Gemini', res.status, msg));
+      }
+      const data = (await res.json()) as {
+        models?: Array<{
+          name?: string;
+          displayName?: string;
+          supportedGenerationMethods?: string[];
+        }>;
+      };
+      const items = (data.models ?? [])
+        .filter((m) =>
+          Array.isArray(m.supportedGenerationMethods)
+            ? m.supportedGenerationMethods.includes('generateContent')
+            : true
+        )
+        .map((m) => {
+          const id = (m.name ?? '').replace(/^models\//, '');
+          const free = /flash/i.test(id) && !/image|tts|audio|live|embedding/i.test(id);
+          return {
+            id,
+            label: m.displayName ? `${m.displayName} (${id})` : id,
+            ...(free ? { free: true } : {}),
+          };
+        })
+        .filter((m) => m.id && !/embedding|imagen|veo|tts|whisper|audio/i.test(m.id));
+      items.sort((a, b) => Number(Boolean(b.free)) - Number(Boolean(a.free)) || a.id.localeCompare(b.id));
+      return items;
+    }
+
+    const headers: Record<string, string> = {};
+    if (key) headers.Authorization = `Bearer ${key}`;
+    const res = await fetch(validated, {
+      method: 'GET',
+      headers,
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      const msg = await readProviderMessage(res, key);
+      throw new Error(describeHttpError('AI provider', res.status, msg));
+    }
+    const data = (await res.json()) as {
+      data?: Array<{
+        id?: string;
+        name?: string;
+        pricing?: { prompt?: string | number; completion?: string | number };
+      }>;
+    };
+    const isOpenRouter = validated.includes('openrouter.ai');
+    const items: ByokModelOption[] = (data.data ?? [])
+      .map((m) => {
+        const id = (m.id ?? '').trim();
+        const promptFree = m.pricing && Number(m.pricing.prompt) === 0;
+        const compFree = m.pricing && Number(m.pricing.completion) === 0;
+        const free = id === 'openrouter/free' || id.endsWith(':free') || Boolean(promptFree && compFree);
+        const label = m.name && m.name !== id ? m.name : id;
+        return { id, label, ...(free ? { free: true } : {}) };
+      })
+      .filter((m) => m.id && !/whisper|embedding|moderation|tts|dall-e|audio|image/i.test(m.id));
+
+    items.sort((a, b) => {
+      if (isOpenRouter) {
+        if (a.id === 'openrouter/free') return -1;
+        if (b.id === 'openrouter/free') return 1;
+      }
+      return Number(Boolean(b.free)) - Number(Boolean(a.free)) || a.id.localeCompare(b.id);
+    });
+    return items;
+  } catch (err) {
+    if (err instanceof Error && !err.name.includes('Abort')) {
+      throw err;
+    }
+    throw new Error('Could not load models. Check your connection, API key, or endpoint URL.');
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** Minimal probe used by Settings → BYOK Cloud TTS "Test connection". */

@@ -73,7 +73,11 @@ import {
   validateLessonMove,
   validatePuzzleMove,
   buildCoachPrompt,
+  BYOK_PROVIDER_PRESETS,
+  buildGeminiThinkingParams,
+  buildOpenAiThinkingParams,
   createByokCoachProvider,
+  inferByokProviderPreset,
   validateByokEndpointUrl,
 } from '../index.js';
 import { Chess } from 'chessops/chess';
@@ -1373,6 +1377,83 @@ describe('Game Review v2 regression suite', () => {
     try {
       const provider = createByokCoachProvider({ provider: 'openai-compatible', apiKey: 'sk-secret' });
       await expect(provider.explain(makeCoachRequest())).rejects.toThrow(/empty explanation/);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('exposes provider presets with default endpoints and free-tier models', () => {
+    expect(BYOK_PROVIDER_PRESETS.length).toBeGreaterThanOrEqual(7);
+    const openRouter = BYOK_PROVIDER_PRESETS.find((p) => p.id === 'openrouter');
+    expect(openRouter?.endpointUrl).toBe('https://openrouter.ai/api/v1/chat/completions');
+    expect(openRouter?.models.some((m) => m.free && m.id === 'openrouter/free')).toBe(true);
+    const groq = BYOK_PROVIDER_PRESETS.find((p) => p.id === 'groq');
+    expect(groq?.endpointUrl).toBe('https://api.groq.com/openai/v1/chat/completions');
+    expect(inferByokProviderPreset({ provider: 'openai-compatible', endpointUrl: 'https://openrouter.ai/api/v1/chat/completions' })).toBe('openrouter');
+    expect(inferByokProviderPreset({ provider: 'openai-compatible', endpointUrl: 'https://api.groq.com/openai/v1/chat/completions' })).toBe('groq');
+    expect(inferByokProviderPreset({ provider: 'gemini' })).toBe('gemini');
+    expect(inferByokProviderPreset({ provider: 'openai-compatible', endpointUrl: 'https://example.com/v1/chat/completions' })).toBe('custom');
+  });
+
+  it('maps thinking levels accurately across Gemini generations and OpenAI-compatible models', async () => {
+    expect(buildGeminiThinkingParams('gemini-2.5-flash', 'default')).toEqual({ maxOutputTokens: 220 });
+    expect(buildGeminiThinkingParams('gemini-2.5-flash', 'off')).toEqual({
+      thinkingConfig: { thinkingBudget: 0 },
+      maxOutputTokens: 220,
+    });
+    expect(buildGeminiThinkingParams('gemini-2.5-flash', 'medium')).toEqual({
+      thinkingConfig: { thinkingBudget: 4096 },
+      maxOutputTokens: 2048,
+    });
+    expect(buildGeminiThinkingParams('gemini-3.5-flash-lite', 'high')).toEqual({
+      thinkingConfig: { thinkingLevel: 'HIGH' },
+      maxOutputTokens: 4096,
+    });
+
+    expect(buildOpenAiThinkingParams('gpt-4o-mini', 'low')).toEqual({
+      reasoningEffort: 'low',
+      maxTokens: 1024,
+      omitTemperature: false,
+    });
+    expect(buildOpenAiThinkingParams('openai/gpt-5-mini', 'high')).toEqual({
+      reasoningEffort: 'high',
+      maxTokens: 4096,
+      omitTemperature: true,
+    });
+
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        mockResponse(200, { candidates: [{ content: { parts: [{ text: 'Sharp idea.' }] } }] })
+      )
+      .mockResolvedValueOnce(
+        mockResponse(200, { choices: [{ message: { content: 'Better control.' } }] })
+      );
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      const gem = createByokCoachProvider({
+        provider: 'gemini',
+        apiKey: 'gem-key',
+        model: 'gemini-3.8-flash',
+        thinkingLevel: 'low',
+      });
+      expect(await gem.explain(makeCoachRequest())).toBe('Sharp idea.');
+      const gemBody = JSON.parse(String((fetchMock.mock.calls[0][1] as RequestInit).body));
+      expect(gemBody.generationConfig.thinkingConfig).toEqual({ thinkingLevel: 'LOW' });
+      expect(gemBody.generationConfig.maxOutputTokens).toBe(1024);
+
+      const oa = createByokCoachProvider({
+        provider: 'openai-compatible',
+        apiKey: 'sk-test',
+        endpointUrl: 'https://openrouter.ai/api/v1/chat/completions',
+        model: 'openai/gpt-5-mini',
+        thinkingLevel: 'medium',
+      });
+      expect(await oa.explain(makeCoachRequest())).toBe('Better control.');
+      const oaBody = JSON.parse(String((fetchMock.mock.calls[1][1] as RequestInit).body));
+      expect(oaBody.reasoning_effort).toBe('medium');
+      expect(oaBody.max_tokens).toBe(2048);
+      expect(oaBody.temperature).toBeUndefined();
     } finally {
       vi.unstubAllGlobals();
     }

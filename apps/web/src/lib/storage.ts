@@ -17,6 +17,8 @@ import type {
   BotResult,
   BotStars,
   BotStatsMap,
+  ByokProviderPresetId,
+  ByokThinkingLevel,
   GameReviewSummary,
   ImportedGame,
   PieceSetId,
@@ -32,6 +34,8 @@ export interface ByokCoachConfig {
   apiKey: string;
   model?: string;
   endpointUrl?: string;
+  presetId?: ByokProviderPresetId;
+  thinkingLevel?: ByokThinkingLevel;
 }
 
 export interface UserPreferences {

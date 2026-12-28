@@ -12,6 +12,9 @@
 
 export const SPEECH_CHUNK_MAX_CHARS = 220;
 
+/** Shorter cap for the very first chunk so local neural TTS starts playing faster. */
+export const SPEECH_FIRST_CHUNK_MAX_CHARS = 88;
+
 /** Fragments shorter than this (characters) are merged with an adjacent chunk. */
 const TINY_FRAGMENT_CHARS = 24;
 
@@ -229,16 +232,38 @@ function packParts(parts: string[], maxLen: number, nextLevel: number): string[]
   return out;
 }
 
-export function chunkTextForSpeech(text: string, maxLen: number = SPEECH_CHUNK_MAX_CHARS): string[] {
+export function chunkTextForSpeech(
+  text: string,
+  maxLen: number = SPEECH_CHUNK_MAX_CHARS,
+  firstChunkMaxLen?: number
+): string[] {
   if (typeof text !== 'string') return [];
   const normalized = text.replace(/\r\n?/g, '\n').replace(/[ \t\f\v]+/g, ' ').trim();
   if (!normalized) return [];
   const limit = Math.max(40, Math.floor(maxLen));
+  const firstLimit =
+    typeof firstChunkMaxLen === 'number' && Number.isFinite(firstChunkMaxLen)
+      ? Math.max(36, Math.min(limit, Math.floor(firstChunkMaxLen)))
+      : limit;
 
   const units: string[] = [];
+  let isFirstSentence = true;
   for (const sentence of splitSentences(normalized)) {
-    if (sentence.length > limit) units.push(...splitLongPart(sentence, limit, 0));
-    else units.push(sentence);
+    const activeLimit = isFirstSentence ? firstLimit : limit;
+    if (sentence.length > activeLimit) {
+      const split = splitLongPart(sentence, activeLimit, 0);
+      // If the opening clause was split short for TTFA, re-pack the remainder at the normal limit.
+      if (isFirstSentence && firstLimit < limit && split.length > 1) {
+        units.push(split[0]!);
+        const rest = split.slice(1).join(' ');
+        units.push(...(rest.length > limit ? splitLongPart(rest, limit, 0) : [rest]));
+      } else {
+        units.push(...split);
+      }
+    } else {
+      units.push(sentence);
+    }
+    isFirstSentence = false;
   }
 
   const chunks: string[] = [];
@@ -248,8 +273,9 @@ export function chunkTextForSpeech(text: string, maxLen: number = SPEECH_CHUNK_M
       current = unit;
       continue;
     }
+    const activeLimit = chunks.length === 0 ? firstLimit : limit;
     const tiny = unit.length < TINY_FRAGMENT_CHARS || current.length < TINY_FRAGMENT_CHARS;
-    if (tiny && current.length + 1 + unit.length <= limit) {
+    if (tiny && current.length + 1 + unit.length <= activeLimit) {
       current = `${current} ${unit}`;
     } else {
       chunks.push(current);

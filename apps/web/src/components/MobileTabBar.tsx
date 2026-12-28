@@ -76,7 +76,7 @@ export function MobileTabBar({ activeTab, onSelect }: MobileTabBarProps) {
   return (
     <nav
       aria-label="Mobile navigation"
-      className="shrink-0 border-t border-white/[0.07] bg-[#1b1a18] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] md:hidden"
+      className="shrink-0 border-t border-white/[0.07] bg-[#1b1a18] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] [contain:layout_style] md:hidden"
     >
       <div className="grid h-[58px] grid-cols-5 items-stretch px-1">
         {TABS.map((tab) => {

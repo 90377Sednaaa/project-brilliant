@@ -10,6 +10,37 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [0.4.7] — 2026-12-28
+
+### Added
+- **BYOK AI Coach provider presets & thinking levels** (`coach.ts`, `SettingsPanel.tsx`, `byok-test.ts`, `storage.ts`, `CoachCard.tsx`):
+  - One-tap provider presets for **Google Gemini, OpenRouter, Groq, Cerebras, OpenAI, DeepSeek, Mistral, Ollama and Custom OpenAI-compatible** endpoints, each pre-filling the endpoint URL, default model, model list, free-tier badge and API-key link.
+  - Live model loading (`fetchByokCoachModels`) from the provider's `/models` endpoint with free models sorted first, plus manual model override and custom endpoint support.
+  - Thinking-level control (`Default / Off / Minimal / Low / Medium / High`) mapped to Gemini `thinkingConfig` and OpenAI-compatible `reasoning_effort` where supported, with matching token budgets and cache keys; connection tests use the same provider params.
+  - New preset/thinking fields persist locally with existing BYOK keys (still excluded from backups).
+- **Faster TTS start & smoother playback** (`tts-text.ts`, `tts-engine.ts`, `BrilliantApp.tsx`):
+  - Opening sentence is split to a shorter first chunk (≤88 chars) so local neural voices (Kokoro/Piper) start speaking sooner while the rest synthesizes.
+  - Web Audio API playback (`AudioBufferSourceNode`) with pre-decoded chunks replaces per-chunk `<audio>` elements for gapless output (HTMLAudio fallback), and the AudioContext is unlocked synchronously inside the user gesture before awaiting WASM synthesis so Android WebView autoplay policies don't block playback.
+  - Prefetch is capped to the first 2 chunks per line and superseded prefetch jobs are cancelled when moving to a new move (`cancelPrefetch`), preventing background synthesis from delaying the current line.
+- **GPU-composited mobile motion** (`globals.css`, `MobileBottomSheet.tsx`, `MobileAppHeader.tsx`, `MobileTabBar.tsx`):
+  - View/sheet/page transitions use `translate3d` with `will-change` during animation; bottom-sheet drag caches sheet height and transforms with `translate3d` to avoid per-move layout reads.
+
+### Changed
+- **Lower-latency downloadable TTS & smoother mobile shell** (`tts-text.ts`, `tts-engine.ts`, `BrilliantApp.tsx`, `MobileBottomSheet.tsx`, `MobileAppHeader.tsx`, `MobileTabBar.tsx`, `globals.css`):
+  - Shorter opening speech chunks (`88` chars) so Kokoro and Piper start speaking faster while later chunks synthesize behind playback (`220` chars).
+  - Switched local neural TTS playback from per-chunk `Blob`/`new Audio()` to a shared Web Audio API (`AudioContext` + `AudioBufferSourceNode`) player with decoded buffer caching and automatic `HTMLAudioElement` fallback, eliminating sentence-transition gaps.
+  - Added Kokoro WASM kernel warmup, idle-scheduled voice warmup (`requestIdleCallback`), and stale-prefetch cancellation with capped per-move prefetch chunks so rapid stepping never clogs the worker.
+  - Cached bottom-sheet height once at drag start, scoped `will-change: transform` to active drags/transitions, switched sheet/page/view keyframes to GPU `translate3d`, and added `contain: layout style` on mobile header/tab chrome.
+
+### Fixed
+- **Mobile Game Review summary UI** (`MobileReviewSummary.tsx`, `MobileReviewPlayer.tsx`, `MobileAnalysisView.tsx`, `BrilliantApp.tsx`):
+  - Tapping a key moment, **Retry**, or **New Game** inside the full-screen summary now dismisses the summary overlay (`onAfterNavigate`) so the jumped move / retry state is immediately visible instead of the summary staying on top.
+  - Phase accuracy table is now fluid on narrow phones (`minmax()` name column, 14px classification badges, `whitespace-nowrap` values, tighter gaps) so names truncate cleanly and percentages/badges no longer wrap or overflow.
+  - Estimated-rating labels truncate, the summary body no longer scrolls horizontally, and the sticky Share/New Game footer sits above rows (`z-10`) with extra gesture-bar padding.
+- **Native dark fallback**: `activity_main.xml` sets `#22211f` directly on the CoordinatorLayout and WebView so no light/legacy splash color can show through during layout or insets.
+
+---
+
 ## [0.4.6] — 2026-12-28
 
 ### Fixed

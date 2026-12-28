@@ -45,24 +45,26 @@ export function MobileBottomSheet({
     lastY: number;
     lastTime: number;
     velocity: number;
+    sheetHeight: number;
     fromScrollBody: boolean;
     engaged: boolean;
   } | null>(null);
   const dragYRef = useRef(0);
 
-  const applyDragTransform = (y: number) => {
+  const applyDragTransform = (y: number, sheetHeight?: number) => {
     dragYRef.current = y;
     const sheet = sheetRef.current;
     if (sheet) {
       sheet.style.transition = 'none';
-      sheet.style.transform = `translateY(${y}px)`;
+      sheet.style.willChange = 'transform';
+      sheet.style.transform = `translate3d(0, ${y}px, 0)`;
     }
     const backdrop = backdropRef.current;
     if (backdrop) {
-      const sheetHeight = sheet?.offsetHeight ?? 420;
+      const h = sheetHeight ?? sheet?.offsetHeight ?? 420;
       backdrop.style.transition = 'none';
       backdrop.style.opacity = String(
-        Math.max(0.12, 1 - Math.max(0, y) / Math.max(260, sheetHeight))
+        Math.max(0.12, 1 - Math.max(0, y) / Math.max(260, h))
       );
     }
   };
@@ -72,6 +74,7 @@ export function MobileBottomSheet({
     const sheet = sheetRef.current;
     if (sheet) {
       sheet.style.transition = '';
+      sheet.style.willChange = '';
       sheet.style.transform = '';
     }
     const backdrop = backdropRef.current;
@@ -214,6 +217,7 @@ export function MobileBottomSheet({
       lastY: e.clientY,
       lastTime: now,
       velocity: 0,
+      sheetHeight: sheetRef.current?.offsetHeight ?? 420,
       fromScrollBody: false,
       engaged: true,
     };
@@ -229,7 +233,7 @@ export function MobileBottomSheet({
     drag.lastY = e.clientY;
     drag.lastTime = now;
     const dy = e.clientY - drag.startY;
-    applyDragTransform(dy < 0 ? Math.max(-28, dy * 0.14) : dy);
+    applyDragTransform(dy < 0 ? Math.max(-28, dy * 0.14) : dy, drag.sheetHeight);
   };
 
   const handleHeaderPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -243,8 +247,7 @@ export function MobileBottomSheet({
     } catch {
       // ignore
     }
-    const sheetHeight = sheetRef.current?.offsetHeight ?? 420;
-    const threshold = Math.min(110, sheetHeight * 0.28);
+    const threshold = Math.min(110, drag.sheetHeight * 0.28);
     if (dragYRef.current > threshold || drag.velocity > 0.45) {
       beginDismissFromDrag();
     } else {
@@ -268,6 +271,7 @@ export function MobileBottomSheet({
       lastY: touch.clientY,
       lastTime: now,
       velocity: 0,
+      sheetHeight: sheetRef.current?.offsetHeight ?? 420,
       fromScrollBody: true,
       engaged: false,
     };
@@ -294,7 +298,7 @@ export function MobileBottomSheet({
     drag.velocity = (touch.clientY - drag.lastY) / dt;
     drag.lastY = touch.clientY;
     drag.lastTime = now;
-    applyDragTransform(dy < 0 ? 0 : dy);
+    applyDragTransform(dy < 0 ? 0 : dy, drag.sheetHeight);
   };
 
   const handleBodyTouchEnd = () => {
@@ -302,8 +306,7 @@ export function MobileBottomSheet({
     if (!drag || !drag.fromScrollBody) return;
     dragStateRef.current = null;
     if (!drag.engaged) return;
-    const sheetHeight = sheetRef.current?.offsetHeight ?? 420;
-    const threshold = Math.min(110, sheetHeight * 0.28);
+    const threshold = Math.min(110, drag.sheetHeight * 0.28);
     if (dragYRef.current > threshold || drag.velocity > 0.45) {
       beginDismissFromDrag();
     } else {

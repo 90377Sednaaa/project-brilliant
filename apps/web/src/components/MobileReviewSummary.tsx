@@ -29,6 +29,8 @@ interface MobileReviewSummaryProps {
   expanded: boolean;
   onToggleExpanded: () => void;
   onStartRetryAtPly?: (ply: number) => void;
+  /** Optional callback fired after a navigation action (key moment jump, retry, new game) to close a full-screen overlay. */
+  onAfterNavigate?: () => void;
   hideTitle?: boolean;
   innerRef?: React.Ref<HTMLDivElement>;
 }
@@ -67,6 +69,7 @@ export function MobileReviewSummary({
   expanded,
   onToggleExpanded,
   onStartRetryAtPly,
+  onAfterNavigate,
   hideTitle = false,
   innerRef,
 }: MobileReviewSummaryProps) {
@@ -87,8 +90,8 @@ export function MobileReviewSummary({
     PHASES.some((p) => phases.white[p.key] !== null || phases.black[p.key] !== null);
 
   return (
-    <div ref={innerRef} className="space-y-2 border-b border-white/8 bg-[#262421] px-3 py-2">
-      <div className={`flex items-center justify-between gap-2 ${hideTitle ? '-mt-0.5 py-0.5' : ''}`}>
+    <div ref={innerRef} className="space-y-2.5 overflow-x-hidden border-b border-white/8 bg-[#262421] px-3 pt-2.5 pb-0">
+      <div className="flex items-center justify-between gap-2">
         <div className="min-w-0">
           {!hideTitle && (
             <h2 className="text-[15px] font-extrabold tracking-[-0.015em] text-ink">Game Review</h2>
@@ -170,7 +173,7 @@ export function MobileReviewSummary({
       {/* Opening / Middlegame / Endgame split */}
       {hasPhaseData && (
         <div className="overflow-hidden rounded-[9px] bg-[#201f1c]">
-          <div className="grid grid-cols-[64px_repeat(3,1fr)] items-center border-b border-white/6 px-3 py-1.5">
+          <div className="grid grid-cols-[minmax(60px,1.25fr)_repeat(3,minmax(0,1fr))] items-center gap-x-1 border-b border-white/6 px-2.5 py-1.5">
             <span className="text-[11px] font-bold uppercase tracking-[0.06em] text-ink-dim">Phase</span>
             {PHASES.map((p) => (
               <span
@@ -181,12 +184,14 @@ export function MobileReviewSummary({
               </span>
             ))}
           </div>
-          {(['white', 'black'] as const).map((color) => (
+          {(['white', 'black'] as const).map((color, colorIdx) => (
             <div
               key={color}
-              className="grid grid-cols-[64px_repeat(3,1fr)] items-center border-t border-white/6 px-3 py-1.5 first:border-t-0"
+              className={`grid grid-cols-[minmax(60px,1.25fr)_repeat(3,minmax(0,1fr))] items-center gap-x-1 px-2.5 py-1.5 ${
+                colorIdx > 0 ? 'border-t border-white/6' : ''
+              }`}
             >
-              <span className="truncate text-[11px] font-bold text-ink">
+              <span className="min-w-0 truncate text-[11px] font-bold text-ink">
                 {color === 'white' ? game.white.name : game.black.name}
               </span>
               {PHASES.map((p) => {
@@ -195,12 +200,12 @@ export function MobileReviewSummary({
                 return (
                   <span
                     key={p.key}
-                    className="flex items-center justify-center gap-1 font-mono text-[11.5px] font-bold tabular-nums text-ink"
+                    className="flex min-w-0 items-center justify-center gap-1 whitespace-nowrap font-mono text-[11px] font-bold tabular-nums text-ink"
                   >
                     {grade ? (
-                      <ClassificationBadge classification={grade} size="xs" />
+                      <ClassificationBadge classification={grade} sizePx={14} />
                     ) : (
-                      <span aria-hidden="true" className="h-[18px] w-[18px] shrink-0" />
+                      <span aria-hidden="true" className="h-[14px] w-[14px] shrink-0" />
                     )}
                     <span>{val === null ? '—' : `${val.toFixed(1)}%`}</span>
                   </span>
@@ -234,7 +239,10 @@ export function MobileReviewSummary({
                 >
                   <button
                     type="button"
-                    onClick={() => onSelectPly(m.ply)}
+                    onClick={() => {
+                      onSelectPly(m.ply);
+                      onAfterNavigate?.();
+                    }}
                     className="flex min-h-[44px] min-w-0 flex-1 items-center gap-2 py-2 text-left"
                     aria-label={`Jump to move ${m.moveNumber}${m.color === 'black' ? '...' : '.'} ${m.san}, ${meta.label}`}
                   >
@@ -243,14 +251,17 @@ export function MobileReviewSummary({
                       {m.moveNumber}
                       {m.color === 'black' ? '…' : '.'} {m.san}
                     </span>
-                    <span className="truncate text-[11.5px] font-semibold text-ink-muted">
+                    <span className="min-w-0 truncate text-[11.5px] font-semibold text-ink-muted">
                       {m.coach.headline}
                     </span>
                   </button>
                   {retryable && (
                     <button
                       type="button"
-                      onClick={() => onStartRetryAtPly?.(m.ply)}
+                      onClick={() => {
+                        onStartRetryAtPly?.(m.ply);
+                        onAfterNavigate?.();
+                      }}
                       className="inline-flex min-h-[36px] shrink-0 items-center justify-center rounded-[7px] bg-[#e6f3d8] px-3 text-[11.5px] font-extrabold leading-none text-[#365314] hover:bg-[#d7eac2] active:bg-[#d7eac2] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7fbf45]"
                     >
                       Retry
@@ -307,17 +318,17 @@ export function MobileReviewSummary({
             <div className="mb-2 text-center text-[11px] font-bold uppercase tracking-[0.06em] text-ink-dim">
               Estimated game rating
             </div>
-            <div className="grid grid-cols-[1fr_1fr] gap-2">
-              <div>
-                <div className="mb-1 text-center text-[11px] font-bold text-ink-muted">
+            <div className="grid grid-cols-2 gap-2">
+              <div className="min-w-0">
+                <div className="mb-1 truncate text-center text-[11px] font-bold text-ink-muted">
                   {game.white.name} (est.)
                 </div>
                 <div className="flex h-9 items-center justify-center rounded-[7px] bg-[#f0eee9] font-mono text-[14px] font-extrabold text-[#1f1e1c] tabular-nums">
                   {review.whiteEstimatedRating ?? '—'}
                 </div>
               </div>
-              <div>
-                <div className="mb-1 text-center text-[11px] font-bold text-ink-muted">
+              <div className="min-w-0">
+                <div className="mb-1 truncate text-center text-[11px] font-bold text-ink-muted">
                   {game.black.name} (est.)
                 </div>
                 <div className="flex h-9 items-center justify-center rounded-[7px] bg-[#34312d] font-mono text-[14px] font-extrabold text-ink tabular-nums">
@@ -342,7 +353,7 @@ export function MobileReviewSummary({
         </button>
       </div>
 
-      <div className="sticky bottom-0 -mx-3 grid grid-cols-2 gap-2 border-t border-white/8 bg-[#262421] px-3 pb-[max(0.5rem,var(--pb-safe-bottom,env(safe-area-inset-bottom)))] pt-2.5">
+      <div className="sticky bottom-0 z-10 -mx-3 grid grid-cols-2 gap-2 border-t border-white/8 bg-[#262421] px-3 pb-[max(0.875rem,calc(env(safe-area-inset-bottom)+0.375rem))] pt-2.5">
         <button
           type="button"
           onClick={onShare}
@@ -353,7 +364,10 @@ export function MobileReviewSummary({
         </button>
         <button
           type="button"
-          onClick={onNewGame}
+          onClick={() => {
+            onNewGame();
+            onAfterNavigate?.();
+          }}
           className="pb-btn-secondary inline-flex h-11 items-center justify-center gap-2 rounded-[9px] text-[12.5px] font-bold"
         >
           <Plus size={15} />

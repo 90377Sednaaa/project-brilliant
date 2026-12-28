@@ -4,7 +4,14 @@ import { CoachAvatar, type CoachGender } from './CoachAvatar';
 import React, { useEffect, useRef, useState } from 'react';
 import { useMobileBack } from '@/lib/mobile-back';
 import {
+  BYOK_PROVIDER_PRESETS,
+  BYOK_THINKING_LEVELS,
+  getByokProviderPreset,
+  inferByokProviderPreset,
   REVIEW_DEPTH_PRESETS,
+  type ByokModelOption,
+  type ByokProviderPresetId,
+  type ByokThinkingLevel,
   type ReviewDepthPresetId,
   type TtsVoiceOption,
 } from '@project-brilliant/chess-core';
@@ -40,7 +47,11 @@ import {
   getStorageSummary,
   type UserPreferences,
 } from '@/lib/storage';
-import { testByokCoachConnection, testByokTtsConnection } from '@/lib/byok-test';
+import {
+  fetchByokCoachModels,
+  testByokCoachConnection,
+  testByokTtsConnection,
+} from '@/lib/byok-test';
 import { useDialogFocusTrap } from './GameOverOverlay';
 import { getRecommendedReviewWorkerCount } from '@/lib/stockfish-engine';
 import {
@@ -165,6 +176,14 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
   const [dataNotice, setDataNotice] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
   const [byokTest, setByokTest] = useState<{ busy: boolean; ok?: boolean; text: string } | null>(null);
   const [byokTtsTest, setByokTtsTest] = useState<{ busy: boolean; ok?: boolean; text: string } | null>(null);
+  const [byokModelsState, setByokModelsState] = useState<{
+    busy: boolean;
+    presetId?: ByokProviderPresetId;
+    items: ByokModelOption[];
+    error?: string;
+    fetched?: boolean;
+  }>({ busy: false, items: [] });
+  const [customModelMode, setCustomModelMode] = useState(false);
   const [activeTab, setActiveTab] = useState<'engine' | 'voice' | 'coach' | 'data'>('engine');
   const [cloudTtsOpen, setCloudTtsOpen] = useState(
     () => prefs.ttsTier === 'byok' || Boolean(prefs.byokTts?.apiKey?.trim())
@@ -359,6 +378,18 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
     refreshStorage();
   };
 
+  // Clear any stale Coach test result whenever its connection settings change.
+  useEffect(() => {
+    setByokTest(null);
+  }, [
+    prefs.byokCoach?.provider,
+    prefs.byokCoach?.presetId,
+    prefs.byokCoach?.apiKey,
+    prefs.byokCoach?.endpointUrl,
+    prefs.byokCoach?.model,
+    prefs.byokCoach?.thinkingLevel,
+  ]);
+
   const handleTestByok = async () => {
     if (!prefs.byokCoach) return;
     setByokTest({ busy: true, text: 'Testing connection…' });
@@ -367,6 +398,65 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
       setByokTest({ busy: false, ok: true, text: msg });
     } catch (err) {
       setByokTest({ busy: false, ok: false, text: err instanceof Error ? err.message : 'Connection failed.' });
+    }
+  };
+
+  const handleSelectByokPreset = (presetId: ByokProviderPresetId) => {
+    const preset = getByokProviderPreset(presetId);
+    setCustomModelMode(presetId === 'custom');
+    setByokModelsState({ busy: false, presetId, items: [] });
+    setByokTest(null);
+    updateByok({
+      presetId: preset.id,
+      provider: preset.provider,
+      endpointUrl: preset.provider === 'gemini' ? undefined : preset.endpointUrl,
+      model: preset.defaultModel,
+    });
+  };
+
+  const handleRefreshByokModels = async () => {
+    const presetId = inferByokProviderPreset(prefs.byokCoach);
+    const preset = getByokProviderPreset(presetId);
+    const config = prefs.byokCoach ?? {
+      provider: preset.provider,
+      presetId: preset.id,
+      apiKey: '',
+      model: preset.defaultModel,
+      endpointUrl: preset.provider === 'gemini' ? undefined : preset.endpointUrl,
+    };
+    setByokModelsState({ busy: true, presetId, items: [], error: undefined });
+    try {
+      const items = await fetchByokCoachModels(config);
+      if (items.length === 0) {
+        setByokModelsState({
+          busy: false,
+          presetId,
+          items: [],
+          fetched: true,
+          error: 'No chat models returned by this endpoint.',
+        });
+        return;
+      }
+      setByokModelsState({ busy: false, presetId, items, fetched: true });
+      const currentModel = config.model?.trim();
+      if (!currentModel || !items.some((m) => m.id === currentModel)) {
+        const preferred = items.find((m) => m.free)?.id ?? items[0]!.id;
+        if (!currentModel) {
+          updateByok({
+            presetId: preset.id,
+            provider: preset.provider,
+            endpointUrl: preset.provider === 'gemini' ? undefined : (config.endpointUrl ?? preset.endpointUrl),
+            model: preferred,
+          });
+        }
+      }
+    } catch (err) {
+      setByokModelsState({
+        busy: false,
+        presetId,
+        items: [],
+        error: err instanceof Error ? err.message : 'Could not load models.',
+      });
     }
   };
 
@@ -407,9 +497,11 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
     onUpdate({
       byokCoach: {
         provider: prefs.byokCoach?.provider ?? 'gemini',
+        presetId: prefs.byokCoach?.presetId,
         apiKey: prefs.byokCoach?.apiKey ?? '',
         model: prefs.byokCoach?.model,
         endpointUrl: prefs.byokCoach?.endpointUrl,
+        thinkingLevel: prefs.byokCoach?.thinkingLevel,
         ...patch,
       },
     });
@@ -430,7 +522,24 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
   const hasTtsKey = Boolean(prefs.byokTts?.apiKey?.trim());
 
   const provider = prefs.byokCoach?.provider ?? 'gemini';
+  const activePresetId = inferByokProviderPreset(prefs.byokCoach);
+  const activePreset = getByokProviderPreset(activePresetId);
+  const thinkingLevel: ByokThinkingLevel = prefs.byokCoach?.thinkingLevel ?? 'default';
+  const activeThinkingMeta =
+    BYOK_THINKING_LEVELS.find((l) => l.id === thinkingLevel) ?? BYOK_THINKING_LEVELS[0]!;
   const hasKey = Boolean(prefs.byokCoach?.apiKey?.trim());
+  const presetModelOptions: readonly ByokModelOption[] =
+    byokModelsState.presetId === activePresetId && byokModelsState.items.length > 0
+      ? byokModelsState.items
+      : activePreset.models;
+  const currentModelValue = prefs.byokCoach?.model?.trim() || activePreset.defaultModel;
+  const isModelInOptions = presetModelOptions.some((m) => m.id === currentModelValue);
+  const showCustomModelInput = customModelMode || activePresetId === 'custom' || (presetModelOptions.length > 0 && !isModelInOptions);
+  const effectiveEndpointUrl =
+    provider === 'gemini'
+      ? activePreset.endpointUrl
+      : prefs.byokCoach?.endpointUrl?.trim() || activePreset.endpointUrl;
+  const freeModelCount = presetModelOptions.filter((m) => m.free).length;
   const kokoroVoiceValue = KOKORO_VOICES.some((v) => v.id === prefs.ttsVoiceId)
     ? prefs.ttsVoiceId!
     : kokoroState.voiceId;
@@ -1264,7 +1373,7 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
         <SettingsCard
           icon={<Sparkles size={17} />}
           title="AI Coach (Bring Your Own Key)"
-          subtitle="The built-in coach always works offline for free. Add your own key for deeper conversational explanations, sent straight from your browser."
+          subtitle="The built-in coach always works offline for free. Pick a provider below — many include a free tier — and paste your key to unlock deeper explanations."
           right={<StatusChip tone={hasKey ? 'teal' : 'neutral'}>{hasKey ? 'Key saved locally' : 'Not configured'}</StatusChip>}
         >
           <div className="pb-subcard rounded-[10px] p-3.5">
@@ -1276,55 +1385,76 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
             />
           </div>
 
-          <div className="grid gap-3 sm:grid-cols-2">
-            <label className="block">
-              <span className="mb-1.5 block text-[11.5px] font-bold uppercase tracking-[0.06em] text-ink-dim">
-                Provider
+          {/* 1. Provider presets */}
+          <div>
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <span className="text-[11.5px] font-bold uppercase tracking-[0.06em] text-ink-dim">
+                1. Choose Provider
               </span>
-              <select
-                value={provider}
-                onChange={(e) => updateByok({ provider: e.target.value as 'gemini' | 'openai-compatible', model: undefined })}
-                aria-label="AI Coach provider"
-                className="pb-input w-full rounded-[8px] px-3 py-2 text-[16px] sm:text-[13px]"
-              >
-                <option value="gemini">Google Gemini</option>
-                <option value="openai-compatible">OpenAI-Compatible</option>
-              </select>
-            </label>
-
-            <label className="block">
-              <span className="mb-1.5 block text-[11.5px] font-bold uppercase tracking-[0.06em] text-ink-dim">
-                Model
+              <span className="text-[11px] font-medium text-ink-dim">
+                Auto-fills endpoint &amp; model list
               </span>
-              <input
-                type="text"
-                value={prefs.byokCoach?.model ?? ''}
-                onChange={(e) => updateByok({ model: e.target.value || undefined })}
-                placeholder={provider === 'gemini' ? 'gemini-2.5-flash' : 'gpt-4o-mini'}
-                className="pb-input w-full rounded-[8px] px-3 py-2 text-[16px] sm:text-[13px]"
-              />
-            </label>
+            </div>
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+              {BYOK_PROVIDER_PRESETS.map((preset) => {
+                const selected = preset.id === activePresetId;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => handleSelectByokPreset(preset.id)}
+                    className={`flex min-h-[52px] flex-col items-start justify-center rounded-[10px] border px-3 py-2 text-left transition-colors ${
+                      selected
+                        ? 'border-[#7fbf45] bg-[#252e1e] text-ink'
+                        : 'border-white/8 bg-[#201f1c] text-ink-muted hover:border-white/18 hover:text-ink'
+                    }`}
+                  >
+                    <span className="flex w-full items-center justify-between gap-1.5">
+                      <span className="truncate text-[12.5px] font-extrabold leading-tight">
+                        {preset.name}
+                      </span>
+                      {selected && <Check size={14} className="shrink-0 text-[#a9d874]" />}
+                    </span>
+                    {preset.hasFreeTier ? (
+                      <span
+                        className={`mt-1 inline-flex items-center rounded-[4px] px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.04em] leading-none ${
+                          selected
+                            ? 'bg-[#7fbf45]/25 text-[#c8ee9e]'
+                            : 'bg-[#2a3324] text-[#a9d874]'
+                        }`}
+                      >
+                        {preset.badge ?? 'Free tier'}
+                      </span>
+                    ) : (
+                      <span className="mt-1 text-[10px] font-semibold uppercase tracking-[0.04em] text-ink-dim">
+                        {preset.id === 'custom' ? 'Any URL' : 'Paid API'}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
-          {provider === 'openai-compatible' && (
-            <label className="block">
-              <span className="mb-1.5 block text-[11.5px] font-bold uppercase tracking-[0.06em] text-ink-dim">
-                Endpoint URL
+          {/* 2. API Key */}
+          <div>
+            <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11.5px] font-bold uppercase tracking-[0.06em] text-ink-dim">
+                2. API key {activePreset.apiKeyOptional ? '(optional)' : ''}
               </span>
-              <input
-                type="url"
-                value={prefs.byokCoach?.endpointUrl ?? ''}
-                onChange={(e) => updateByok({ endpointUrl: e.target.value.trim() || undefined })}
-                placeholder="https://api.openai.com/v1/chat/completions"
-                className="pb-input w-full rounded-[8px] px-3 py-2 text-[16px] sm:text-[13px]"
-              />
-            </label>
-          )}
-
-          <label className="block">
-            <span className="mb-1.5 block text-[11.5px] font-bold uppercase tracking-[0.06em] text-ink-dim">
-              API key
-            </span>
+              {activePreset.keyUrl && (
+                <a
+                  href={activePreset.keyUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-[11.5px] font-bold text-[#a9d874] hover:underline"
+                >
+                  <span>{activePreset.hasFreeTier ? 'Get free API key' : 'Get API key'}</span>
+                  <ExternalLink size={12} aria-hidden="true" />
+                </a>
+              )}
+            </div>
             <div className="flex gap-2">
               <div className="relative min-w-0 flex-1">
                 <KeyRound
@@ -1335,16 +1465,21 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
                   type={showKey ? 'text' : 'password'}
                   value={prefs.byokCoach?.apiKey ?? ''}
                   onChange={(e) => updateByok({ apiKey: e.target.value.trim() })}
-                  placeholder="Paste API key (stored locally in this browser)"
+                  placeholder={
+                    activePreset.apiKeyOptional
+                      ? 'Enter "ollama" (no real key needed)'
+                      : `Paste ${activePreset.name} API key (stored locally)`
+                  }
                   autoComplete="off"
                   spellCheck={false}
+                  aria-label="AI Coach API key"
                   className="pb-input w-full rounded-[8px] py-2 pl-9 pr-10 text-[16px] sm:text-[13px]"
                 />
                 <button
                   type="button"
                   onClick={() => setShowKey((v) => !v)}
-                    aria-label={showKey ? 'Hide API key' : 'Show API key'}
-                    className="absolute right-1.5 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-[6px] text-ink-muted transition-colors hover:bg-white/[0.06] hover:text-ink"
+                  aria-label={showKey ? 'Hide API key' : 'Show API key'}
+                  className="absolute right-1.5 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-[6px] text-ink-muted transition-colors hover:bg-white/[0.06] hover:text-ink"
                 >
                   {showKey ? <EyeOff size={14} /> : <Eye size={14} />}
                 </button>
@@ -1361,14 +1496,198 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
                 </button>
               )}
             </div>
-          </label>
+            {activePreset.keyHint && (
+              <p className="mt-1.5 text-[11.5px] leading-snug text-ink-muted">
+                {activePreset.keyHint}
+              </p>
+            )}
+          </div>
+
+          {/* 3. Model dropdown + live fetch + custom input */}
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11.5px] font-bold uppercase tracking-[0.06em] text-ink-dim">
+                3. Model
+                {freeModelCount > 0 ? (
+                  <span className="ml-1.5 rounded-[4px] bg-[#2a3324] px-1.5 py-0.5 text-[10px] font-bold text-[#a9d874]">
+                    {freeModelCount} free
+                  </span>
+                ) : null}
+              </span>
+              <div className="flex items-center gap-2">
+                {activePreset.modelsUrl || activePresetId === 'custom' ? (
+                  <button
+                    type="button"
+                    disabled={byokModelsState.busy}
+                    onClick={() => void handleRefreshByokModels()}
+                    className="inline-flex min-h-[32px] items-center gap-1 rounded-[6px] border border-white/10 bg-[#201f1c] px-2.5 text-[11px] font-bold text-ink-muted transition-colors hover:border-white/20 hover:text-ink disabled:opacity-50"
+                  >
+                    {byokModelsState.busy ? (
+                      <Loader2 size={12} className="animate-spin" />
+                    ) : (
+                      <RefreshCw size={12} />
+                    )}
+                    <span>
+                      {byokModelsState.presetId === activePresetId && byokModelsState.fetched
+                        ? 'Refresh list'
+                        : 'Load live list'}
+                    </span>
+                  </button>
+                ) : null}
+                {presetModelOptions.length > 0 && activePresetId !== 'custom' && (
+                  <button
+                    type="button"
+                    onClick={() => setCustomModelMode((v) => !v)}
+                    className="text-[11px] font-bold text-ink-muted underline-offset-2 hover:text-ink hover:underline"
+                  >
+                    {showCustomModelInput ? 'Use dropdown' : 'Custom ID'}
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {!showCustomModelInput && presetModelOptions.length > 0 ? (
+              <select
+                value={isModelInOptions ? currentModelValue : '__custom__'}
+                onChange={(e) => {
+                  const nextVal = e.target.value;
+                  if (nextVal === '__custom__') {
+                    setCustomModelMode(true);
+                    return;
+                  }
+                  setCustomModelMode(false);
+                  updateByok({
+                    presetId: activePreset.id,
+                    provider: activePreset.provider,
+                    model: nextVal,
+                  });
+                }}
+                aria-label="AI Coach model"
+                className="pb-input min-h-[44px] w-full rounded-[8px] px-3 py-2 text-[16px] sm:min-h-[40px] sm:text-[13px]"
+              >
+                {presetModelOptions.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.free ? `[FREE] ${m.label}` : m.label}
+                  </option>
+                ))}
+                <option value="__custom__">Custom model ID…</option>
+              </select>
+            ) : (
+              <input
+                type="text"
+                value={prefs.byokCoach?.model ?? ''}
+                onChange={(e) =>
+                  updateByok({
+                    presetId: activePreset.id,
+                    provider: activePreset.provider,
+                    model: e.target.value || undefined,
+                  })
+                }
+                placeholder={activePreset.defaultModel}
+                aria-label="Custom AI Coach model ID"
+                autoComplete="off"
+                spellCheck={false}
+                className="pb-input min-h-[44px] w-full rounded-[8px] px-3 py-2 font-mono text-[16px] sm:min-h-[40px] sm:text-[13px]"
+              />
+            )}
+
+            {byokModelsState.presetId === activePresetId && byokModelsState.error && (
+              <p className="text-[11.5px] leading-snug text-[#f59c99]" role="status">
+                {byokModelsState.error}
+              </p>
+            )}
+            {byokModelsState.presetId === activePresetId &&
+              byokModelsState.fetched &&
+              byokModelsState.items.length > 0 && (
+                <p className="text-[11px] leading-snug text-[#a9d874]" role="status">
+                  Loaded {byokModelsState.items.length} models from {activePreset.name}
+                  {freeModelCount > 0 ? ' (free models sorted first).' : '.'}
+                </p>
+              )}
+          </div>
+
+          {/* 4. Thinking level */}
+          <div className="pb-subcard space-y-2 rounded-[10px] p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11.5px] font-bold uppercase tracking-[0.06em] text-ink-dim">
+                4. Thinking level
+              </span>
+              <span className="rounded-[5px] bg-[#34312d] px-2 py-0.5 text-[10.5px] font-bold text-ink-muted">
+                {activeThinkingMeta.label}
+              </span>
+            </div>
+            <div
+              role="radiogroup"
+              aria-label="AI Coach thinking level"
+              className="grid grid-cols-3 gap-1.5 sm:grid-cols-6"
+            >
+              {BYOK_THINKING_LEVELS.map((opt) => {
+                const active = opt.id === thinkingLevel;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    onClick={() => updateByok({ thinkingLevel: opt.id })}
+                    className={`min-h-[40px] rounded-[8px] border px-2 text-[12px] font-bold transition-colors ${
+                      active
+                        ? 'border-[#7fbf45] bg-[#7fbf45] text-[#142009]'
+                        : 'border-white/8 bg-[#1c1b19] text-ink-muted hover:border-white/20 hover:text-ink'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+            <p className="text-[11.5px] leading-snug text-ink-muted">
+              {activeThinkingMeta.hint} Note: not every model accepts custom thinking settings — use{' '}
+              <span className="font-semibold text-ink">Default</span> if a provider rejects it.
+            </p>
+          </div>
+
+          {/* 5. Endpoint URL (auto-filled, editable for OpenAI-compatible) */}
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11.5px] font-bold uppercase tracking-[0.06em] text-ink-dim">
+                Endpoint URL
+              </span>
+              {provider !== 'gemini' &&
+                activePresetId !== 'custom' &&
+                prefs.byokCoach?.endpointUrl &&
+                prefs.byokCoach.endpointUrl !== activePreset.endpointUrl && (
+                  <button
+                    type="button"
+                    onClick={() => updateByok({ endpointUrl: activePreset.endpointUrl })}
+                    className="text-[11px] font-bold text-[#a9d874] hover:underline"
+                  >
+                    Reset to default
+                  </button>
+                )}
+            </div>
+            {provider === 'gemini' ? (
+              <div className="rounded-[8px] border border-white/8 bg-[#1c1b19] px-3 py-2 font-mono text-[12px] text-ink-muted">
+                {activePreset.endpointUrl}/models/{currentModelValue}:generateContent
+              </div>
+            ) : (
+              <input
+                type="url"
+                value={effectiveEndpointUrl}
+                onChange={(e) => updateByok({ endpointUrl: e.target.value.trim() || undefined })}
+                placeholder={activePreset.endpointUrl}
+                aria-label="AI Coach endpoint URL"
+                className="pb-input min-h-[44px] w-full rounded-[8px] px-3 py-2 font-mono text-[16px] sm:min-h-[40px] sm:text-[12.5px]"
+              />
+            )}
+          </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
             <button
               type="button"
               disabled={!hasKey || byokTest?.busy}
               onClick={() => void handleTestByok()}
-              className="pb-btn-secondary inline-flex min-h-[40px] items-center gap-1.5 rounded-[8px] px-3.5 text-[12.5px] font-bold disabled:opacity-45"
+              className="pb-btn-secondary inline-flex min-h-[44px] items-center gap-1.5 rounded-[8px] px-3.5 text-[12.5px] font-bold disabled:opacity-45 sm:min-h-[40px]"
             >
               {byokTest?.busy ? <Loader2 size={15} className="animate-spin" /> : <ShieldCheck size={15} />}
               <span>Test connection</span>

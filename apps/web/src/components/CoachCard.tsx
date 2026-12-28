@@ -53,7 +53,8 @@ function coachCacheKey(
 ): string {
   const model = config.model?.trim() || (config.provider === 'gemini' ? 'gemini-2.5-flash' : 'gpt-4o-mini');
   const endpoint = config.provider === 'gemini' ? '' : config.endpointUrl?.trim() || '';
-  return [config.provider, model, endpoint, gameId, move.ply, move.fenBefore, question.trim()].join('|');
+  const thinking = config.thinkingLevel ?? 'default';
+  return [config.provider, model, endpoint, thinking, gameId, move.ply, move.fenBefore, question.trim()].join('|');
 }
 
 function getCachedCoachReply(key: string): string | undefined {
@@ -226,6 +227,7 @@ export const CoachCard = React.memo(function CoachCard({
   const apiKey = byokCoach?.apiKey ?? '';
   const model = byokCoach?.model ?? '';
   const endpointUrl = byokCoach?.endpointUrl ?? '';
+  const thinkingLevel = byokCoach?.thinkingLevel ?? 'default';
 
   useEffect(() => {
     const seq = ++aiSeqRef.current;
@@ -301,6 +303,7 @@ export const CoachCard = React.memo(function CoachCard({
     apiKey,
     model,
     endpointUrl,
+    thinkingLevel,
   ]);
 
   const askAi = (rawQuestion?: string) => {

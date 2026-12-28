@@ -56,6 +56,8 @@ export interface MobileReviewPlayerProps {
   topPlayerBar?: React.ReactNode;
   bottomPlayerBar?: React.ReactNode;
   summary: React.ReactNode;
+  /** Optional render prop so the summary can dismiss the full-screen overlay after jumping to a move or retrying. */
+  renderSummary?: (close: () => void) => React.ReactNode;
   canGoFirst: boolean;
   canGoPrev?: boolean;
   canGoNext?: boolean;
@@ -178,6 +180,7 @@ export function MobileReviewPlayer({
   topPlayerBar,
   bottomPlayerBar,
   summary,
+  renderSummary,
   canGoFirst,
   canGoPrev,
   canGoNext,
@@ -905,8 +908,9 @@ export function MobileReviewPlayer({
         onClose={() => setSkillsOpen(false)}
         title="Game Review"
         backLabel="Back to review player"
+        bodyClassName="!pb-0"
       >
-        {summary}
+        {renderSummary ? renderSummary(() => setSkillsOpen(false)) : summary}
       </MobileFullPage>
     </div>
   );

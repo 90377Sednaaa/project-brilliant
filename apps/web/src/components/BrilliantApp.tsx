@@ -413,43 +413,52 @@ export function BrilliantApp() {
     });
   }, []);
 
-  // Pre-load the active downloadable neural voice in its worker (from browser cache) when selected.
+  // Pre-load the active downloadable neural voice in its worker (from browser cache) when idle.
   useEffect(() => {
-    if (prefs.ttsTier === 'kokoro') {
-      if (!getKokoroState().downloaded) return;
-      const timer = window.setTimeout(() => {
+    const runWarm = () => {
+      if (prefs.ttsTier === 'kokoro' && getKokoroState().downloaded) {
         ttsRef.current?.kokoro.warmup();
-      }, 800);
-      return () => window.clearTimeout(timer);
-    }
-    if (prefs.ttsTier === 'piper') {
-      if (!getPiperState().downloaded) return;
-      const timer = window.setTimeout(() => {
+      } else if (prefs.ttsTier === 'piper' && getPiperState().downloaded) {
         (ttsRef.current?.piper as unknown as { warmup?: () => void } | undefined)?.warmup?.();
-      }, 800);
-      return () => window.clearTimeout(timer);
+      }
+    };
+    if (prefs.ttsTier !== 'kokoro' && prefs.ttsTier !== 'piper') return;
+    if (typeof window === 'undefined') return;
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof win.requestIdleCallback === 'function') {
+      const id = win.requestIdleCallback(runWarm, { timeout: 1500 });
+      return () => win.cancelIdleCallback?.(id);
     }
+    const timer = window.setTimeout(runWarm, 900);
+    return () => window.clearTimeout(timer);
   }, [prefs.ttsTier]);
 
-  // Background pre-fetch upcoming Game Review lines for neural/cloud TTS so stepping and
-  // Explain play instantaneously — even when auto-read is off (manual Explain benefits).
+  // Background pre-fetch upcoming Game Review opening chunks for neural/cloud TTS so stepping
+  // and Explain start playback promptly without clogging the single-threaded WASM worker.
   useEffect(() => {
     if (!review || reviewing || !prefs.ttsEnabled) return;
     if (prefs.ttsTier !== 'kokoro' && prefs.ttsTier !== 'piper' && prefs.ttsTier !== 'byok') return;
     const currentMove = review.moves.find((m) => m.ply === currentPly);
     const nextMove = review.moves.find((m) => m.ply === currentPly + 1);
-    const texts = new Set<string>();
-    if (currentMove?.coach?.spokenText) texts.add(currentMove.coach.spokenText);
-    if (nextMove?.coach?.spokenText) texts.add(nextMove.coach.spokenText);
-    if (currentMove?.coach?.headline && currentMove?.coach?.explanation) {
-      texts.add(`${currentMove.coach.headline}. ${currentMove.coach.explanation}`);
+    const jobs: Array<{ text: string; maxChunks: number }> = [];
+    if (currentMove?.coach?.spokenText) {
+      jobs.push({ text: currentMove.coach.spokenText, maxChunks: 2 });
+    } else if (currentMove?.coach?.headline && currentMove?.coach?.explanation) {
+      jobs.push({ text: `${currentMove.coach.headline}. ${currentMove.coach.explanation}`, maxChunks: 2 });
     }
-    if (texts.size === 0) return;
+    if (nextMove?.coach?.spokenText) {
+      jobs.push({ text: nextMove.coach.spokenText, maxChunks: 1 });
+    }
+    if (jobs.length === 0) return;
     const tier = prefs.ttsTier;
     const voiceId = prefs.ttsVoiceId;
     const timer = window.setTimeout(() => {
-      for (const text of texts) ttsRef.current?.prefetch(tier, text, voiceId);
-    }, 300);
+      ttsRef.current?.cancelPrefetch();
+      for (const job of jobs) ttsRef.current?.prefetch(tier, job.text, voiceId, job.maxChunks);
+    }, 220);
     return () => window.clearTimeout(timer);
   }, [review, reviewing, currentPly, prefs.ttsEnabled, prefs.ttsTier, prefs.ttsVoiceId]);
 
@@ -506,7 +515,7 @@ export function BrilliantApp() {
 
   const prefetchText = useCallback((text: string) => {
     if (!text || !prefsRef.current.ttsEnabled) return;
-    ttsRef.current?.prefetch(prefsRef.current.ttsTier, text, prefsRef.current.ttsVoiceId);
+    ttsRef.current?.prefetch(prefsRef.current.ttsTier, text, prefsRef.current.ttsVoiceId, 1);
   }, []);
 
   const stopSpeak = useCallback(() => {
@@ -2591,6 +2600,31 @@ export function BrilliantApp() {
                 <div className="p-4 text-[13px] text-ink-muted">No review available yet.</div>
               )
             }
+            renderSummary={(close) =>
+              review ? (
+                <MobileReviewSummary
+                  review={review}
+                  game={game}
+                  currentPly={currentPly}
+                  onSelectPly={(ply) => goToPly(ply, true)}
+                  onShare={() => void handleSharePgn()}
+                  shareCopied={shareCopied}
+                  onNewGame={() => openMorePage('import')}
+                  expanded={summaryExpanded}
+                  onToggleExpanded={() => setSummaryExpanded((v) => !v)}
+                  onStartRetryAtPly={(ply) => {
+                    goToPly(ply, true);
+                    setRetrySolved(null);
+                    setRetryChecking(false);
+                    setRetryState('active');
+                  }}
+                  onAfterNavigate={close}
+                  hideTitle
+                />
+              ) : (
+                <div className="p-4 text-[13px] text-ink-muted">No review available yet.</div>
+              )
+            }
             canGoFirst={canGoFirst}
             canGoPrev={canGoPrev}
             canGoNext={canGoNext}
@@ -2663,6 +2697,31 @@ export function BrilliantApp() {
                     setRetryChecking(false);
                     setRetryState('active');
                   }}
+                  hideTitle
+                />
+              ) : (
+                <div className="p-4 text-[13px] text-ink-muted">No review available yet.</div>
+              )
+            }
+            renderSummary={(close) =>
+              review ? (
+                <MobileReviewSummary
+                  review={review}
+                  game={game}
+                  currentPly={currentPly}
+                  onSelectPly={(ply) => goToPly(ply, true)}
+                  onShare={() => void handleSharePgn()}
+                  shareCopied={shareCopied}
+                  onNewGame={() => openMorePage('import')}
+                  expanded={summaryExpanded}
+                  onToggleExpanded={() => setSummaryExpanded((v) => !v)}
+                  onStartRetryAtPly={(ply) => {
+                    goToPly(ply, true);
+                    setRetrySolved(null);
+                    setRetryChecking(false);
+                    setRetryState('active');
+                  }}
+                  onAfterNavigate={close}
                   hideTitle
                 />
               ) : (

@@ -51,6 +51,8 @@ export interface MobileAnalysisViewProps {
   onExitVariation?: () => void;
   board: React.ReactNode;
   summary: React.ReactNode;
+  /** Optional render prop so the summary can dismiss the full-screen overlay after jumping to a move or retrying. */
+  renderSummary?: (close: () => void) => React.ReactNode;
   canGoPrev: boolean;
   canGoNext: boolean;
   onSelectPly: (ply: number) => void;
@@ -94,6 +96,7 @@ export function MobileAnalysisView({
   onExitVariation,
   board,
   summary,
+  renderSummary,
   canGoPrev,
   canGoNext,
   onSelectPly,
@@ -552,8 +555,9 @@ export function MobileAnalysisView({
         onClose={() => setSummaryOpen(false)}
         title="Game Review"
         backLabel="Back to analysis"
+        bodyClassName="!pb-0"
       >
-        {summary}
+        {renderSummary ? renderSummary(() => setSummaryOpen(false)) : summary}
       </MobileFullPage>
     </div>
   );

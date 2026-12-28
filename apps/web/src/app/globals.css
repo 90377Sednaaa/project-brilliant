@@ -1084,11 +1084,11 @@ body {
 @keyframes pb-view-enter {
   from {
     opacity: 0;
-    transform: translateY(6px);
+    transform: translate3d(0, 6px, 0);
   }
   to {
     opacity: 1;
-    transform: translateY(0);
+    transform: translate3d(0, 0, 0);
   }
 }
 
@@ -1098,10 +1098,10 @@ body {
 
 @keyframes pb-drawer-in {
   from {
-    transform: translateX(-100%);
+    transform: translate3d(-100%, 0, 0);
   }
   to {
-    transform: translateX(0);
+    transform: translate3d(0, 0, 0);
   }
 }
 
@@ -1142,27 +1142,29 @@ body {
 
 @keyframes pb-sheet-enter {
   from {
-    transform: translateY(100%);
+    transform: translate3d(0, 100%, 0);
   }
   to {
-    transform: translateY(0);
+    transform: translate3d(0, 0, 0);
   }
 }
 
 @keyframes pb-sheet-exit {
   from {
-    transform: translateY(0);
+    transform: translate3d(0, 0, 0);
   }
   to {
-    transform: translateY(100%);
+    transform: translate3d(0, 100%, 0);
   }
 }
 
 .pb-sheet-enter {
+  will-change: transform;
   animation: pb-sheet-enter 380ms var(--m3-ease-emphasized-decel) both;
 }
 
 .pb-sheet-exit {
+  will-change: transform;
   animation: pb-sheet-exit 220ms var(--m3-ease-emphasized-accel) both;
 }
 
@@ -1170,30 +1172,32 @@ body {
 @keyframes pb-page-enter {
   from {
     opacity: 0.92;
-    transform: translateX(28px);
+    transform: translate3d(28px, 0, 0);
   }
   to {
     opacity: 1;
-    transform: translateX(0);
+    transform: translate3d(0, 0, 0);
   }
 }
 
 @keyframes pb-page-exit {
   from {
     opacity: 1;
-    transform: translateX(0);
+    transform: translate3d(0, 0, 0);
   }
   to {
     opacity: 0;
-    transform: translateX(24px);
+    transform: translate3d(24px, 0, 0);
   }
 }
 
 .pb-page-enter {
+  will-change: transform, opacity;
   animation: pb-page-enter 220ms var(--m3-ease-emphasized-decel) both;
 }
 
 .pb-page-exit {
+  will-change: transform, opacity;
   animation: pb-page-exit 160ms var(--m3-ease-emphasized-accel) both;
 }
 

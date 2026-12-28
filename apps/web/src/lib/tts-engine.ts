@@ -1,7 +1,11 @@
 import type { TtsAdapter, TtsSpeakOptions, TtsTierId, TtsVoiceOption } from '@project-brilliant/chess-core';
-import { chunkTextForSpeech } from './tts-text';
+import {
+  chunkTextForSpeech,
+  SPEECH_CHUNK_MAX_CHARS,
+  SPEECH_FIRST_CHUNK_MAX_CHARS,
+} from './tts-text';
 
-export { chunkTextForSpeech } from './tts-text';
+export { chunkTextForSpeech, SPEECH_FIRST_CHUNK_MAX_CHARS } from './tts-text';
 
 const KOKORO_CACHE_KEY = 'pb_kokoro_model_state_v1';
 
@@ -285,6 +289,11 @@ interface PendingWorkerRequest {
 /** 0 = speak (high priority), 1 = prefetch (low priority). */
 type SynthPriority = 0 | 1;
 
+interface CachedChunk {
+  wav: ArrayBuffer;
+  decoded?: AudioBuffer;
+}
+
 interface SynthJob {
   kind: 'synth';
   cacheKey: string;
@@ -292,8 +301,8 @@ interface SynthJob {
   voice: string;
   priority: SynthPriority;
   started: boolean;
-  promise: Promise<Blob>;
-  resolve: (blob: Blob) => void;
+  promise: Promise<CachedChunk>;
+  resolve: (chunk: CachedChunk) => void;
   reject: (err: Error) => void;
 }
 
@@ -334,10 +343,12 @@ abstract class ChunkedWorkerTtsAdapter implements TtsAdapter {
 
   private queue: QueueJob[] = [];
   private chunkJobs = new Map<string, SynthJob>();
-  private chunkCache = new Map<string, Blob>();
+  private chunkCache = new Map<string, CachedChunk>();
   private pumping = false;
 
   private readonly stopSignal = new StopSignal();
+  private audioCtx: AudioContext | null = null;
+  private activeSources = new Set<AudioBufferSourceNode>();
   private currentAudio: HTMLAudioElement | null = null;
   private currentUrl: string | null = null;
   private playbackAbort: (() => void) | null = null;
@@ -456,25 +467,58 @@ abstract class ChunkedWorkerTtsAdapter implements TtsAdapter {
 
   // ----- Chunk cache + priority scheduler ---------------------------------
 
-  private cacheGet(key: string): Blob | undefined {
-    const blob = this.chunkCache.get(key);
-    if (!blob) return undefined;
+  private cacheGet(key: string): CachedChunk | undefined {
+    const entry = this.chunkCache.get(key);
+    if (!entry) return undefined;
     this.chunkCache.delete(key);
-    this.chunkCache.set(key, blob);
-    return blob;
+    this.chunkCache.set(key, entry);
+    return entry;
   }
 
-  private cachePut(key: string, blob: Blob): void {
+  private cachePut(key: string, entry: CachedChunk): void {
     if (this.chunkCache.has(key)) this.chunkCache.delete(key);
     while (this.chunkCache.size >= ChunkedWorkerTtsAdapter.CHUNK_CACHE_LIMIT) {
       const oldest = this.chunkCache.keys().next().value;
       if (oldest === undefined) break;
       this.chunkCache.delete(oldest);
     }
-    this.chunkCache.set(key, blob);
+    this.chunkCache.set(key, entry);
   }
 
-  private getChunk(text: string, voice: string, priority: SynthPriority): Promise<Blob> {
+  private getAudioContext(): AudioContext | null {
+    if (typeof window === 'undefined') return null;
+    const Ctor =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!Ctor) return null;
+    if (!this.audioCtx || this.audioCtx.state === 'closed') {
+      try {
+        this.audioCtx = new Ctor({ latencyHint: 'interactive' });
+      } catch {
+        try {
+          this.audioCtx = new Ctor();
+        } catch {
+          return null;
+        }
+      }
+    }
+    return this.audioCtx;
+  }
+
+  private async ensureDecoded(entry: CachedChunk): Promise<AudioBuffer | null> {
+    if (entry.decoded) return entry.decoded;
+    const ctx = this.getAudioContext();
+    if (!ctx) return null;
+    try {
+      const decoded = await ctx.decodeAudioData(entry.wav.slice(0));
+      entry.decoded = decoded;
+      return decoded;
+    } catch {
+      return null;
+    }
+  }
+
+  private getChunk(text: string, voice: string, priority: SynthPriority): Promise<CachedChunk> {
     const cacheKey = `${voice}|${text}`;
     const cached = this.cacheGet(cacheKey);
     if (cached) return Promise.resolve(cached);
@@ -484,9 +528,9 @@ abstract class ChunkedWorkerTtsAdapter implements TtsAdapter {
       if (priority < existing.priority && !existing.started) existing.priority = priority;
       return existing.promise;
     }
-    let resolve!: (blob: Blob) => void;
+    let resolve!: (chunk: CachedChunk) => void;
     let reject!: (err: Error) => void;
-    const promise = new Promise<Blob>((res, rej) => {
+    const promise = new Promise<CachedChunk>((res, rej) => {
       resolve = res;
       reject = rej;
     });
@@ -527,9 +571,11 @@ abstract class ChunkedWorkerTtsAdapter implements TtsAdapter {
           } else {
             await this.ensureReady();
             const buffer = await this.rawRequest<ArrayBuffer>(this.buildSynthMessage(job.text, job.voice));
-            const blob = new Blob([buffer], { type: 'audio/wav' });
-            this.cachePut(job.cacheKey, blob);
-            job.resolve(blob);
+            const entry: CachedChunk = { wav: buffer };
+            // Pre-decode while idle so playback starts with zero decode hitch.
+            void this.ensureDecoded(entry);
+            this.cachePut(job.cacheKey, entry);
+            job.resolve(entry);
           }
         } catch (err) {
           job.reject(toError(err));
@@ -562,13 +608,34 @@ abstract class ChunkedWorkerTtsAdapter implements TtsAdapter {
     this.queue = keep;
   }
 
+  /** Drops unstarted low-priority prefetch jobs so the worker prioritizes the latest move. */
+  cancelPendingPrefetch(): void {
+    if (this.queue.length === 0) return;
+    const keep: QueueJob[] = [];
+    for (const job of this.queue) {
+      if (job.priority === 1 && !job.started) {
+        if (job.kind === 'synth' && this.chunkJobs.get(job.cacheKey) === job) {
+          this.chunkJobs.delete(job.cacheKey);
+        }
+        job.reject(new Error('Prefetch superseded.'));
+      } else {
+        keep.push(job);
+      }
+    }
+    this.queue = keep;
+  }
+
   // ----- Prefetch ----------------------------------------------------------
 
-  prefetch(text: string, voiceId?: string): void {
+  prefetch(text: string, voiceId?: string, maxChunks = 2): void {
     const clean = text.trim();
     if (!clean || !this.isModelAvailable()) return;
     const voice = this.resolveVoice(voiceId);
-    for (const chunk of chunkTextForSpeech(clean)) {
+    const chunks = chunkTextForSpeech(clean, SPEECH_CHUNK_MAX_CHARS, SPEECH_FIRST_CHUNK_MAX_CHARS).slice(
+      0,
+      Math.max(1, maxChunks)
+    );
+    for (const chunk of chunks) {
       const key = `${voice}|${chunk}`;
       if (this.chunkCache.has(key)) {
         this.cacheGet(key);
@@ -579,11 +646,63 @@ abstract class ChunkedWorkerTtsAdapter implements TtsAdapter {
     }
   }
 
-  // ----- Playback ----------------------------------------------------------
+  // ----- Playback (Web Audio gapless primary, HTMLAudio fallback) ----------
 
-  private playChunk(blob: Blob, rate: number, onStart?: () => void): Promise<'ended' | 'error' | 'stopped'> {
+  private playBufferWebAudio(
+    ctx: AudioContext,
+    audioBuffer: AudioBuffer,
+    rate: number,
+    onStart?: () => void
+  ): Promise<'ended' | 'error' | 'stopped'> {
     return new Promise((resolve) => {
-      const url = URL.createObjectURL(blob);
+      let settled = false;
+      const source = ctx.createBufferSource();
+      source.buffer = audioBuffer;
+      source.playbackRate.value = Math.max(0.5, Math.min(2, rate));
+      source.connect(ctx.destination);
+      this.activeSources.add(source);
+
+      const finish = (kind: 'ended' | 'error' | 'stopped') => {
+        if (settled) return;
+        settled = true;
+        source.onended = null;
+        this.activeSources.delete(source);
+        if (this.playbackAbort === abort) this.playbackAbort = null;
+        try {
+          source.disconnect();
+        } catch {
+          // ignore
+        }
+        resolve(kind);
+      };
+
+      const abort = () => {
+        try {
+          source.stop(0);
+        } catch {
+          // already stopped
+        }
+        finish('stopped');
+      };
+
+      this.playbackAbort = abort;
+      source.onended = () => finish('ended');
+      try {
+        source.start(0);
+        onStart?.();
+      } catch {
+        finish('error');
+      }
+    });
+  }
+
+  private playChunkHtmlAudio(
+    wav: ArrayBuffer,
+    rate: number,
+    onStart?: () => void
+  ): Promise<'ended' | 'error' | 'stopped'> {
+    return new Promise((resolve) => {
+      const url = URL.createObjectURL(new Blob([wav], { type: 'audio/wav' }));
       const audio = new Audio(url);
       audio.playbackRate = rate;
       let settled = false;
@@ -614,10 +733,46 @@ abstract class ChunkedWorkerTtsAdapter implements TtsAdapter {
     });
   }
 
+  private async playChunk(
+    entry: CachedChunk,
+    rate: number,
+    onStart?: () => void
+  ): Promise<'ended' | 'error' | 'stopped'> {
+    const ctx = this.getAudioContext();
+    if (ctx) {
+      if (ctx.state === 'suspended') {
+        try {
+          await ctx.resume();
+        } catch {
+          // fall through to HTMLAudio if Web Audio cannot unlock
+        }
+      }
+      if (ctx.state === 'running') {
+        const decoded = await this.ensureDecoded(entry);
+        if (decoded) {
+          return this.playBufferWebAudio(ctx, decoded, rate, onStart);
+        }
+      }
+    }
+    return this.playChunkHtmlAudio(entry.wav, rate, onStart);
+  }
+
   private stopPlayback(): void {
     const abort = this.playbackAbort;
     this.playbackAbort = null;
     if (abort) abort();
+    if (this.activeSources.size > 0) {
+      for (const source of this.activeSources) {
+        source.onended = null;
+        try {
+          source.stop(0);
+          source.disconnect();
+        } catch {
+          // ignore
+        }
+      }
+      this.activeSources.clear();
+    }
     if (this.currentAudio) {
       const audio = this.currentAudio;
       this.currentAudio = null;
@@ -634,11 +789,17 @@ abstract class ChunkedWorkerTtsAdapter implements TtsAdapter {
   async speak(text: string, options?: TtsSpeakOptions): Promise<void> {
     this.stop();
     const token = ++this.speakToken;
-    const chunks = chunkTextForSpeech(text);
+    const chunks = chunkTextForSpeech(text, SPEECH_CHUNK_MAX_CHARS, SPEECH_FIRST_CHUNK_MAX_CHARS);
     if (chunks.length === 0) return;
     if (!this.isModelAvailable()) throw new Error(this.notReadyMessage());
     const voice = this.resolveVoice(options?.voiceId);
     const rate = options?.rate ?? 1.0;
+
+    // Unlock AudioContext synchronously inside the user gesture before awaiting WASM synthesis.
+    const ctx = this.getAudioContext();
+    if (ctx && ctx.state === 'suspended') {
+      void ctx.resume().catch(() => undefined);
+    }
 
     let ready: void | typeof STOPPED;
     try {
@@ -650,17 +811,17 @@ abstract class ChunkedWorkerTtsAdapter implements TtsAdapter {
     if (ready === STOPPED || token !== this.speakToken) return;
 
     let started = false;
-    let nextChunk: Promise<Blob> | null = null;
+    let nextChunk: Promise<CachedChunk> | null = null;
     for (let i = 0; i < chunks.length; i++) {
       const chunk = chunks[i]!;
       const current = nextChunk ?? this.getChunk(chunk, voice, 0);
       nextChunk = null;
 
-      let blob: Blob;
+      let entry: CachedChunk;
       try {
         const result = await this.stopSignal.race(current);
         if (result === STOPPED || token !== this.speakToken) return;
-        blob = result;
+        entry = result;
       } catch (err) {
         if (token !== this.speakToken) return;
         this.stopPlayback();
@@ -668,14 +829,16 @@ abstract class ChunkedWorkerTtsAdapter implements TtsAdapter {
         return;
       }
 
-      // Pipeline: synthesize the next chunk while the current one plays.
+      // Pipeline: synthesize + decode the next chunk while the current one plays.
       if (i + 1 < chunks.length) {
         nextChunk = this.getChunk(chunks[i + 1]!, voice, 0);
-        nextChunk.catch(() => undefined);
+        nextChunk.then((nextEntry) => {
+          void this.ensureDecoded(nextEntry);
+        }, () => undefined);
       }
 
       const kind = await this.playChunk(
-        blob,
+        entry,
         rate,
         started
           ? undefined
@@ -747,6 +910,12 @@ const KOKORO_WORKER_SOURCE = [
   "      self.postMessage({ type: 'init-done', id: msg.id });",
   "      return;",
   "    }",
+  "    if (msg.type === 'warm') {",
+  "      const tts = await getTts();",
+  "      try { await tts.generate('Hi.', { voice: msg.voice || 'af_heart' }); } catch (e) {}",
+  "      self.postMessage({ type: 'ready', id: msg.id });",
+  "      return;",
+  "    }",
   "    if (msg.type === 'generate') {",
   "      if (!ttsPromise) throw new Error('Kokoro model is not loaded yet.');",
   "      const tts = await getTts();",
@@ -793,6 +962,7 @@ class KokoroLocalTtsAdapter extends ChunkedWorkerTtsAdapter {
 
   protected onWorkerReset(): void {
     this.readyPromise = null;
+    this.warmed = false;
   }
 
   protected async ensureReady(): Promise<void> {
@@ -838,11 +1008,28 @@ class KokoroLocalTtsAdapter extends ChunkedWorkerTtsAdapter {
     onProgress?.(100, 'Natural voice ready offline!');
   }
 
-  /** Loads the model in the background (off the main thread) so the first request is faster. */
+  private warmed = false;
+
+  /** Loads the model and compiles ONNX WASM kernels in the background so the first tap is fast. */
   warmup(): void {
     if (!getKokoroState().downloaded) return;
-    if (this.readyPromise) return;
-    void this.downloadAndInit().catch(() => undefined);
+    if (this.readyPromise && this.warmed) return;
+    const voice = this.resolveVoice(undefined);
+    void this.downloadAndInit()
+      .then(() => {
+        if (this.warmed) return;
+        this.warmed = true;
+        return this.enqueueControl(1, async () => {
+          try {
+            await this.rawRequest<void>({ type: 'warm', voice });
+          } catch {
+            this.warmed = false;
+          }
+        });
+      })
+      .catch(() => {
+        this.warmed = false;
+      });
   }
 
   async clearCachedModel(): Promise<void> {
@@ -1337,14 +1524,18 @@ export function createTtsController(getByokConfig: () => ByokTtsConfig | undefin
       if (tier === 'byok' && byok.isSupported()) return byok;
       return osTts;
     },
-    prefetch(tier: TtsTierId, text: string, voiceId?: string) {
+    prefetch(tier: TtsTierId, text: string, voiceId?: string, maxChunks?: number) {
       if (tier === 'kokoro' && getKokoroState().downloaded) {
-        kokoroTts.prefetch(text, voiceId);
+        kokoroTts.prefetch(text, voiceId, maxChunks);
       } else if (tier === 'piper' && getPiperState().downloaded) {
-        piperTts.prefetch(text, voiceId);
+        piperTts.prefetch(text, voiceId, maxChunks);
       } else if (tier === 'byok' && byok.isSupported()) {
         byok.prefetch(text, voiceId);
       }
+    },
+    cancelPrefetch() {
+      kokoroTts.cancelPendingPrefetch();
+      piperTts.cancelPendingPrefetch();
     },
     stopAll() {
       osTts.stop();

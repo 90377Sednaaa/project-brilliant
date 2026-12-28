@@ -400,11 +400,256 @@ export function buildCoachPrompt(request: AiCoachRequest): string {
     .join('\n');
 }
 
+export type ByokThinkingLevel = 'default' | 'off' | 'minimal' | 'low' | 'medium' | 'high';
+
+export type ByokProviderPresetId =
+  | 'gemini'
+  | 'openrouter'
+  | 'groq'
+  | 'cerebras'
+  | 'openai'
+  | 'deepseek'
+  | 'mistral'
+  | 'ollama'
+  | 'custom';
+
+export interface ByokModelOption {
+  id: string;
+  label: string;
+  free?: boolean;
+  reasoning?: boolean;
+}
+
+export interface ByokProviderPreset {
+  id: ByokProviderPresetId;
+  name: string;
+  provider: 'gemini' | 'openai-compatible';
+  /** Default chat completions URL (OpenAI-compatible) or base API URL (Gemini). */
+  endpointUrl: string;
+  /** Optional endpoint used to fetch live model IDs from the provider. */
+  modelsUrl?: string;
+  /** Short badge/hint shown on preset cards. */
+  badge?: string;
+  hasFreeTier: boolean;
+  keyUrl?: string;
+  keyHint?: string;
+  apiKeyOptional?: boolean;
+  supportsThinking: boolean;
+  defaultModel: string;
+  models: readonly ByokModelOption[];
+}
+
+export const BYOK_THINKING_LEVELS: readonly {
+  id: ByokThinkingLevel;
+  label: string;
+  hint: string;
+}[] = [
+  { id: 'default', label: 'Default', hint: 'Provider default (works on every model).' },
+  { id: 'off', label: 'Off', hint: 'Fastest replies; disables extra reasoning where supported.' },
+  { id: 'minimal', label: 'Minimal', hint: 'Light reasoning with very low latency.' },
+  { id: 'low', label: 'Low', hint: 'Quick reasoning for everyday move notes.' },
+  { id: 'medium', label: 'Medium', hint: 'Balanced reasoning depth and speed.' },
+  { id: 'high', label: 'High', hint: 'Deepest reasoning; slower and uses more tokens.' },
+] as const;
+
+export const BYOK_PROVIDER_PRESETS: readonly ByokProviderPreset[] = [
+  {
+    id: 'gemini',
+    name: 'Google Gemini',
+    provider: 'gemini',
+    endpointUrl: 'https://generativelanguage.googleapis.com/v1beta',
+    modelsUrl: 'https://generativelanguage.googleapis.com/v1beta/models',
+    badge: 'Free tier',
+    hasFreeTier: true,
+    keyUrl: 'https://aistudio.google.com/apikey',
+    keyHint: 'Free API key from Google AI Studio (no card required).',
+    supportsThinking: true,
+    defaultModel: 'gemini-2.5-flash',
+    models: [
+      { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash (Default · Fast)', free: true, reasoning: true },
+      { id: 'gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash-Lite (Fastest)', free: true, reasoning: true },
+      { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro (Strongest)', reasoning: true },
+      { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite (Free tier)', free: true, reasoning: true },
+      { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash (Free tier)', free: true, reasoning: true },
+    ],
+  },
+  {
+    id: 'openrouter',
+    name: 'OpenRouter',
+    provider: 'openai-compatible',
+    endpointUrl: 'https://openrouter.ai/api/v1/chat/completions',
+    modelsUrl: 'https://openrouter.ai/api/v1/models',
+    badge: 'Free models',
+    hasFreeTier: true,
+    keyUrl: 'https://openrouter.ai/keys',
+    keyHint: 'Access many free & paid models with one key.',
+    supportsThinking: true,
+    defaultModel: 'openrouter/free',
+    models: [
+      { id: 'openrouter/free', label: 'OpenRouter Free Router (Auto)', free: true },
+      { id: 'google/gemma-3-27b-it:free', label: 'Gemma 3 27B IT', free: true },
+      { id: 'meta-llama/llama-3.3-70b-instruct:free', label: 'Llama 3.3 70B Instruct', free: true },
+      { id: 'nvidia/nemotron-nano-9b-v2:free', label: 'Nemotron Nano 9B v2', free: true, reasoning: true },
+      { id: 'qwen/qwen3-coder:free', label: 'Qwen3 Coder', free: true, reasoning: true },
+      { id: 'openai/gpt-4o-mini', label: 'GPT-4o mini (Low cost)' },
+      { id: 'anthropic/claude-sonnet-4', label: 'Claude Sonnet 4' },
+    ],
+  },
+  {
+    id: 'groq',
+    name: 'Groq',
+    provider: 'openai-compatible',
+    endpointUrl: 'https://api.groq.com/openai/v1/chat/completions',
+    modelsUrl: 'https://api.groq.com/openai/v1/models',
+    badge: 'Free · Ultra fast',
+    hasFreeTier: true,
+    keyUrl: 'https://console.groq.com/keys',
+    keyHint: 'Generous free tier with ultra-low latency.',
+    supportsThinking: true,
+    defaultModel: 'llama-3.3-70b-versatile',
+    models: [
+      { id: 'llama-3.3-70b-versatile', label: 'Llama 3.3 70B Versatile', free: true },
+      { id: 'llama-3.1-8b-instant', label: 'Llama 3.1 8B Instant (Fastest)', free: true },
+      { id: 'openai/gpt-oss-120b', label: 'GPT-OSS 120B (Reasoning)', free: true, reasoning: true },
+      { id: 'openai/gpt-oss-20b', label: 'GPT-OSS 20B (Fast reasoning)', free: true, reasoning: true },
+      { id: 'qwen/qwen3-32b', label: 'Qwen3 32B', free: true, reasoning: true },
+    ],
+  },
+  {
+    id: 'cerebras',
+    name: 'Cerebras',
+    provider: 'openai-compatible',
+    endpointUrl: 'https://api.cerebras.ai/v1/chat/completions',
+    modelsUrl: 'https://api.cerebras.ai/v1/models',
+    badge: 'Free tier',
+    hasFreeTier: true,
+    keyUrl: 'https://cloud.cerebras.ai/',
+    keyHint: 'Very fast free-tier inference.',
+    supportsThinking: true,
+    defaultModel: 'llama-3.3-70b',
+    models: [
+      { id: 'llama-3.3-70b', label: 'Llama 3.3 70B', free: true },
+      { id: 'llama3.1-8b', label: 'Llama 3.1 8B (Fastest)', free: true },
+      { id: 'gpt-oss-120b', label: 'GPT-OSS 120B (Reasoning)', free: true, reasoning: true },
+    ],
+  },
+  {
+    id: 'openai',
+    name: 'OpenAI',
+    provider: 'openai-compatible',
+    endpointUrl: 'https://api.openai.com/v1/chat/completions',
+    modelsUrl: 'https://api.openai.com/v1/models',
+    hasFreeTier: false,
+    keyUrl: 'https://platform.openai.com/api-keys',
+    keyHint: 'Requires OpenAI API billing credits.',
+    supportsThinking: true,
+    defaultModel: 'gpt-4o-mini',
+    models: [
+      { id: 'gpt-4o-mini', label: 'GPT-4o mini (Default · Low cost)' },
+      { id: 'gpt-4.1-mini', label: 'GPT-4.1 mini (Balanced)' },
+      { id: 'gpt-5-mini', label: 'GPT-5 mini (Reasoning)', reasoning: true },
+      { id: 'gpt-5', label: 'GPT-5 (Strongest)', reasoning: true },
+      { id: 'o4-mini', label: 'o4-mini (Reasoning)', reasoning: true },
+    ],
+  },
+  {
+    id: 'deepseek',
+    name: 'DeepSeek',
+    provider: 'openai-compatible',
+    endpointUrl: 'https://api.deepseek.com/v1/chat/completions',
+    modelsUrl: 'https://api.deepseek.com/v1/models',
+    hasFreeTier: false,
+    keyUrl: 'https://platform.deepseek.com/api_keys',
+    keyHint: 'Low-cost API key from DeepSeek Platform.',
+    supportsThinking: true,
+    defaultModel: 'deepseek-chat',
+    models: [
+      { id: 'deepseek-chat', label: 'DeepSeek Chat (Fast)' },
+      { id: 'deepseek-reasoner', label: 'DeepSeek Reasoner (Thinking)', reasoning: true },
+    ],
+  },
+  {
+    id: 'mistral',
+    name: 'Mistral',
+    provider: 'openai-compatible',
+    endpointUrl: 'https://api.mistral.ai/v1/chat/completions',
+    modelsUrl: 'https://api.mistral.ai/v1/models',
+    badge: 'Free tier',
+    hasFreeTier: true,
+    keyUrl: 'https://console.mistral.ai/api-keys/',
+    keyHint: 'Free Experiment plan available in La Plateforme.',
+    supportsThinking: true,
+    defaultModel: 'mistral-small-latest',
+    models: [
+      { id: 'mistral-small-latest', label: 'Mistral Small (Fast)', free: true },
+      { id: 'mistral-medium-latest', label: 'Mistral Medium (Balanced)', free: true },
+      { id: 'magistral-small-latest', label: 'Magistral Small (Reasoning)', free: true, reasoning: true },
+    ],
+  },
+  {
+    id: 'ollama',
+    name: 'Ollama (Local)',
+    provider: 'openai-compatible',
+    endpointUrl: 'http://localhost:11434/v1/chat/completions',
+    modelsUrl: 'http://localhost:11434/v1/models',
+    badge: 'Free · Local',
+    hasFreeTier: true,
+    keyHint: 'Runs locally on your PC — no real key needed (use "ollama").',
+    apiKeyOptional: true,
+    supportsThinking: true,
+    defaultModel: 'llama3.2',
+    models: [
+      { id: 'llama3.2', label: 'Llama 3.2 (Local · Fast)', free: true },
+      { id: 'qwen3:8b', label: 'Qwen3 8B (Local · Reasoning)', free: true, reasoning: true },
+      { id: 'gemma3:4b', label: 'Gemma 3 4B (Local · Light)', free: true },
+    ],
+  },
+  {
+    id: 'custom',
+    name: 'Custom Endpoint',
+    provider: 'openai-compatible',
+    endpointUrl: 'https://api.openai.com/v1/chat/completions',
+    hasFreeTier: false,
+    keyHint: 'Any OpenAI-compatible /v1/chat/completions endpoint (https:// or localhost).',
+    supportsThinking: true,
+    defaultModel: 'gpt-4o-mini',
+    models: [],
+  },
+] as const;
+
+export function getByokProviderPreset(id?: ByokProviderPresetId | string): ByokProviderPreset {
+  return BYOK_PROVIDER_PRESETS.find((p) => p.id === id) ?? BYOK_PROVIDER_PRESETS[0]!;
+}
+
+/** Infers the matching preset ID from saved provider + endpoint URL (for upgrading older configs). */
+export function inferByokProviderPreset(config?: {
+  presetId?: ByokProviderPresetId;
+  provider?: 'openai-compatible' | 'gemini';
+  endpointUrl?: string;
+}): ByokProviderPresetId {
+  if (config?.presetId && BYOK_PROVIDER_PRESETS.some((p) => p.id === config.presetId)) {
+    return config.presetId;
+  }
+  if (!config || config.provider === 'gemini') return 'gemini';
+  const raw = (config.endpointUrl ?? '').trim().toLowerCase();
+  if (!raw) return 'openai';
+  if (raw.includes('openrouter.ai')) return 'openrouter';
+  if (raw.includes('api.groq.com')) return 'groq';
+  if (raw.includes('api.cerebras.ai')) return 'cerebras';
+  if (raw.includes('api.openai.com')) return 'openai';
+  if (raw.includes('api.deepseek.com')) return 'deepseek';
+  if (raw.includes('api.mistral.ai')) return 'mistral';
+  if (raw.includes('localhost:11434') || raw.includes('127.0.0.1:11434')) return 'ollama';
+  return 'custom';
+}
+
 export interface ByokConfig {
   provider: 'openai-compatible' | 'gemini';
   apiKey: string;
   model?: string;
   endpointUrl?: string;
+  presetId?: ByokProviderPresetId;
+  thinkingLevel?: ByokThinkingLevel;
 }
 
 export const BYOK_COACH_DEFAULT_MODELS = {
@@ -414,6 +659,76 @@ export const BYOK_COACH_DEFAULT_MODELS = {
 
 export function resolveByokCoachModel(provider: ByokConfig['provider'], model?: string): string {
   return model?.trim() || BYOK_COACH_DEFAULT_MODELS[provider];
+}
+
+const THINKING_BUDGET_BY_LEVEL: Record<Exclude<ByokThinkingLevel, 'default'>, number> = {
+  off: 0,
+  minimal: 256,
+  low: 1024,
+  medium: 4096,
+  high: 8192,
+};
+
+const THINKING_MAX_OUTPUT_TOKENS: Record<Exclude<ByokThinkingLevel, 'default' | 'off'>, number> = {
+  minimal: 512,
+  low: 1024,
+  medium: 2048,
+  high: 4096,
+};
+
+const GEMINI_LEVEL_MAP: Record<Exclude<ByokThinkingLevel, 'default'>, 'MINIMAL' | 'LOW' | 'MEDIUM' | 'HIGH'> = {
+  off: 'MINIMAL',
+  minimal: 'MINIMAL',
+  low: 'LOW',
+  medium: 'MEDIUM',
+  high: 'HIGH',
+};
+
+const OPENAI_EFFORT_MAP: Record<Exclude<ByokThinkingLevel, 'default'>, 'none' | 'minimal' | 'low' | 'medium' | 'high'> = {
+  off: 'none',
+  minimal: 'minimal',
+  low: 'low',
+  medium: 'medium',
+  high: 'high',
+};
+
+/** Returns Gemini `thinkingConfig` + token budget tailored to the target model generation. */
+export function buildGeminiThinkingParams(
+  model: string,
+  level?: ByokThinkingLevel
+): { thinkingConfig?: Record<string, unknown>; maxOutputTokens: number } {
+  if (!level || level === 'default') return { maxOutputTokens: 220 };
+  const isGemini25 = /^gemini-2\.5/i.test(model.trim());
+  const maxOutputTokens = level === 'off' ? 220 : THINKING_MAX_OUTPUT_TOKENS[level];
+  if (isGemini25) {
+    return {
+      thinkingConfig: { thinkingBudget: THINKING_BUDGET_BY_LEVEL[level] },
+      maxOutputTokens,
+    };
+  }
+  return {
+    thinkingConfig: { thinkingLevel: GEMINI_LEVEL_MAP[level] },
+    maxOutputTokens,
+  };
+}
+
+/** Returns OpenAI-compatible `reasoning_effort`, token cap, and whether to omit `temperature`. */
+export function buildOpenAiThinkingParams(
+  model: string,
+  level?: ByokThinkingLevel
+): { reasoningEffort?: string; maxTokens: number; omitTemperature: boolean } {
+  if (!level || level === 'default') {
+    return { maxTokens: 220, omitTemperature: false };
+  }
+  const normalized = model.trim().toLowerCase();
+  const omitTemperature =
+    /(?:^|\/)(?:o1|o3|o4|gpt-5|deepseek-reasoner)/i.test(normalized) && level !== 'off';
+  const maxTokens = level === 'off' ? 220 : THINKING_MAX_OUTPUT_TOKENS[level];
+  return {
+    reasoningEffort: OPENAI_EFFORT_MAP[level],
+    maxTokens,
+    omitTemperature,
+  };
 }
 
 const BYOK_COACH_TIMEOUT_MS = 20_000;
@@ -674,6 +989,14 @@ export function createByokCoachProvider(config: ByokConfig): AiCoachProvider {
 
       if (config.provider === 'gemini') {
         const model = resolveByokCoachModel('gemini', config.model);
+        const thinking = buildGeminiThinkingParams(model, config.thinkingLevel);
+        const generationConfig: Record<string, unknown> = {
+          temperature: 0.4,
+          maxOutputTokens: thinking.maxOutputTokens,
+        };
+        if (thinking.thinkingConfig) {
+          generationConfig.thinkingConfig = thinking.thinkingConfig;
+        }
         const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`;
         const data = (await postJsonWithRetry({
           url,
@@ -681,7 +1004,7 @@ export function createByokCoachProvider(config: ByokConfig): AiCoachProvider {
           body: JSON.stringify({
             systemInstruction: { parts: [{ text: COACH_SYSTEM_PROMPT }] },
             contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-            generationConfig: { temperature: 0.4, maxOutputTokens: 220 },
+            generationConfig,
           }),
           signal,
           timeoutMs: BYOK_COACH_TIMEOUT_MS,
@@ -705,21 +1028,28 @@ export function createByokCoachProvider(config: ByokConfig): AiCoachProvider {
       const rawEndpoint = config.endpointUrl?.trim();
       const url = rawEndpoint ? validateByokEndpointUrl(rawEndpoint) : 'https://api.openai.com/v1/chat/completions';
       const model = resolveByokCoachModel('openai-compatible', config.model);
+      const thinking = buildOpenAiThinkingParams(model, config.thinkingLevel);
+      const payload: Record<string, unknown> = {
+        model,
+        messages: [
+          { role: 'system', content: COACH_SYSTEM_PROMPT },
+          { role: 'user', content: userPrompt },
+        ],
+        max_tokens: thinking.maxTokens,
+      };
+      if (!thinking.omitTemperature) {
+        payload.temperature = 0.4;
+      }
+      if (thinking.reasoningEffort) {
+        payload.reasoning_effort = thinking.reasoningEffort;
+      }
       const data = (await postJsonWithRetry({
         url,
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${key}`,
         },
-        body: JSON.stringify({
-          model,
-          messages: [
-            { role: 'system', content: COACH_SYSTEM_PROMPT },
-            { role: 'user', content: userPrompt },
-          ],
-          temperature: 0.4,
-          max_tokens: 220,
-        }),
+        body: JSON.stringify(payload),
         signal,
         timeoutMs: BYOK_COACH_TIMEOUT_MS,
         label,
