@@ -485,8 +485,13 @@ body {
 }
 
 .pb-board-wrap cg-board piece {
-  will-change: transform;
   backface-visibility: hidden;
+}
+
+/* Only promote pieces to their own GPU layer while dragging or animating. */
+.pb-board-wrap cg-board piece.dragging,
+.pb-board-wrap cg-board piece.anim {
+  will-change: transform;
 }
 
 .pb-board-wrap .cg-wrap {
@@ -2557,12 +2562,24 @@ body {
   }
 }
 
-/* Eliminate double-tap delay / accidental zoom slop on interactive controls */
+/* Eliminate double-tap delay / accidental zoom slop on interactive controls.
+   Range inputs and the board keep their own touch-action: none. */
 button,
 a,
-[role="button"] {
+[role="button"],
+[role="tab"],
+[role="menuitem"],
+summary,
+label,
+select {
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
+}
+
+button,
+a,
+[role="button"],
+[role="tab"] {
   user-select: none;
 }
 
@@ -2683,3 +2700,97 @@ a,
 
 .pb-no-scrollbar { scrollbar-width: none; -ms-overflow-style: none; }
 .pb-no-scrollbar::-webkit-scrollbar { display: none; }
+
+/* ------------------------------------------------------------------ */
+/*  Mobile / Android WebView native-feel layer                         */
+/* ------------------------------------------------------------------ */
+
+/* Stop WebView font boosting / text inflation from shifting layout. */
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+/* Kill the gray tap-highlight flash on every interactive target. */
+html,
+body,
+button,
+a,
+[role="button"],
+[role="tab"],
+label,
+summary,
+select,
+input,
+textarea {
+  -webkit-tap-highlight-color: transparent;
+}
+
+@media (max-width: 767px), (hover: none) and (pointer: coarse) {
+  /* App chrome should not behave like selectable web copy. */
+  html,
+  body {
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+  }
+
+  /* Keep editing, copy & paste fully functional inside form fields. */
+  input,
+  textarea,
+  select,
+  [contenteditable="true"],
+  .select-text {
+    -webkit-user-select: text;
+    user-select: text;
+    -webkit-touch-callout: default;
+  }
+
+  /* Long-press / drag on images shouldn't feel like dragging a web page. */
+  img {
+    -webkit-user-drag: none;
+    user-drag: none;
+  }
+
+  /* Momentum scrolling on app scroll containers. */
+  .pb-scroll,
+  .pb-move-scroll,
+  [class~="overflow-x-auto"],
+  [class~="overflow-y-auto"] {
+    -webkit-overflow-scrolling: touch;
+  }
+
+  /* Horizontal pill rails: never chain overscroll into the shell / back gesture. */
+  [class~="overflow-x-auto"],
+  .pb-strip-fade {
+    overscroll-behavior-x: contain;
+  }
+}
+
+@media (max-width: 767px) {
+  /* Native apps don't show persistent scrollbars; scrolling still works. */
+  * {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+
+  *::-webkit-scrollbar {
+    display: none;
+    width: 0;
+    height: 0;
+  }
+
+  /* Slightly snappier, lighter transitions tuned for phone GPUs. */
+  .pb-view-enter {
+    animation-duration: 160ms;
+  }
+
+  .pb-page-enter {
+    animation-duration: 200ms;
+  }
+
+  .pb-sheet-enter,
+  .pb-dialog-enter {
+    animation-duration: 300ms;
+  }
+}

@@ -3,6 +3,7 @@
 import React from 'react';
 import { BrilliantLogo } from './BrilliantLogo';
 import { BackIcon } from './NavIcons';
+import { triggerHaptic } from '@/lib/haptics';
 
 interface MobileAppHeaderProps {
   title: string;
@@ -33,15 +34,18 @@ export function MobileAppHeader({
 }: MobileAppHeaderProps) {
   const TitleTag = titleAs === 'div' ? 'div' : 'h1';
   return (
-    <header className="shrink-0 border-b border-white/8 bg-[#22211f] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] pt-[env(safe-area-inset-top)] md:hidden">
+    <header className="shrink-0 select-none border-b border-white/8 bg-[#22211f] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] pt-[env(safe-area-inset-top)] md:hidden">
       <div className="flex h-[52px] items-center justify-between gap-2 pl-3 pr-1.5">
         <div className="flex min-w-0 flex-1 items-center gap-2.5">
           {onBack ? (
             <button
               type="button"
-              onClick={onBack}
+              onClick={() => {
+                triggerHaptic('light');
+                onBack();
+              }}
               aria-label={backLabel}
-              className="pb-press -ml-1.5 flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-ink active:bg-white/10"
+              className="pb-press -ml-1.5 flex h-11 w-11 shrink-0 touch-manipulation items-center justify-center rounded-full text-ink active:bg-white/10"
             >
               <BackIcon size={22} />
             </button>
@@ -76,10 +80,13 @@ export function MobileHeaderAction({
   return (
     <button
       type="button"
-      onClick={onClick}
+      onClick={() => {
+        triggerHaptic('light');
+        onClick();
+      }}
       aria-label={label}
       title={title ?? label}
-      className="pb-press relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-ink-muted active:bg-white/10 active:text-ink"
+      className="pb-press relative flex h-11 w-11 shrink-0 touch-manipulation select-none items-center justify-center rounded-full text-ink-muted active:bg-white/10 active:text-ink"
     >
       {children}
     </button>

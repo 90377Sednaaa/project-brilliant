@@ -36,6 +36,7 @@ import {
 } from '@project-brilliant/chess-core';
 import { Clock, FlipVertical2, Loader2, MoreHorizontal } from 'lucide-react';
 import { audioEngine } from '@/lib/audio-engine';
+import { useMobileBack } from '@/lib/mobile-back';
 import {
   StockfishWasmEngine,
   acquireStockfishWorker,
@@ -1799,6 +1800,39 @@ export function LocalPlayWorkspace({
       onCancel={() => setResignOpen(false)}
     />
   ) : null;
+
+  // Native back: close in-game modals/pickers first, then pause an active bot
+  // match back to the bot picker. Setup / pass-and-play / friend mode fall
+  // through to the app-level history traversal.
+  useMobileBack(() => {
+    if (pendingPromotion) {
+      setPendingPromotion(null);
+      setBoardSyncNonce((n) => n + 1);
+      return true;
+    }
+    if (resignOpen) {
+      setResignOpen(false);
+      return true;
+    }
+    if (timePickerOpen) {
+      setTimePickerOpen(false);
+      return true;
+    }
+    if (optionsOpen) {
+      setOptionsOpen(false);
+      return true;
+    }
+    if (showGameOverCard) {
+      setResultAnimPlayed(true);
+      setResultDismissed(true);
+      return true;
+    }
+    if (isBotPlaying) {
+      handleChangeBot();
+      return true;
+    }
+    return false;
+  });
 
   // ──────────────────────────────────────────────────────────────────
   //  MOBILE (<768px)

@@ -2,17 +2,21 @@ const config = {
   appId: 'org.projectbrilliant.app',
   appName: 'Project Brilliant',
   webDir: 'out',
+  backgroundColor: '#22211f',
   server: {
     androidScheme: 'https',
   },
   plugins: {
-    Keyboard: {
-      resize: 'body',
-      resizeOnFullScreen: true,
+    App: {
+      // Keep the App plugin's back button handler active so Android back gestures
+      // reach the web app instead of finishing the Activity.
+      disableBackButtonHandler: false,
     },
-    SplashScreen: {
-      backgroundColor: '#1b1a18',
-      showSpinner: false,
+    SystemBars: {
+      // The app is dark-only; keep light system icons even when the device is in light mode.
+      style: 'DARK',
+      insetsHandling: 'native',
+      initialViewportFitValueHint: 'cover',
     },
   },
 };

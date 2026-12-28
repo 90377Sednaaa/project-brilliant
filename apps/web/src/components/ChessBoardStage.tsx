@@ -794,6 +794,7 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
     if (!wrap || !host) return;
     let raf = 0;
     let syncRaf = 0;
+    let measureRaf = 0;
     let ro: ResizeObserver | null = null;
 
     const getBoardEl = () =>
@@ -832,6 +833,16 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
       const rect = target.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return;
       boardRectRef.current = rect;
+      // While the board is scrolled out of view, skip overlay state updates so
+      // scrolling the rest of the page stays free of per-frame React renders.
+      if (
+        rect.bottom < -80 ||
+        rect.top > window.innerHeight + 80 ||
+        rect.right < -80 ||
+        rect.left > window.innerWidth + 80
+      ) {
+        return;
+      }
       const next = {
         left: rect.left - wrapRect.left,
         top: rect.top - wrapRect.top,
@@ -853,6 +864,15 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
       cancelAnimationFrame(raf);
       raf = requestAnimationFrame(() => {
         syncBoardToLayout();
+        measure();
+      });
+    };
+    // Coalesce scroll events into one measurement per frame instead of reading
+    // layout and re-rendering on every scroll tick.
+    const scheduleMeasure = () => {
+      if (measureRaf) return;
+      measureRaf = requestAnimationFrame(() => {
+        measureRaf = 0;
         measure();
       });
     };
@@ -896,11 +916,12 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
     }
     window.addEventListener('resize', schedule);
     window.addEventListener('orientationchange', schedule);
-    window.addEventListener('scroll', measure, { passive: true });
+    window.addEventListener('scroll', scheduleMeasure, { passive: true });
     window.visualViewport?.addEventListener('resize', schedule);
     return () => {
       cancelAnimationFrame(raf);
       cancelAnimationFrame(syncRaf);
+      cancelAnimationFrame(measureRaf);
       window.clearTimeout(t1);
       window.clearTimeout(t2);
       window.clearTimeout(t3);
@@ -910,7 +931,7 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
       ro?.disconnect();
       window.removeEventListener('resize', schedule);
       window.removeEventListener('orientationchange', schedule);
-      window.removeEventListener('scroll', measure);
+      window.removeEventListener('scroll', scheduleMeasure);
       window.visualViewport?.removeEventListener('resize', schedule);
     };
   }, []);

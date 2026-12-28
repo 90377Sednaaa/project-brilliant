@@ -1,11 +1,11 @@
 export type HapticStyle = 'light' | 'medium' | 'heavy' | 'success' | 'error';
 
 const HAPTIC_PATTERNS: Record<HapticStyle, number | number[]> = {
-  light: 10,
-  medium: 20,
-  heavy: 35,
-  success: [12, 40, 20],
-  error: [25, 35, 25, 35, 40],
+  light: 8,
+  medium: 16,
+  heavy: 30,
+  success: [10, 35, 16],
+  error: [20, 30, 20, 30, 34],
 };
 
 /**

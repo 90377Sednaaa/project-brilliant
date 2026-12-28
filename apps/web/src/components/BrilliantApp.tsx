@@ -1,6 +1,7 @@
 'use client';
 
 import { Capacitor } from '@capacitor/core';
+import { App } from '@capacitor/app';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import {
@@ -165,6 +166,7 @@ const VIEW_IDS: ReadonlySet<ViewId> = new Set<ViewId>([
 ]);
 
 import { readRoomCodeFromLocation } from '@/lib/friend-room';
+import { runBackHandlers } from '@/lib/mobile-back';
 
 function viewFromLocation(): ViewId {
   if (typeof window === 'undefined') return 'review';
@@ -176,7 +178,10 @@ function pushViewHash(next: ViewId): void {
   if (typeof window === 'undefined') return;
   const hash = `#${next}`;
   if (window.location.hash !== hash) {
-    window.history.pushState({ view: next }, '', hash);
+    // Remember where we came from so explicit "back" buttons can pop real history
+    // instead of pushing a duplicate entry (which caused back-button loops).
+    const from = viewFromLocation();
+    window.history.pushState({ view: next, from }, '', hash);
   }
 }
 
@@ -489,6 +494,28 @@ export function BrilliantApp() {
     [stopSpeak]
   );
 
+  /** Navigate without growing history (used by no-history back fallbacks). */
+  const replaceView = useCallback(
+    (next: ViewId) => {
+      if (typeof window !== 'undefined') {
+        const hash = `#${next}`;
+        if (window.location.hash !== hash) {
+          window.history.replaceState({ view: next, from: null }, '', hash);
+        }
+      }
+      setIsPlayingAuto(false);
+      stopSpeak();
+      setPendingPromotion(null);
+      setDesktopSummaryOpen(false);
+      setShortcutsOpen(false);
+      setMobileReviewMoreOpen(false);
+      setReviewMoreOpen(false);
+      setOpenFlyout(null);
+      setView(next);
+    },
+    [stopSpeak]
+  );
+
   // Hash-based history: gives web/Android back a real in-app stack and makes
   // primary views deep-linkable (e.g. #settings, #puzzles) without a router.
   useEffect(() => {
@@ -501,11 +528,16 @@ export function BrilliantApp() {
         setRequestedPlayMode({ mode: 'friend', nonce: flyoutNonceRef.current });
         setView('play');
       } else {
-        window.history.replaceState({ view: 'review' }, '', '#review');
+        window.history.replaceState({ view: 'review', from: null }, '', '#review');
       }
     } else {
       const initial = viewFromLocation();
       const urlRoom = readRoomCodeFromLocation();
+      window.history.replaceState(
+        { view: urlRoom ? 'play' : initial, from: null },
+        '',
+        window.location.hash
+      );
       if (urlRoom) {
         setInitialRoomCode(urlRoom);
         flyoutNonceRef.current += 1;
@@ -518,7 +550,11 @@ export function BrilliantApp() {
     const syncFromHistory = () => {
       setIsPlayingAuto(false);
       setPendingPromotion(null);
+      setDesktopSummaryOpen(false);
+      setShortcutsOpen(false);
       setMobileReviewMoreOpen(false);
+      setReviewMoreOpen(false);
+      setOpenFlyout(null);
       const urlRoom = readRoomCodeFromLocation();
       if (urlRoom) {
         setInitialRoomCode(urlRoom);
@@ -574,8 +610,17 @@ export function BrilliantApp() {
   );
 
   const handleMoreBack = useCallback(() => {
-    navigateTo(moreReturnView);
-  }, [moreReturnView, navigateTo]);
+    // Pop real history when the previous entry is the view we came from, so
+    // tapping back never pushes a duplicate entry that hardware back can loop on.
+    if (typeof window !== 'undefined') {
+      const state = window.history.state as { from?: string | null } | null;
+      if (typeof state?.from === 'string') {
+        window.history.back();
+        return;
+      }
+    }
+    replaceView(moreReturnView);
+  }, [moreReturnView, replaceView]);
 
   // Desktop uses the left sidebar instead of the mobile-only More hub.
   useEffect(() => {
@@ -1787,104 +1832,86 @@ export function BrilliantApp() {
     </div>
   );
 
-  // Android Capacitor hardware/gesture back button handler
+  // Latest native back-button behavior. Assigned every render so the native
+  // listener below can stay attached for the whole app lifetime.
+  const nativeBackRef = useRef<(canGoBack: boolean) => void>(() => {});
+  nativeBackRef.current = (canGoBack: boolean) => {
+    // 1. Child overlays, sheets, players and workspace sub-states (LIFO stack).
+    if (runBackHandlers()) return;
+    // 2. App-level transient UI.
+    if (desktopSummaryOpen) {
+      setDesktopSummaryOpen(false);
+      return;
+    }
+    if (shortcutsOpen) {
+      setShortcutsOpen(false);
+      return;
+    }
+    if (openFlyout) {
+      setOpenFlyout(null);
+      return;
+    }
+    if (mobileReviewMoreOpen) {
+      setMobileReviewMoreOpen(false);
+      return;
+    }
+    if (reviewMoreOpen) {
+      setReviewMoreOpen(false);
+      return;
+    }
+    if (pendingPromotion) {
+      cancelPromotion();
+      return;
+    }
+    if (inVariation) {
+      exitVariation();
+      return;
+    }
+    if (view === 'review' && mobileSubMode === 'analysis') {
+      setMobileSubMode('game-review');
+      return;
+    }
+    // 3. Traverse real history; popstate/hashchange syncs `view` from the hash.
+    if (canGoBack) {
+      window.history.back();
+      return;
+    }
+    // 4. No in-app history: replace (never push) so back can never loop.
+    if (MORE_VIEWS.has(view)) {
+      replaceView('more');
+      return;
+    }
+    if (view !== 'review') {
+      replaceView('review');
+      return;
+    }
+    // 5. Root: minimize to background (Android convention); exit only as fallback.
+    void App.minimizeApp().catch(() => App.exitApp().catch(() => undefined));
+  };
+
+  // Android Capacitor hardware/gesture back listener (native builds only).
   useEffect(() => {
-    const capApp = (
-      window as unknown as {
-        Capacitor?: {
-          Plugins?: {
-            App?: {
-              addListener?: (
-                event: 'backButton',
-                cb: (info: { canGoBack: boolean }) => void
-              ) => Promise<{ remove: () => void }> | { remove: () => void };
-              minimizeApp?: () => Promise<void> | void;
-              exitApp?: () => Promise<void> | void;
-            };
-          };
-        };
-      }
-    ).Capacitor?.Plugins?.App;
-    if (!capApp?.addListener) return;
-
-    let handle: { remove: () => void } | null = null;
+    if (!Capacitor.isNativePlatform()) return;
     let cancelled = false;
+    let handle: { remove: () => Promise<void> | void } | null = null;
 
-    const listener = capApp.addListener('backButton', ({ canGoBack }) => {
-      if (desktopSummaryOpen) {
-        setDesktopSummaryOpen(false);
-        return;
-      }
-      if (shortcutsOpen) {
-        setShortcutsOpen(false);
-        return;
-      }
-      if (mobileReviewMoreOpen) {
-        setMobileReviewMoreOpen(false);
-        return;
-      }
-      if (reviewMoreOpen) {
-        setReviewMoreOpen(false);
-        return;
-      }
-      if (pendingPromotion) {
-        cancelPromotion();
-        return;
-      }
-      if (inVariation) {
-        exitVariation();
-        return;
-      }
-      if (view === 'review' && mobileSubMode === 'analysis') {
-        setMobileSubMode('game-review');
-        return;
-      }
-      if (isMoreView) {
-        handleMoreBack();
-        return;
-      }
-      if (canGoBack && window.history.length > 1) {
-        window.history.back();
-        return;
-      }
-      if (view !== 'review') {
-        navigateTo('review');
-        return;
-      }
-      if (capApp.minimizeApp) {
-        void capApp.minimizeApp();
-      } else if (capApp.exitApp) {
-        void capApp.exitApp();
-      }
-    });
-
-    Promise.resolve(listener).then((h) => {
-      if (cancelled) {
-        h?.remove?.();
-      } else {
-        handle = h ?? null;
-      }
-    });
+    App.addListener('backButton', (info) => {
+      nativeBackRef.current(Boolean(info.canGoBack));
+    })
+      .then((h) => {
+        if (cancelled) {
+          void h.remove();
+        } else {
+          handle = h;
+        }
+      })
+      .catch(() => undefined);
 
     return () => {
       cancelled = true;
-      handle?.remove?.();
+      if (handle) void handle.remove();
     };
-  }, [
-    desktopSummaryOpen,
-    shortcutsOpen,
-    mobileReviewMoreOpen,
-    reviewMoreOpen,
-    pendingPromotion,
-    cancelPromotion,
-    inVariation,
-    exitVariation,
-    view,
-    mobileSubMode,
-    isMoreView,
-    handleMoreBack,
-    navigateTo,
-  ]);
+  }, []);
 
   return (
     <div

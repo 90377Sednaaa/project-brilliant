@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
+import { useMobileBack } from '@/lib/mobile-back';
 import { BackIcon, CloseIcon } from './NavIcons';
 
 type PagePhase = 'closed' | 'open' | 'closing';
@@ -70,6 +71,12 @@ export function MobileFullPage({
       document.body.style.overflow = prevOverflow;
     };
   }, [mounted]);
+
+  // Native back gesture closes the pushed page before navigating.
+  useMobileBack(() => {
+    onClose();
+    return true;
+  }, open);
 
   useEffect(() => {
     if (!open) return;

@@ -35,6 +35,7 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { audioEngine } from '@/lib/audio-engine';
+import { useMobileBack } from '@/lib/mobile-back';
 import {
   LIVE_LESSON_CATEGORIES,
   buildLiveLessonForTopic,
@@ -235,6 +236,19 @@ export function LessonsWorkspace({
     setLessonComplete(false);
     setBoardFlipped(false);
   }, [clearTimer, onStopSpeak]);
+
+  // Native back exits an active lesson to the course hub (cancelling a pending
+  // promotion first). On the hub it falls through so back leaves Lessons.
+  useMobileBack(() => {
+    if (!activeLesson) return false;
+    if (pendingPromo) {
+      setPendingPromo(null);
+      setBoardSyncNonce((n) => n + 1);
+      return true;
+    }
+    exitLesson();
+    return true;
+  });
 
   const handleToggleVoiceMute = useCallback(() => {
     const next = !voiceMuted;

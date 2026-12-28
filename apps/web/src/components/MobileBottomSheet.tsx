@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
+import { useMobileBack } from '@/lib/mobile-back';
 import { CloseIcon } from './NavIcons';
 
 type SheetPhase = 'closed' | 'entering' | 'open' | 'dragging' | 'dismissing' | 'closing';
@@ -147,6 +148,34 @@ export function MobileBottomSheet({
       body.style.width = prevBodyWidth;
       window.scrollTo(0, scrollY);
     };
+  }, [mounted]);
+
+  // Native back gesture dismisses the open sheet before navigating.
+  useMobileBack(() => {
+    onClose();
+    return true;
+  }, open);
+
+  // React attaches touchmove listeners passively at the root, so preventDefault()
+  // inside the React handler is ignored. Attach a non-passive listener directly
+  // to the scroll body so pulling the sheet down doesn't fight page scrolling.
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!mounted || !el) return;
+    const onNativeTouchMove = (e: TouchEvent) => {
+      const drag = dragStateRef.current;
+      if (!drag || !drag.fromScrollBody) return;
+      if (drag.engaged) {
+        if (e.cancelable) e.preventDefault();
+        return;
+      }
+      const touch = Array.from(e.touches).find((t) => t.identifier === drag.pointerId);
+      if (!touch) return;
+      const dy = touch.clientY - drag.startY;
+      if (dy > 6 && el.scrollTop <= 0 && e.cancelable) e.preventDefault();
+    };
+    el.addEventListener('touchmove', onNativeTouchMove, { passive: false });
+    return () => el.removeEventListener('touchmove', onNativeTouchMove);
   }, [mounted]);
 
   // Dismiss on Escape

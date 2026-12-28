@@ -10,6 +10,30 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [0.4.3] — 2026-12-28
+
+### Added
+- **Proper Android back gesture / hardware back handling** (`@capacitor/app`, `mobile-back.ts`, `BrilliantApp.tsx`):
+  - Registered the Capacitor App plugin so predictive back and hardware back no longer finish the Activity immediately.
+  - In-app back now dismisses open sheets, full-screen pages, dialogs, promotions, resign confirmations, game-over cards and result overlays first.
+  - Workspace-aware back: exits an active lesson to the course hub, pauses an active bot match back to the bot picker, closes puzzle/opening/friend sub-states and leaves active friend rooms to the lobby.
+  - Back traverses real history instead of pushing duplicate entries (fixes the More hub ↔ secondary view back loop); at the root Review view it minimizes the app to the background (`minimizeApp`) so state is preserved.
+- **Native haptics permission** (`AndroidManifest.xml`) so light haptic ticks work on tab switches, header actions and in-game feedback.
+
+### Changed
+- **Smoother, more native Android shell** (`MainActivity.java`, `capacitor.config.ts`, `styles.xml`):
+  - Dark-only theme (`Theme.AppCompat.NoActionBar`), explicit `SystemBars` dark style with native inset handling, no system-bar contrast scrims, and a `#22211f` window background to remove light flashes between splash and UI.
+  - Disabled WebView pinch/double-tap zoom and popup windows; enabled offscreen pre-rasterization and disabled nested scrolling for smoother board scrolling.
+  - Removed unused Keyboard/SplashScreen plugin config blocks.
+- **Mobile web native-feel layer** (`globals.css`, `layout.tsx`, `MobileTabBar.tsx`, `MobileAppHeader.tsx`, `MobileReviewSummary.tsx`, `chessground.base.css`, `haptics.ts`):
+  - Disabled viewport zoom, tap-highlight flashes, text selection/callouts on app chrome (inputs and `.select-text` stay selectable), image drag, font boosting and visible mobile scrollbars.
+  - Added overscroll containment and momentum scrolling on app scroll containers, snappier mobile view/sheet/dialog transitions, and solid (non-blurred) sticky review footer.
+  - Scoped piece GPU layers to active drag/animation only.
+- **Board scroll performance** (`ChessBoardStage.tsx`): scroll measurements are coalesced to one per animation frame and skipped while the board is off-screen.
+- **Bottom sheet drag** (`MobileBottomSheet.tsx`): attached a non-passive `touchmove` listener so pulling the sheet down no longer fights page scrolling in React 19 / Android WebView.
+
+---
+
 ## [0.4.2] — 2026-12-28
 
 ### Fixed

@@ -2,6 +2,7 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import { Check, Eye, Share2, Users } from 'lucide-react';
+import { useMobileBack } from '@/lib/mobile-back';
 import {
   CLASSIFICATION_META,
   type BotStars as BotStarCount,
@@ -388,6 +389,12 @@ export function GameOverOverlay({
     }, 180);
   }, [onDismiss]);
 
+  // Native back gesture dismisses the result card instead of leaving the app.
+  useMobileBack(() => {
+    requestDismiss();
+    return true;
+  });
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -732,6 +739,12 @@ export function ResignConfirmDialog({
       onCancel();
     }, 180);
   }, [onCancel]);
+
+  // Native back gesture cancels the resignation confirmation.
+  useMobileBack(() => {
+    requestCancel();
+    return true;
+  });
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {

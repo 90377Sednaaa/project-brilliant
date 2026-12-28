@@ -37,6 +37,7 @@ import {
   X,
 } from 'lucide-react';
 import { audioEngine } from '@/lib/audio-engine';
+import { useMobileBack } from '@/lib/mobile-back';
 import {
   PUZZLE_LEVELS,
   buildLiveRushQueue,
@@ -503,6 +504,26 @@ export function PuzzleWorkspace({
     handleSwitchMode(requestedNav.mode);
     setSetupExpanded(!!requestedNav.openFilters);
   }, [requestedNav, handleSwitchMode]);
+
+  // Native back: cancel promotion / close sheets first, then end an active
+  // timed run back to its start screen. Free-play puzzles fall through so
+  // back leaves the Puzzles view.
+  useMobileBack(() => {
+    if (pendingPromo) {
+      setPendingPromo(null);
+      setBoardSyncNonce((n) => n + 1);
+      return true;
+    }
+    if (mobileSheetOpen) {
+      setMobileSheetOpen(false);
+      return true;
+    }
+    if (isTimedOrSurvival && runPhase !== 'idle') {
+      handleSwitchMode(mode);
+      return true;
+    }
+    return false;
+  });
 
   const advanceRushPuzzle = useCallback(
     (nextIndex: number, nextScore: number, nextStrikes: number) => {

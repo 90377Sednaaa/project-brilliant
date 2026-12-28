@@ -2,6 +2,7 @@
 
 import { CoachAvatar, type CoachGender } from './CoachAvatar';
 import React, { useEffect, useRef, useState } from 'react';
+import { useMobileBack } from '@/lib/mobile-back';
 import {
   REVIEW_DEPTH_PRESETS,
   type ReviewDepthPresetId,
@@ -184,6 +185,20 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   useDialogFocusTrap(resetDialogRef, resetDialogOpen);
   useDialogFocusTrap(clearDialogRef, clearDialogOpen);
+
+  // Native back closes the reset / clear-data confirmation dialogs first.
+  useMobileBack(() => {
+    if (resetDialogOpen) {
+      setResetDialogOpen(false);
+      setResetIncludeKeys(false);
+      return true;
+    }
+    if (clearDialogOpen) {
+      setClearDialogOpen(false);
+      return true;
+    }
+    return false;
+  });
 
   useEffect(() => {
     if (!resetDialogOpen && !clearDialogOpen) return;

@@ -143,7 +143,7 @@ export function MobileReviewSummary({
             aria-expanded={showAccuracyInfo}
             aria-controls={accuracyInfoId}
             aria-label="How accuracy is calculated"
-            className="relative inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-ink-dim transition-colors before:absolute before:-inset-3 before:content-[''] hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7fbf45]"
+            className="relative inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-ink-dim transition-colors before:absolute before:-inset-3 before:content-[''] hover:text-ink active:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7fbf45]"
           >
             <CircleHelp size={13} aria-hidden="true" />
           </button>
@@ -251,7 +251,7 @@ export function MobileReviewSummary({
                     <button
                       type="button"
                       onClick={() => onStartRetryAtPly?.(m.ply)}
-                      className="inline-flex min-h-[36px] shrink-0 items-center justify-center rounded-[7px] bg-[#e6f3d8] px-3 text-[11.5px] font-extrabold leading-none text-[#365314] hover:bg-[#d7eac2] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7fbf45]"
+                      className="inline-flex min-h-[36px] shrink-0 items-center justify-center rounded-[7px] bg-[#e6f3d8] px-3 text-[11.5px] font-extrabold leading-none text-[#365314] hover:bg-[#d7eac2] active:bg-[#d7eac2] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7fbf45]"
                     >
                       Retry
                     </button>
@@ -265,7 +265,7 @@ export function MobileReviewSummary({
               type="button"
               onClick={() => setShowAllKeyMoments((v) => !v)}
               aria-expanded={showAllKeyMoments}
-              className="flex min-h-[44px] w-full items-center justify-center gap-1.5 border-t border-white/8 py-2.5 text-[11.5px] font-bold text-ink-muted transition-colors hover:bg-[#2c2a27] hover:text-ink"
+              className="flex min-h-[44px] w-full items-center justify-center gap-1.5 border-t border-white/8 py-2.5 text-[11.5px] font-bold text-ink-muted transition-colors hover:bg-[#2c2a27] hover:text-ink active:bg-[#2c2a27] active:text-ink"
             >
               {showAllKeyMoments ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
               <span>
@@ -335,14 +335,14 @@ export function MobileReviewSummary({
           type="button"
           onClick={onToggleExpanded}
           aria-expanded={expanded}
-          className="flex min-h-[44px] w-full items-center justify-center gap-1.5 border-t border-white/8 py-3 text-[11.5px] font-bold text-ink-muted transition-colors hover:bg-[#2c2a27] hover:text-ink"
+          className="flex min-h-[44px] w-full items-center justify-center gap-1.5 border-t border-white/8 py-3 text-[11.5px] font-bold text-ink-muted transition-colors hover:bg-[#2c2a27] hover:text-ink active:bg-[#2c2a27] active:text-ink"
         >
           {expanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
           <span>{expanded ? 'Show less' : `Show all ${ROWS.length} classifications & ratings`}</span>
         </button>
       </div>
 
-      <div className="sticky bottom-0 -mx-3 grid grid-cols-2 gap-2 border-t border-white/8 bg-[#262421]/95 px-3 pb-[max(0.5rem,var(--pb-safe-bottom,env(safe-area-inset-bottom)))] pt-2.5 backdrop-blur-sm">
+      <div className="sticky bottom-0 -mx-3 grid grid-cols-2 gap-2 border-t border-white/8 bg-[#262421] px-3 pb-[max(0.5rem,var(--pb-safe-bottom,env(safe-area-inset-bottom)))] pt-2.5">
         <button
           type="button"
           onClick={onShare}

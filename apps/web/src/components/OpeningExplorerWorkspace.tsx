@@ -16,6 +16,7 @@ import {
 } from '@project-brilliant/chess-core';
 import { ArrowLeft, BookOpen, Compass, ExternalLink, Info, Loader2, RotateCcw, WifiOff } from 'lucide-react';
 import { audioEngine } from '@/lib/audio-engine';
+import { useMobileBack } from '@/lib/mobile-back';
 import { fetchOpeningExplorer, type OpeningExplorerResult } from '@/lib/opening-explorer';
 import {
   OPENING_LESSONS,
@@ -607,6 +608,33 @@ export function OpeningExplorerWorkspace({
     setPlies([]);
     setCurrentPly(0);
   };
+
+  // Native back: cancel promotion / close sheets first, then leave an active
+  // guide lesson back to the opening list, or clear an explored line.
+  useMobileBack(() => {
+    if (pendingPromo) {
+      setPendingPromo(null);
+      setBoardSyncNonce((n) => n + 1);
+      return true;
+    }
+    if (gamesSheetOpen) {
+      setGamesSheetOpen(false);
+      return true;
+    }
+    if (isGuideLessonActive) {
+      clearPracticeTimer();
+      setPracticeHintArrow(null);
+      setChallengeHintArrow(null);
+      setActiveLesson(null);
+      setOrientation('white');
+      return true;
+    }
+    if (workspaceTab === 'explorer' && plies.length > 0) {
+      handleReset();
+      return true;
+    }
+    return false;
+  });
 
   const handleOpenInReview = () => {
     if (sanMoves.length === 0) return;

@@ -30,6 +30,7 @@ import {
   X,
 } from 'lucide-react';
 import { audioEngine } from '@/lib/audio-engine';
+import { useMobileBack } from '@/lib/mobile-back';
 import {
   FriendRoomClient,
   buildRoomShareUrl,
@@ -593,6 +594,29 @@ export function PlayFriendWorkspace({
     clearRoomCodeFromUrl();
     onClearInitialRoomCode?.();
   };
+
+  // Native back: cancel promotion / confirm dialogs / result card first, then
+  // leave an active room back to the lobby. In the lobby it falls through.
+  useMobileBack(() => {
+    if (pendingPromo) {
+      setPendingPromo(null);
+      setBoardSyncNonce((n) => n + 1);
+      return true;
+    }
+    if (confirmResign) {
+      setConfirmResign(false);
+      return true;
+    }
+    if (gameOver && !overlayDismissed) {
+      setOverlayDismissed(true);
+      return true;
+    }
+    if (phase !== 'idle') {
+      handleLeaveRoom();
+      return true;
+    }
+    return false;
+  });
 
   // Live local clock countdown during active timed games
   const activeTurn: Color = currentFen.split(/\s+/)[1] === 'b' ? 'black' : 'white';

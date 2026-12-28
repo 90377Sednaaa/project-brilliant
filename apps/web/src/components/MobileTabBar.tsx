@@ -1,6 +1,7 @@
 'use client';
 
 import React from 'react';
+import { triggerHaptic } from '@/lib/haptics';
 
 export type MobileTabId = 'review' | 'puzzles' | 'play' | 'openings' | 'more';
 
@@ -84,10 +85,13 @@ export function MobileTabBar({ activeTab, onSelect }: MobileTabBarProps) {
             <button
               key={tab.id}
               type="button"
-              onClick={() => onSelect(tab.id)}
+              onClick={() => {
+                if (!active) triggerHaptic('light');
+                onSelect(tab.id);
+              }}
               aria-current={active ? 'page' : undefined}
               aria-label={tab.label}
-              className={`pb-press flex min-w-0 flex-col items-center justify-center gap-[3px] rounded-[12px] text-[11px] font-bold leading-none tracking-[0.01em] transition-colors [-webkit-tap-highlight-color:transparent] ${
+              className={`pb-press flex min-w-0 touch-manipulation select-none flex-col items-center justify-center gap-[3px] rounded-[12px] text-[11px] font-bold leading-none tracking-[0.01em] transition-colors [-webkit-tap-highlight-color:transparent] ${
                 active ? 'text-[#d9f0ba]' : 'text-[#8f8a82] active:text-ink'
               }`}
             >
