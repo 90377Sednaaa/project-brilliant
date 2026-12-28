@@ -10,6 +10,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [0.4.2] — 2026-12-28
+
+### Fixed
+- Black pieces now leave a black move trail instead of a white one, while white piece trails and cyan trail mode stay unchanged (`ChessBoardStage.tsx`).
+- Mobile interactive lessons layout: board sized to fit the available viewport space, coach explanation bubble aligned with the dark-studio design tokens and internally scrollable instead of being clipped by the bottom action dock, plus a cleaner compact header and safe-area handling.
+
+---
+
 ## [0.4.1] — 2026-12-27
 
 ### Fixed

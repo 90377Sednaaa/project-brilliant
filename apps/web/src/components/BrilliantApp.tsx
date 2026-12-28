@@ -2408,7 +2408,8 @@ export function BrilliantApp() {
       {/* Main Content Area */}
       <main
         className={`min-w-0 flex-1 md:pb-0 ${
-          (view === 'review' || view === 'puzzles' || view === 'openings') && isCompact
+          ((view === 'review' || view === 'puzzles' || view === 'openings') && isCompact) ||
+          (view === 'lessons' && lessonImmersive)
             ? 'flex min-h-0 flex-col overflow-hidden pb-0'
             : view === 'play'
               ? 'flex min-h-0 flex-col overflow-hidden pb-0 md:block md:overflow-visible'

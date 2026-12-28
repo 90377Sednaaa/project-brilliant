@@ -225,6 +225,7 @@ interface MoveVfxState {
   showTrail: boolean;
   showLandingPuff: boolean;
   isCapture: boolean;
+  movedColor: 'white' | 'black';
 }
 
 interface FlightOverlayState {
@@ -1903,6 +1904,7 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
         showTrail: hasTrail,
         showLandingPuff,
         isCapture,
+        movedColor,
       });
       trailTimerRef.current = window.setTimeout(() => {
         setMoveVfx((cur) => (cur && cur.id === id ? null : cur));
@@ -2543,6 +2545,7 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
   const squarePx = boardBox ? boardBox.width / 8 : 0;
   const badgeSizePx = squarePx > 0 ? Math.max(16, Math.min(44, Math.round(squarePx * 0.415))) : 34;
   const badgePos = badge ? squareToPercentPosition(badge.square, orientation, squarePx, badgeSizePx) : null;
+  const trailRgb = moveVfx?.movedColor === 'black' ? '0,0,0' : '255,255,255';
 
   return (
     <div
@@ -2608,7 +2611,7 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
                     background:
                       resolvedPreset.trailMode === 'cyan'
                         ? `linear-gradient(to right, rgba(34,211,238,0) 0%, rgba(34,211,238,${Math.min(0.75, 0.34 * trailMultiplier).toFixed(3)}) 52%, rgba(34,211,238,${Math.min(0.95, 0.88 * trailMultiplier).toFixed(3)}) 100%)`
-                        : `linear-gradient(to right, rgba(255,255,255,0) 0%, rgba(255,255,255,${Math.min(0.45, 0.18 * trailMultiplier).toFixed(3)}) 48%, rgba(255,255,255,${Math.min(0.88, 0.56 * trailMultiplier).toFixed(3)}) 100%)`,
+                        : `linear-gradient(to right, rgba(${trailRgb},0) 0%, rgba(${trailRgb},${Math.min(0.45, 0.18 * trailMultiplier).toFixed(3)}) 48%, rgba(${trailRgb},${Math.min(0.88, 0.56 * trailMultiplier).toFixed(3)}) 100%)`,
                     filter:
                       resolvedPreset.trailMode === 'cyan'
                         ? 'drop-shadow(0 0 8px rgba(34,211,238,0.55))'

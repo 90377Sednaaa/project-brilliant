@@ -524,7 +524,7 @@ export function LessonsWorkspace({
                       ? 'Up Next in Your Guide'
                       : 'All Lessons Completed!'}
                 </div>
-                <div className="mt-0.5 truncate text-[17px] font-extrabold text-ink">
+                <div className="mt-0.5 line-clamp-2 text-[15px] font-extrabold leading-snug text-ink sm:text-[17px]">
                   {nextRecommendedLesson.title}
                 </div>
                 <p className="mt-0.5 hidden text-[12.5px] text-ink-muted sm:block">
@@ -563,31 +563,31 @@ export function LessonsWorkspace({
             role="tab"
             aria-selected={hubTab === 'guide'}
             onClick={() => setHubTab('guide')}
-            className={`pb-press inline-flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-[8px] px-3 py-2 text-[12px] font-extrabold transition-colors sm:flex-none sm:gap-2 sm:px-4 sm:text-[12.5px] ${
+            className={`pb-press inline-flex min-h-[44px] min-w-0 flex-1 items-center justify-center gap-1.5 rounded-[8px] px-2 text-[12px] font-extrabold transition-colors sm:flex-none sm:gap-2 sm:px-4 sm:text-[12.5px] ${
               hubTab === 'guide' ? 'bg-[#364429] text-[#d9f0ba]' : 'text-ink-muted hover:text-ink'
             }`}
           >
             <BookOpen size={14} className="shrink-0" />
-            <span>Curated Guide ({LESSON_CATALOG.length})</span>
+            <span className="truncate"><span className="hidden sm:inline">Curated </span>Guide ({LESSON_CATALOG.length})</span>
           </button>
           <button
             type="button"
             role="tab"
             aria-selected={hubTab === 'library'}
             onClick={() => setHubTab('library')}
-            className={`pb-press inline-flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-[8px] px-3 py-2 text-[12px] font-extrabold transition-colors sm:flex-none sm:gap-2 sm:px-4 sm:text-[12.5px] ${
+            className={`pb-press inline-flex min-h-[44px] min-w-0 flex-1 items-center justify-center gap-1.5 rounded-[8px] px-2 text-[12px] font-extrabold transition-colors sm:flex-none sm:gap-2 sm:px-4 sm:text-[12.5px] ${
               hubTab === 'library' ? 'bg-[#364429] text-[#d9f0ba]' : 'text-ink-muted hover:text-ink'
             }`}
           >
             <Database size={14} className="shrink-0" />
-            <span>Topic Library ({liveTopics.length})</span>
+            <span className="truncate"><span className="hidden sm:inline">Topic </span>Library ({liveTopics.length})</span>
           </button>
         </div>
 
         {hubTab === 'guide' ? (
           <>
             {/* Track Filter Pills */}
-            <div className="mt-4 flex flex-nowrap gap-2 overflow-x-auto pb-1 [-ms-overflow-style:none] [scrollbar-width:none] sm:flex-wrap sm:overflow-visible sm:pb-0 [&::-webkit-scrollbar]:hidden" role="tablist" aria-label="Lesson tracks">
+            <div className="-mx-4 mt-4 flex flex-nowrap gap-2 overflow-x-auto px-4 pb-1 scroll-px-4 [-ms-overflow-style:none] [scrollbar-width:none] sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0 sm:pb-0 [&::-webkit-scrollbar]:hidden" role="tablist" aria-label="Lesson tracks">
               <button
                 type="button"
                 role="tab"
@@ -741,7 +741,7 @@ export function LessonsWorkspace({
             )}
 
             {/* Category filter pills */}
-            <div className="flex flex-nowrap gap-2 overflow-x-auto pb-1 [-ms-overflow-style:none] [scrollbar-width:none] sm:flex-wrap sm:overflow-visible sm:pb-0 [&::-webkit-scrollbar]:hidden" role="tablist" aria-label="Live lesson categories">
+            <div className="-mx-4 flex flex-nowrap gap-2 overflow-x-auto px-4 pb-1 scroll-px-4 [-ms-overflow-style:none] [scrollbar-width:none] sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0 sm:pb-0 [&::-webkit-scrollbar]:hidden" role="tablist" aria-label="Live lesson categories">
               <button
                 type="button"
                 role="tab"
@@ -1037,7 +1037,7 @@ export function LessonsWorkspace({
       >
         <CoachAvatar
           gender={coachGender}
-          size={compact ? 48 : 68}
+          size={compact ? 44 : 68}
           className="shrink-0 pt-0.5"
         />
         <div
@@ -1045,69 +1045,81 @@ export function LessonsWorkspace({
             compact ? 'px-3 py-2.5' : 'px-3.5 py-3'
           } ${
             feedback === 'solved'
-              ? 'bg-[#e6f3d8] text-[#1d310b]'
+              ? `bg-[#e6f3d8] text-[#1d310b]${compact ? ' border border-[#cfe4bb]' : ''}`
               : feedback === 'wrong'
-                ? 'bg-[#fce8e7] text-[#5e1414]'
-                : 'bg-white text-[#1f1e1c]'
+                ? `bg-[#fce8e7] text-[#5e1414]${compact ? ' border border-[#efc9c7]' : ''}`
+                : compact
+                  ? 'border border-[#d5cfc4] bg-[#e7e3da] text-[#1c1b19]'
+                  : 'bg-white text-[#1f1e1c]'
           }`}
         >
           <span
             aria-hidden="true"
-            className={`absolute -left-[5px] h-3 w-3 rotate-45 rounded-[2px] ${
-              compact ? 'top-4' : 'top-6 h-3.5 w-3.5 -left-[6px]'
+            className={`absolute -left-[6px] rotate-45 rounded-[2px] ${
+              compact ? 'top-4 h-3 w-3 border-b border-l' : 'top-6 h-3.5 w-3.5'
             } ${
               feedback === 'solved'
-                ? 'bg-[#e6f3d8]'
+                ? 'border-[#cfe4bb] bg-[#e6f3d8]'
                 : feedback === 'wrong'
-                  ? 'bg-[#fce8e7]'
-                  : 'bg-white'
+                  ? 'border-[#efc9c7] bg-[#fce8e7]'
+                  : compact
+                    ? 'border-[#d5cfc4] bg-[#e7e3da]'
+                    : 'bg-white'
             }`}
           />
-          <div className="relative mb-1 flex flex-wrap items-center gap-1.5">
-            <span
-              className={`rounded-[4px] px-1.5 py-[2px] font-mono text-[11px] font-extrabold uppercase tracking-[0.06em] ${
-                currentStep.kind === 'challenge'
+          <div className={compact ? 'pb-scroll max-h-[168px] overflow-y-auto pr-0.5' : ''}>
+            <div className="relative mb-1 flex flex-wrap items-center gap-1.5">
+              <span
+                className={`rounded-[4px] px-1.5 py-[2px] font-mono text-[11px] font-extrabold uppercase tracking-[0.06em] ${
+                  currentStep.kind === 'challenge'
+                    ? feedback === 'solved'
+                      ? 'bg-[#365314] text-white'
+                      : 'bg-[#1f1e1c] text-white'
+                    : 'bg-[#e8e5de] text-[#3a3833]'
+                }`}
+              >
+                {currentStep.kind === 'challenge'
                   ? feedback === 'solved'
-                    ? 'bg-[#365314] text-white'
-                    : 'bg-[#1f1e1c] text-white'
-                  : 'bg-[#e8e5de] text-[#3a3833]'
-              }`}
-            >
-              {currentStep.kind === 'challenge'
-                ? feedback === 'solved'
-                  ? 'Solved!'
-                  : 'Challenge'
-                : 'Explanation'}
-            </span>
-            <span className="hidden font-mono text-[11px] font-bold text-black/55 md:inline-flex">
-              Step {stepIdx + 1} of {activeLesson.steps.length}
-            </span>
-          </div>
-
-          <h3
-            className={`relative font-extrabold leading-snug tracking-[-0.015em] ${
-              compact ? 'text-[13.5px]' : 'text-[14.5px]'
-            }`}
-          >
-            {currentStep.title}
-          </h3>
-          <p
-            className={`relative mt-1 opacity-90 ${
-              compact ? 'text-[12.5px] leading-[1.38]' : 'text-[13px] leading-[1.45]'
-            }`}
-          >
-            {coachMessage}
-          </p>
-
-          {hintTier >= 1 && currentStep.hint && !stepSolved && (
-            <div className="pb-chip-pop relative mt-2 flex items-start gap-2 rounded-[8px] bg-[#fff8dc] px-2.5 py-1.5 text-[11.5px] font-semibold text-[#5a4300]">
-              <Lightbulb size={13} className="mt-0.5 shrink-0 text-[#c98b00]" />
-              <span>
-                {currentStep.hint}
-                {hintTier === 1 ? ' (Tap Hint again for an arrow)' : ''}
+                    ? 'Solved!'
+                    : 'Challenge'
+                  : 'Explanation'}
+              </span>
+              <span
+                className={
+                  compact
+                    ? 'font-mono text-[10.5px] font-bold text-[#3a3833]/85 max-[359px]:hidden'
+                    : 'hidden font-mono text-[11px] font-bold text-black/55 md:inline-flex'
+                }
+              >
+                Step {stepIdx + 1} of {activeLesson.steps.length}
               </span>
             </div>
-          )}
+
+            <h3
+              className={`relative font-extrabold leading-snug tracking-[-0.015em] ${
+                compact ? 'text-[13.5px]' : 'text-[14.5px]'
+              }`}
+            >
+              {currentStep.title}
+            </h3>
+            <p
+              className={`relative mt-1 opacity-90 ${
+                compact ? 'text-[12.5px] leading-[1.38]' : 'text-[13px] leading-[1.45]'
+              }`}
+            >
+              {coachMessage}
+            </p>
+
+            {hintTier >= 1 && currentStep.hint && !stepSolved && (
+              <div className="pb-chip-pop relative mt-2 flex items-start gap-2 rounded-[8px] bg-[#fff8dc] px-2.5 py-1.5 text-[11.5px] font-semibold text-[#5a4300]">
+                <Lightbulb size={13} className="mt-0.5 shrink-0 text-[#c98b00]" />
+                <span>
+                  {currentStep.hint}
+                  {hintTier === 1 ? ' (Tap Hint again for an arrow)' : ''}
+                </span>
+              </div>
+            )}
+          </div>
         </div>
       </div>
     );
@@ -1274,22 +1286,23 @@ export function LessonsWorkspace({
       />
 
       {/* ── Mobile (<768px) Responsive Interactive Lesson Player ── */}
-      <div className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-[#262421] md:hidden">
-        <div className="shrink-0 space-y-1.5 border-b border-white/8 px-3 pb-2 pt-[max(0.5rem,env(safe-area-inset-top))]">
-          <div className="flex items-center justify-between gap-1.5">
+      <div className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-[#262421] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] md:hidden">
+        <div className="shrink-0 space-y-2 border-b border-white/8 px-3 pb-2 pt-[max(0.375rem,var(--pb-safe-top,env(safe-area-inset-top)))]">
+          <div className="flex h-[52px] items-center justify-between gap-1">
             <button
               type="button"
               onClick={exitLesson}
-              className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-[8px] pr-2 text-[13px] font-bold text-ink-muted transition-colors active:text-ink"
+              aria-label="Back to lessons"
+              className="inline-flex h-11 min-w-11 shrink-0 items-center gap-1 rounded-[8px] px-1 text-[13px] font-bold text-ink-muted transition-colors active:text-ink"
             >
-              <ArrowLeft size={16} />
-              <span>Lessons</span>
+              <ArrowLeft size={18} />
+              <span className="hidden min-[400px]:inline">Lessons</span>
             </button>
             <span className="min-w-0 flex-1 truncate text-center text-[13px] font-extrabold text-ink">
               {activeLesson.title}
             </span>
             <div className="flex shrink-0 items-center gap-0.5">
-              <span className="pr-1 font-mono text-[11px] font-bold tabular-nums text-ink-dim">
+              <span className="pr-1 font-mono text-[10.5px] font-bold tabular-nums text-ink-dim">
                 {stepIdx + 1}/{activeLesson.steps.length}
               </span>
               {prefs.ttsEnabled && onSpeakText && (
@@ -1321,21 +1334,19 @@ export function LessonsWorkspace({
           {segmentedProgress}
         </div>
 
-        {/* Never use justify-center directly on overflow-y-auto (clips top rows on short viewports).
-            Use my-auto on the inner stack so content centers safely when tall and scrolls from rank 8 when short. */}
-        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto py-2">
-          <div className="my-auto flex w-full shrink-0 flex-col gap-2.5">
-            {lessonComplete ? (
-              <div className="px-3">{completionCard}</div>
-            ) : (
-              <>
-                <div className="mx-auto w-full shrink-0 max-w-[min(100vw,max(220px,calc(100dvh-305px-env(safe-area-inset-top)-env(safe-area-inset-bottom))))]">
-                  <div className="pb-play-stage aspect-square w-full">{boardNode}</div>
-                </div>
-                <div className="w-full shrink-0 px-3">{renderCoachCard(true)}</div>
-              </>
-            )}
-          </div>
+        <div className="pb-lesson-main flex min-h-0 flex-1 flex-col gap-2 py-2">
+          {lessonComplete ? (
+            <div className="min-h-0 flex-1 overflow-y-auto pb-scroll px-3">
+              {completionCard}
+            </div>
+          ) : (
+            <>
+              <div className="pb-lesson-stage-slot flex w-full shrink-0 justify-center">
+                <div className="pb-lesson-board pb-play-stage">{boardNode}</div>
+              </div>
+              <div className="w-full shrink-0 px-3">{renderCoachCard(true)}</div>
+            </>
+          )}
         </div>
 
         {!lessonComplete && (
@@ -1345,7 +1356,7 @@ export function LessonsWorkspace({
               disabled={stepIdx <= 0}
               onClick={handlePrevStep}
               aria-label="Previous step"
-              className="pb-m3-state flex h-12 flex-col items-center justify-center gap-0.5 rounded-[10px] text-[10.5px] font-semibold text-ink-muted disabled:opacity-35"
+              className="pb-m3-state flex h-12 min-w-0 flex-col items-center justify-center gap-0.5 whitespace-nowrap rounded-[10px] text-[10.5px] font-semibold text-ink-muted disabled:opacity-35"
             >
               <ArrowLeft size={17} />
               <span>Prev</span>
@@ -1354,7 +1365,7 @@ export function LessonsWorkspace({
               type="button"
               onClick={() => loadStep(activeLesson, stepIdx, false)}
               aria-label="Reset step"
-              className="pb-m3-state flex h-12 flex-col items-center justify-center gap-0.5 rounded-[10px] text-[10.5px] font-semibold text-ink-muted"
+              className="pb-m3-state flex h-12 min-w-0 flex-col items-center justify-center gap-0.5 whitespace-nowrap rounded-[10px] text-[10.5px] font-semibold text-ink-muted"
             >
               <RotateCcw size={17} />
               <span>Reset</span>
@@ -1363,7 +1374,7 @@ export function LessonsWorkspace({
               type="button"
               disabled={!isChallenge || stepSolved}
               onClick={handleHint}
-              className="pb-m3-state flex h-12 flex-col items-center justify-center gap-0.5 rounded-[10px] text-[10.5px] font-semibold text-ink-muted disabled:opacity-35"
+              className="pb-m3-state flex h-12 min-w-0 flex-col items-center justify-center gap-0.5 whitespace-nowrap rounded-[10px] text-[10.5px] font-semibold text-ink-muted disabled:opacity-35"
             >
               <HintIcon size={18} />
               <span>{hintTier === 0 ? 'Hint' : 'Arrow'}</span>
@@ -1372,7 +1383,7 @@ export function LessonsWorkspace({
               type="button"
               disabled={!isChallenge || stepSolved}
               onClick={handleShowSolution}
-              className="pb-m3-state flex h-12 flex-col items-center justify-center gap-0.5 rounded-[10px] text-[10.5px] font-semibold text-ink-muted disabled:opacity-35"
+              className="pb-m3-state flex h-12 min-w-0 flex-col items-center justify-center gap-0.5 whitespace-nowrap rounded-[10px] text-[10.5px] font-semibold text-ink-muted disabled:opacity-35"
             >
               <Check size={17} />
               <span>Solve</span>
