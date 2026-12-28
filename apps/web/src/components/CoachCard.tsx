@@ -4,6 +4,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   CLASSIFICATION_META,
   createByokCoachProvider,
+  resolveByokCoachModel,
   validateCoachResponseSan,
   type AnalyzedMove,
   type EngineLine,
@@ -51,7 +52,12 @@ function coachCacheKey(
   move: Pick<ParsedMove, 'ply' | 'fenBefore'>,
   question: string
 ): string {
-  const model = config.model?.trim() || (config.provider === 'gemini' ? 'gemini-2.5-flash' : 'gpt-4o-mini');
+  const model = resolveByokCoachModel(
+    config.provider,
+    config.model,
+    config.endpointUrl,
+    config.presetId
+  );
   const endpoint = config.provider === 'gemini' ? '' : config.endpointUrl?.trim() || '';
   const thinking = config.thinkingLevel ?? 'default';
   return [config.provider, model, endpoint, thinking, gameId, move.ply, move.fenBefore, question.trim()].join('|');

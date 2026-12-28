@@ -3,6 +3,7 @@ import {
   buildOpenAiThinkingParams,
   getByokProviderPreset,
   inferByokProviderPreset,
+  resolveByokCoachModel,
   type ByokModelOption,
 } from '@project-brilliant/chess-core';
 import type { ByokCoachConfig } from './storage';
@@ -11,7 +12,6 @@ import type { ByokTtsConfig } from './tts-engine';
 const COACH_PROBE_TIMEOUT_MS = 10_000;
 const TTS_PROBE_TIMEOUT_MS = 15_000;
 const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
-const DEFAULT_OPENAI_MODEL = 'gpt-4o-mini';
 const DEFAULT_TTS_MODEL = 'tts-1';
 const DEFAULT_TTS_VOICE = 'onyx';
 
@@ -147,17 +147,19 @@ export async function testByokCoachConnection(config: ByokCoachConfig): Promise<
 
   const rawEndpoint = config.endpointUrl?.trim();
   const url = rawEndpoint ? validateEndpointUrl(rawEndpoint) : 'https://api.openai.com/v1/chat/completions';
-  const model = config.model?.trim() || DEFAULT_OPENAI_MODEL;
-  const thinking = buildOpenAiThinkingParams(model, config.thinkingLevel);
+  const model = resolveByokCoachModel('openai-compatible', config.model, rawEndpoint, config.presetId);
+  const thinking = buildOpenAiThinkingParams(model, config.thinkingLevel, url);
   const body: Record<string, unknown> = {
     model,
     messages: [{ role: 'user', content: probe }],
     max_tokens:
       config.thinkingLevel && config.thinkingLevel !== 'default' && config.thinkingLevel !== 'off'
         ? thinking.maxTokens
-        : 8,
+        : Math.max(16, Math.min(thinking.maxTokens, 256)),
   };
-  if (thinking.reasoningEffort) {
+  if (thinking.openRouterReasoning) {
+    body.reasoning = thinking.openRouterReasoning;
+  } else if (thinking.reasoningEffort) {
     body.reasoning_effort = thinking.reasoningEffort;
   }
   const res = await postProbe({

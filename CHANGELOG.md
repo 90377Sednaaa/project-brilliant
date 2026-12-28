@@ -10,6 +10,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [0.4.8] — 2026-12-28
+
+### Fixed
+- **Empty AI Coach replies on free & reasoning models** (`coach.ts`, `byok-test.ts`, `CoachCard.tsx`):
+  - Auto-detects likely reasoning/free models (OpenRouter `openrouter/free` and `*:free`, Qwen3, Nemotron, GPT-OSS, o1/o3/o4/GPT-5, DeepSeek Reasoner, Magistral) and raises the default output cap from `220` to `1200` tokens so hidden thinking tokens do not starve the final answer.
+  - Auto-retries once with `2048` tokens when a provider returns empty content with `finish_reason: "length"`, Gemini `MAX_TOKENS`, or populated `reasoning` / `reasoning_content`.
+  - Uses OpenRouter's native `reasoning` payload (`{ enabled: false }` for `Off`, `{ effort }` for `Minimal`–`High`), strips `<think>...</think>` blocks, skips `thought`/`thinking`/`reasoning` content parts, and falls back to `choices[0].text`.
+  - `resolveByokCoachModel` now resolves an empty model field using the inferred provider preset (e.g. `openrouter/free` for OpenRouter instead of `gpt-4o-mini`) across `createByokCoachProvider`, `testByokCoachConnection`, and `CoachCard`'s cache key.
+  - Raised BYOK timeout from `20s` to `30s` and improved empty-response errors when token limits or content filters trigger.
+
+---
+
 ## [0.4.7] — 2026-12-28
 
 ### Added

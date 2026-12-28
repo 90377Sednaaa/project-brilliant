@@ -657,8 +657,21 @@ export const BYOK_COACH_DEFAULT_MODELS = {
   'openai-compatible': 'gpt-4o-mini',
 } as const;
 
-export function resolveByokCoachModel(provider: ByokConfig['provider'], model?: string): string {
-  return model?.trim() || BYOK_COACH_DEFAULT_MODELS[provider];
+export function resolveByokCoachModel(
+  provider: ByokConfig['provider'],
+  model?: string,
+  endpointUrl?: string,
+  presetId?: ByokProviderPresetId
+): string {
+  const trimmed = model?.trim();
+  if (trimmed) return trimmed;
+  if (presetId || endpointUrl) {
+    const inferred = inferByokProviderPreset({ presetId, provider, endpointUrl });
+    if (inferred !== 'custom') {
+      return getByokProviderPreset(inferred).defaultModel;
+    }
+  }
+  return BYOK_COACH_DEFAULT_MODELS[provider];
 }
 
 const THINKING_BUDGET_BY_LEVEL: Record<Exclude<ByokThinkingLevel, 'default'>, number> = {
@@ -692,6 +705,15 @@ const OPENAI_EFFORT_MAP: Record<Exclude<ByokThinkingLevel, 'default'>, 'none' | 
   high: 'high',
 };
 
+/** Detects models/routers that commonly spend hidden reasoning tokens even on default settings. */
+export function isLikelyReasoningModel(model: string, endpointUrl?: string): boolean {
+  const m = model.trim().toLowerCase();
+  const ep = (endpointUrl ?? '').trim().toLowerCase();
+  if (m === 'openrouter/free' || m.endsWith(':free')) return true;
+  if (ep.includes('openrouter.ai') && !/^openai\/gpt-4o-mini$/.test(m)) return true;
+  return /(?:^|\/|-)(?:o1|o3|o4|gpt-5|gpt-oss|qwen3|nemotron|deepseek-r1|deepseek-reasoner|magistral|thinking|reasoner)(?:$|\/|-|:)/i.test(m);
+}
+
 /** Returns Gemini `thinkingConfig` + token budget tailored to the target model generation. */
 export function buildGeminiThinkingParams(
   model: string,
@@ -715,15 +737,31 @@ export function buildGeminiThinkingParams(
 /** Returns OpenAI-compatible `reasoning_effort`, token cap, and whether to omit `temperature`. */
 export function buildOpenAiThinkingParams(
   model: string,
-  level?: ByokThinkingLevel
-): { reasoningEffort?: string; maxTokens: number; omitTemperature: boolean } {
+  level?: ByokThinkingLevel,
+  endpointUrl?: string
+): {
+  reasoningEffort?: string;
+  openRouterReasoning?: Record<string, unknown>;
+  maxTokens: number;
+  omitTemperature: boolean;
+} {
+  const isOpenRouter = (endpointUrl ?? '').trim().toLowerCase().includes('openrouter.ai');
+  const reasoningModel = isLikelyReasoningModel(model, endpointUrl);
   if (!level || level === 'default') {
-    return { maxTokens: 220, omitTemperature: false };
+    return { maxTokens: reasoningModel ? 1200 : 220, omitTemperature: false };
   }
   const normalized = model.trim().toLowerCase();
   const omitTemperature =
     /(?:^|\/)(?:o1|o3|o4|gpt-5|deepseek-reasoner)/i.test(normalized) && level !== 'off';
   const maxTokens = level === 'off' ? 220 : THINKING_MAX_OUTPUT_TOKENS[level];
+  if (isOpenRouter) {
+    return {
+      openRouterReasoning:
+        level === 'off' ? { enabled: false } : { effort: OPENAI_EFFORT_MAP[level] },
+      maxTokens,
+      omitTemperature,
+    };
+  }
   return {
     reasoningEffort: OPENAI_EFFORT_MAP[level],
     maxTokens,
@@ -731,7 +769,7 @@ export function buildOpenAiThinkingParams(
   };
 }
 
-const BYOK_COACH_TIMEOUT_MS = 20_000;
+const BYOK_COACH_TIMEOUT_MS = 30_000;
 const BYOK_MAX_RETRIES = 2;
 const BYOK_MAX_RETRY_DELAY_MS = 4_000;
 const RETRYABLE_HTTP_STATUSES = new Set([429, 500, 502, 503, 504]);
@@ -946,28 +984,61 @@ async function postJsonWithRetry(opts: PostJsonOptions): Promise<unknown> {
 interface GeminiResponse {
   promptFeedback?: { blockReason?: string };
   candidates?: Array<{
-    content?: { parts?: Array<{ text?: string }> };
+    content?: { parts?: Array<{ text?: string; thought?: boolean }> };
     finishReason?: string;
   }>;
 }
 
 interface OpenAiResponse {
   choices?: Array<{
-    message?: { content?: string | Array<{ type?: string; text?: string }> };
-    finish_reason?: string;
+    text?: string;
+    message?: {
+      content?: string | Array<{ type?: string; text?: string }> | null;
+      reasoning?: string | null;
+      reasoning_content?: string | null;
+    };
+    finish_reason?: string | null;
   }>;
 }
 
+function stripThinkBlocks(text: string): string {
+  return text.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+}
+
+function extractGeminiText(data: GeminiResponse): { text: string; finishReason?: string } {
+  const candidate = data.candidates?.[0];
+  const parts = candidate?.content?.parts;
+  const text = Array.isArray(parts)
+    ? parts
+        .filter((p) => !p?.thought)
+        .map((p) => (typeof p?.text === 'string' ? p.text : ''))
+        .join('')
+        .trim()
+    : '';
+  return { text: stripThinkBlocks(text), finishReason: candidate?.finishReason };
+}
+
 function extractOpenAiContent(data: OpenAiResponse): string {
-  const content = data.choices?.[0]?.message?.content;
-  if (typeof content === 'string') return content.trim();
+  const choice = data.choices?.[0];
+  const content = choice?.message?.content;
+  if (typeof content === 'string') return stripThinkBlocks(content);
   if (Array.isArray(content)) {
-    return content
+    const joined = content
+      .filter((part) => part?.type !== 'thinking' && part?.type !== 'reasoning')
       .map((part) => (typeof part?.text === 'string' ? part.text : ''))
-      .join('')
-      .trim();
+      .join('');
+    return stripThinkBlocks(joined);
   }
+  if (typeof choice?.text === 'string') return stripThinkBlocks(choice.text);
   return '';
+}
+
+function hasOpenAiReasoning(data: OpenAiResponse): boolean {
+  const msg = data.choices?.[0]?.message;
+  return Boolean(
+    (typeof msg?.reasoning === 'string' && msg.reasoning.trim()) ||
+      (typeof msg?.reasoning_content === 'string' && msg.reasoning_content.trim())
+  );
 }
 
 /**
@@ -988,77 +1059,107 @@ export function createByokCoachProvider(config: ByokConfig): AiCoachProvider {
       const signal = request.signal;
 
       if (config.provider === 'gemini') {
-        const model = resolveByokCoachModel('gemini', config.model);
+        const model = resolveByokCoachModel('gemini', config.model, undefined, config.presetId);
         const thinking = buildGeminiThinkingParams(model, config.thinkingLevel);
-        const generationConfig: Record<string, unknown> = {
-          temperature: 0.4,
-          maxOutputTokens: thinking.maxOutputTokens,
-        };
-        if (thinking.thinkingConfig) {
-          generationConfig.thinkingConfig = thinking.thinkingConfig;
-        }
         const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`;
-        const data = (await postJsonWithRetry({
-          url,
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            systemInstruction: { parts: [{ text: COACH_SYSTEM_PROMPT }] },
-            contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-            generationConfig,
-          }),
-          signal,
-          timeoutMs: BYOK_COACH_TIMEOUT_MS,
-          label,
-          apiKey: key,
-        })) as GeminiResponse;
 
+        const sendGemini = async (maxOutputTokens: number): Promise<GeminiResponse> => {
+          const generationConfig: Record<string, unknown> = {
+            temperature: 0.4,
+            maxOutputTokens,
+          };
+          if (thinking.thinkingConfig) {
+            generationConfig.thinkingConfig = thinking.thinkingConfig;
+          }
+          return (await postJsonWithRetry({
+            url,
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              systemInstruction: { parts: [{ text: COACH_SYSTEM_PROMPT }] },
+              contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+              generationConfig,
+            }),
+            signal,
+            timeoutMs: BYOK_COACH_TIMEOUT_MS,
+            label,
+            apiKey: key,
+          })) as GeminiResponse;
+        };
+
+        let data = await sendGemini(thinking.maxOutputTokens);
         if (data.promptFeedback?.blockReason) {
           throw new Error(`Gemini blocked the prompt (${data.promptFeedback.blockReason}). Try rephrasing the question.`);
         }
-        const parts = data.candidates?.[0]?.content?.parts;
-        const text = Array.isArray(parts)
-          ? parts.map((p) => (typeof p?.text === 'string' ? p.text : '')).join('').trim()
-          : '';
-        if (!text) {
+        let extracted = extractGeminiText(data);
+        if (!extracted.text && extracted.finishReason === 'MAX_TOKENS' && thinking.maxOutputTokens < 2048) {
+          data = await sendGemini(2048);
+          extracted = extractGeminiText(data);
+        }
+        if (!extracted.text) {
+          if (extracted.finishReason === 'MAX_TOKENS') {
+            throw new Error('Gemini ran out of tokens while thinking. Set Thinking level to Off or pick a faster model.');
+          }
           throw new Error('Gemini returned an empty explanation. Try again.');
         }
-        return text;
+        return extracted.text;
       }
 
       const rawEndpoint = config.endpointUrl?.trim();
       const url = rawEndpoint ? validateByokEndpointUrl(rawEndpoint) : 'https://api.openai.com/v1/chat/completions';
-      const model = resolveByokCoachModel('openai-compatible', config.model);
-      const thinking = buildOpenAiThinkingParams(model, config.thinkingLevel);
-      const payload: Record<string, unknown> = {
-        model,
-        messages: [
-          { role: 'system', content: COACH_SYSTEM_PROMPT },
-          { role: 'user', content: userPrompt },
-        ],
-        max_tokens: thinking.maxTokens,
-      };
-      if (!thinking.omitTemperature) {
-        payload.temperature = 0.4;
-      }
-      if (thinking.reasoningEffort) {
-        payload.reasoning_effort = thinking.reasoningEffort;
-      }
-      const data = (await postJsonWithRetry({
-        url,
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${key}`,
-        },
-        body: JSON.stringify(payload),
-        signal,
-        timeoutMs: BYOK_COACH_TIMEOUT_MS,
-        label,
-        apiKey: key,
-      })) as OpenAiResponse;
+      const model = resolveByokCoachModel('openai-compatible', config.model, rawEndpoint, config.presetId);
+      const thinking = buildOpenAiThinkingParams(model, config.thinkingLevel, url);
 
-      const text = extractOpenAiContent(data);
+      const sendOpenAi = async (maxTokens: number): Promise<OpenAiResponse> => {
+        const payload: Record<string, unknown> = {
+          model,
+          messages: [
+            { role: 'system', content: COACH_SYSTEM_PROMPT },
+            { role: 'user', content: userPrompt },
+          ],
+          max_tokens: maxTokens,
+        };
+        if (!thinking.omitTemperature) {
+          payload.temperature = 0.4;
+        }
+        if (thinking.openRouterReasoning) {
+          payload.reasoning = thinking.openRouterReasoning;
+        } else if (thinking.reasoningEffort) {
+          payload.reasoning_effort = thinking.reasoningEffort;
+        }
+        return (await postJsonWithRetry({
+          url,
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${key}`,
+          },
+          body: JSON.stringify(payload),
+          signal,
+          timeoutMs: BYOK_COACH_TIMEOUT_MS,
+          label,
+          apiKey: key,
+        })) as OpenAiResponse;
+      };
+
+      let data = await sendOpenAi(thinking.maxTokens);
+      let text = extractOpenAiContent(data);
+      const finishReason = data.choices?.[0]?.finish_reason;
+      // Free/reasoning models (e.g. OpenRouter routers, Qwen3, Nemotron, GPT-OSS) often burn a small
+      // token cap inside hidden reasoning tokens and return empty content with finish_reason="length".
+      if (!text && (finishReason === 'length' || hasOpenAiReasoning(data)) && thinking.maxTokens < 2048) {
+        data = await sendOpenAi(2048);
+        text = extractOpenAiContent(data);
+      }
       if (!text) {
-        throw new Error('The AI provider returned an empty explanation. Try again.');
+        const finalReason = data.choices?.[0]?.finish_reason;
+        if (finalReason === 'length' || hasOpenAiReasoning(data)) {
+          throw new Error(
+            'The model spent its token limit thinking before writing an answer. Try setting Thinking level to Off or pick a non-reasoning model.'
+          );
+        }
+        if (finalReason === 'content_filter') {
+          throw new Error('The AI provider filtered this response. Try another model.');
+        }
+        throw new Error('The AI provider returned an empty explanation. Try again or pick another model.');
       }
       return text;
     },

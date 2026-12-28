@@ -1451,9 +1451,47 @@ describe('Game Review v2 regression suite', () => {
       });
       expect(await oa.explain(makeCoachRequest())).toBe('Better control.');
       const oaBody = JSON.parse(String((fetchMock.mock.calls[1][1] as RequestInit).body));
-      expect(oaBody.reasoning_effort).toBe('medium');
+      expect(oaBody.reasoning).toEqual({ effort: 'medium' });
       expect(oaBody.max_tokens).toBe(2048);
       expect(oaBody.temperature).toBeUndefined();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('retries reasoning models that exhaust tokens before emitting content and strips think tags', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        mockResponse(200, {
+          choices: [{ message: { content: null, reasoning: 'Analyzing Nf3...' }, finish_reason: 'length' }],
+        })
+      )
+      .mockResolvedValueOnce(
+        mockResponse(200, {
+          choices: [
+            {
+              message: { content: '<think>internal</think>Nf3 develops cleanly and controls e5.' },
+              finish_reason: 'stop',
+            },
+          ],
+        })
+      );
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      const provider = createByokCoachProvider({
+        provider: 'openai-compatible',
+        apiKey: 'or-key',
+        endpointUrl: 'https://openrouter.ai/api/v1/chat/completions',
+      });
+      const reply = await provider.explain(makeCoachRequest());
+      expect(reply).toBe('Nf3 develops cleanly and controls e5.');
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      const firstBody = JSON.parse(String((fetchMock.mock.calls[0][1] as RequestInit).body));
+      const secondBody = JSON.parse(String((fetchMock.mock.calls[1][1] as RequestInit).body));
+      expect(firstBody.model).toBe('openrouter/free');
+      expect(firstBody.max_tokens).toBe(1200);
+      expect(secondBody.max_tokens).toBe(2048);
     } finally {
       vi.unstubAllGlobals();
     }
