@@ -4,6 +4,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   CLASSIFICATION_META,
   createByokCoachProvider,
+  validateCoachResponseSan,
   type AnalyzedMove,
   type EngineLine,
   type ImportedGame,
@@ -38,6 +39,116 @@ interface CoachCardProps {
   onExplain?: () => void;
   onStartRetry: () => void;
   onCancelRetry: () => void;
+}
+
+const COACH_CACHE_MAX = 64;
+const COACH_MAX_QUESTION_CHARS = 300;
+const coachReplyCache = new Map<string, string>();
+
+function coachCacheKey(
+  config: ByokCoachConfig,
+  gameId: string,
+  move: Pick<ParsedMove, 'ply' | 'fenBefore'>,
+  question: string
+): string {
+  const model = config.model?.trim() || (config.provider === 'gemini' ? 'gemini-2.5-flash' : 'gpt-4o-mini');
+  const endpoint = config.provider === 'gemini' ? '' : config.endpointUrl?.trim() || '';
+  return [config.provider, model, endpoint, gameId, move.ply, move.fenBefore, question.trim()].join('|');
+}
+
+function getCachedCoachReply(key: string): string | undefined {
+  const hit = coachReplyCache.get(key);
+  if (hit === undefined) return undefined;
+  // Refresh recency for LRU eviction.
+  coachReplyCache.delete(key);
+  coachReplyCache.set(key, hit);
+  return hit;
+}
+
+function setCachedCoachReply(key: string, reply: string): void {
+  if (coachReplyCache.has(key)) coachReplyCache.delete(key);
+  coachReplyCache.set(key, reply);
+  while (coachReplyCache.size > COACH_CACHE_MAX) {
+    const oldest = coachReplyCache.keys().next().value;
+    if (oldest === undefined) break;
+    coachReplyCache.delete(oldest);
+  }
+}
+
+interface CoachInFlight {
+  promise: Promise<string>;
+  controller: AbortController;
+  waiters: number;
+}
+
+interface CoachRequestHandle {
+  promise: Promise<string>;
+  cancel: () => void;
+}
+
+const coachInFlight = new Map<string, CoachInFlight>();
+
+/**
+ * Deduplicates identical in-flight AI Coach requests and wires cancellation:
+ * cancelling a handle aborts the shared network call only once no waiters remain.
+ */
+function acquireCoachRequest(key: string, start: (signal: AbortSignal) => Promise<string>): CoachRequestHandle {
+  let entry = coachInFlight.get(key);
+  if (!entry) {
+    const controller = new AbortController();
+    const created: CoachInFlight = {
+      controller,
+      waiters: 0,
+      promise: Promise.resolve(''),
+    };
+    created.promise = start(controller.signal)
+      .then((reply) => {
+        setCachedCoachReply(key, reply);
+        return reply;
+      })
+      .finally(() => {
+        if (coachInFlight.get(key) === created) coachInFlight.delete(key);
+      });
+    entry = created;
+    coachInFlight.set(key, created);
+  }
+  const active = entry;
+  active.waiters += 1;
+  let released = false;
+  const release = (abort: boolean) => {
+    if (released) return;
+    released = true;
+    active.waiters -= 1;
+    if (active.waiters <= 0) {
+      if (coachInFlight.get(key) === active) coachInFlight.delete(key);
+      if (abort) active.controller.abort();
+    }
+  };
+  const promise = active.promise.finally(() => release(false));
+  return { promise, cancel: () => release(true) };
+}
+
+function isAbortError(err: unknown): boolean {
+  return err instanceof Error && err.name === 'AbortError';
+}
+
+/**
+ * Grounding guard: flag AI replies that mention SAN/UCI moves not legal in the
+ * position before/after the move or present in the verified engine PV.
+ */
+function groundCoachReply(reply: string, move: ParsedMove, analyzed: AnalyzedMove): string {
+  try {
+    const check = validateCoachResponseSan(
+      reply,
+      move.fenBefore,
+      move.fenAfter,
+      analyzed.bestLineSan ?? []
+    );
+    if (check.isClean) return reply;
+    return `${reply}\n\nNote: some moves in this AI note could not be verified against the position — trust the engine lines above.`;
+  } catch {
+    return reply;
+  }
 }
 
 /** Pick dark or white text for a classification chip so the label keeps AA contrast. */
@@ -87,11 +198,42 @@ export const CoachCard = React.memo(function CoachCard({
   const [manualLoading, setManualLoading] = useState(false);
   const [manualError, setManualError] = useState<string | null>(null);
   const aiSeqRef = useRef(0);
+  const autoHandleRef = useRef<CoachRequestHandle | null>(null);
+  const manualHandleRef = useRef<CoachRequestHandle | null>(null);
+
+  const gameRef = useRef(game);
+  const moveRef = useRef(move);
+  const analyzedRef = useRef(analyzed);
+  const byokRef = useRef(byokCoach);
+
+  // Keep latest props in refs so the auto-explain effect only depends on primitives.
+  useEffect(() => {
+    gameRef.current = game;
+    moveRef.current = move;
+    analyzedRef.current = analyzed;
+    byokRef.current = byokCoach;
+  });
 
   const hasByokKey = Boolean(byokCoach?.apiKey?.trim());
 
+  const gameId = game?.id ?? '';
+  const movePly = move?.ply ?? 0;
+  const moveFenBefore = move?.fenBefore ?? '';
+  const analyzedPly = analyzed?.ply ?? 0;
+  const analyzedClassification = analyzed?.classification ?? '';
+  const analyzedDubious = analyzed?.isDubiousBook ?? false;
+  const providerKind = byokCoach?.provider ?? '';
+  const apiKey = byokCoach?.apiKey ?? '';
+  const model = byokCoach?.model ?? '';
+  const endpointUrl = byokCoach?.endpointUrl ?? '';
+
   useEffect(() => {
     const seq = ++aiSeqRef.current;
+    autoHandleRef.current?.cancel();
+    autoHandleRef.current = null;
+    manualHandleRef.current?.cancel();
+    manualHandleRef.current = null;
+
     setAiReply(null);
     setAiError(null);
     setAiLoading(false);
@@ -101,43 +243,108 @@ export const CoachCard = React.memo(function CoachCard({
     setManualError(null);
     setManualLoading(false);
 
-    if (!aiCoachAutoExplain || !byokCoach?.apiKey?.trim() || !move || !analyzed) {
-      return;
+    const cleanup = () => {
+      aiSeqRef.current += 1;
+      autoHandleRef.current?.cancel();
+      autoHandleRef.current = null;
+      manualHandleRef.current?.cancel();
+      manualHandleRef.current = null;
+    };
+
+    const curGame = gameRef.current;
+    const curMove = moveRef.current;
+    const curAnalyzed = analyzedRef.current;
+    const curConfig = byokRef.current;
+
+    if (!aiCoachAutoExplain || !curConfig?.apiKey?.trim() || !curMove || !curAnalyzed) {
+      return cleanup;
+    }
+
+    const key = coachCacheKey(curConfig, curGame.id, curMove, '');
+    const cached = getCachedCoachReply(key);
+    if (cached !== undefined) {
+      setAiReply(cached);
+      return cleanup;
     }
 
     setAiLoading(true);
-    const provider = createByokCoachProvider(byokCoach);
-    void provider
-      .explain({ game, move, analyzed })
+    const provider = createByokCoachProvider(curConfig);
+    const handle = acquireCoachRequest(key, (signal) =>
+      provider
+        .explain({ game: curGame, move: curMove, analyzed: curAnalyzed, signal })
+        .then((reply) => groundCoachReply(reply, curMove, curAnalyzed))
+    );
+    autoHandleRef.current = handle;
+    void handle.promise
       .then((reply) => {
         if (aiSeqRef.current === seq) setAiReply(reply);
       })
       .catch((err) => {
-        if (aiSeqRef.current === seq) {
-          setAiError(err instanceof Error ? err.message : 'AI explanation failed.');
-        }
+        if (aiSeqRef.current !== seq || isAbortError(err)) return;
+        setAiError(err instanceof Error ? err.message : 'AI explanation failed.');
       })
       .finally(() => {
         if (aiSeqRef.current === seq) setAiLoading(false);
       });
-  }, [game, move, analyzed, aiCoachAutoExplain, byokCoach]);
+
+    return cleanup;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    gameId,
+    movePly,
+    moveFenBefore,
+    analyzedPly,
+    analyzedClassification,
+    analyzedDubious,
+    aiCoachAutoExplain,
+    providerKind,
+    apiKey,
+    model,
+    endpointUrl,
+  ]);
 
   const askAi = (rawQuestion?: string) => {
-    if (!byokCoach?.apiKey?.trim() || !move || !analyzed || manualLoading) return;
-    const q = (rawQuestion ?? question).trim();
+    const curConfig = byokRef.current;
+    const curGame = gameRef.current;
+    const curMove = moveRef.current;
+    const curAnalyzed = analyzedRef.current;
+    if (!curConfig?.apiKey?.trim() || !curMove || !curAnalyzed || manualLoading) return;
+    const q = (rawQuestion ?? question).trim().slice(0, COACH_MAX_QUESTION_CHARS);
+
+    // Supersede any in-flight auto explanation so we do not pay for both.
+    if (autoHandleRef.current) {
+      autoHandleRef.current.cancel();
+      autoHandleRef.current = null;
+      setAiLoading(false);
+    }
+
     const seq = ++aiSeqRef.current;
-    setManualLoading(true);
     setManualError(null);
-    const provider = createByokCoachProvider(byokCoach);
-    void provider
-      .explain({ game, move, analyzed, ...(q ? { question: q } : {}) })
+
+    const key = coachCacheKey(curConfig, curGame.id, curMove, q);
+    const cached = getCachedCoachReply(key);
+    if (cached !== undefined) {
+      setManualReply(cached);
+      setManualLoading(false);
+      return;
+    }
+
+    manualHandleRef.current?.cancel();
+    setManualLoading(true);
+    const provider = createByokCoachProvider(curConfig);
+    const handle = acquireCoachRequest(key, (signal) =>
+      provider
+        .explain({ game: curGame, move: curMove, analyzed: curAnalyzed, ...(q ? { question: q } : {}), signal })
+        .then((reply) => groundCoachReply(reply, curMove, curAnalyzed))
+    );
+    manualHandleRef.current = handle;
+    void handle.promise
       .then((reply) => {
         if (aiSeqRef.current === seq) setManualReply(reply);
       })
       .catch((err) => {
-        if (aiSeqRef.current === seq) {
-          setManualError(err instanceof Error ? err.message : 'AI explanation failed.');
-        }
+        if (aiSeqRef.current !== seq || isAbortError(err)) return;
+        setManualError(err instanceof Error ? err.message : 'AI explanation failed.');
       })
       .finally(() => {
         if (aiSeqRef.current === seq) setManualLoading(false);

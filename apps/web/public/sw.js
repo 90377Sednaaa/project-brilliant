@@ -1,7 +1,7 @@
 /* Project Brilliant offline shell. Cache-first for immutable hashed/engine assets,
  * stale-while-revalidate for unhashed static assets (icons, badges, pieces, avatars, sounds),
  * network-first for HTML navigations, never cache cross-origin API/dataset calls. */
-const CACHE = 'pb-shell-v9';
+const CACHE = 'pb-shell-v10';
 const IS_LOCAL_HOST =
   self.location.hostname === 'localhost' || self.location.hostname === '127.0.0.1';
 
@@ -24,7 +24,13 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k)))
+      // Only retire old app-shell caches. Never delete third-party caches such as
+      // transformers.js / Kokoro model weights (transformers-cache) or Piper OPFS data.
+      Promise.all(
+        keys
+          .filter((k) => k.startsWith('pb-shell-') && k !== CACHE)
+          .map((k) => caches.delete(k))
+      )
     ).then(() => self.clients.claim())
   );
 });

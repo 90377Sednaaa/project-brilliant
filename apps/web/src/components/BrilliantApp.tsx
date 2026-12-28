@@ -61,7 +61,7 @@ import {
   type StoredGameRecord,
   type UserPreferences,
 } from '@/lib/storage';
-import { createTtsController, getKokoroState, resolveCoachGender } from '@/lib/tts-engine';
+import { createTtsController, getKokoroState, getPiperState, resolveCoachGender } from '@/lib/tts-engine';
 import { usePrefersReducedMotion } from '@/lib/use-reduced-motion';
 import { getKeyMoments, isRetryableClassification } from '@/lib/review-insights';
 import { useDialogFocusTrap } from './GameOverOverlay';
@@ -413,26 +413,45 @@ export function BrilliantApp() {
     });
   }, []);
 
-  // Pre-load the Kokoro model in its worker (from browser cache) when it is the active voice.
+  // Pre-load the active downloadable neural voice in its worker (from browser cache) when selected.
   useEffect(() => {
-    if (prefs.ttsTier !== 'kokoro' || !getKokoroState().downloaded) return;
-    const timer = window.setTimeout(() => {
-      ttsRef.current?.kokoro.warmup();
-    }, 800);
-    return () => window.clearTimeout(timer);
+    if (prefs.ttsTier === 'kokoro') {
+      if (!getKokoroState().downloaded) return;
+      const timer = window.setTimeout(() => {
+        ttsRef.current?.kokoro.warmup();
+      }, 800);
+      return () => window.clearTimeout(timer);
+    }
+    if (prefs.ttsTier === 'piper') {
+      if (!getPiperState().downloaded) return;
+      const timer = window.setTimeout(() => {
+        (ttsRef.current?.piper as unknown as { warmup?: () => void } | undefined)?.warmup?.();
+      }, 800);
+      return () => window.clearTimeout(timer);
+    }
   }, [prefs.ttsTier]);
 
-  // Background pre-fetch the next Game Review line for neural TTS so stepping plays instantaneously.
+  // Background pre-fetch upcoming Game Review lines for neural/cloud TTS so stepping and
+  // Explain play instantaneously — even when auto-read is off (manual Explain benefits).
   useEffect(() => {
-    if (!review || !prefs.ttsEnabled || !prefs.ttsAutoRead) return;
-    if (prefs.ttsTier !== 'kokoro' && prefs.ttsTier !== 'piper') return;
-    const nextMove = review.moves[currentPly];
-    if (!nextMove?.coach?.spokenText) return;
+    if (!review || reviewing || !prefs.ttsEnabled) return;
+    if (prefs.ttsTier !== 'kokoro' && prefs.ttsTier !== 'piper' && prefs.ttsTier !== 'byok') return;
+    const currentMove = review.moves.find((m) => m.ply === currentPly);
+    const nextMove = review.moves.find((m) => m.ply === currentPly + 1);
+    const texts = new Set<string>();
+    if (currentMove?.coach?.spokenText) texts.add(currentMove.coach.spokenText);
+    if (nextMove?.coach?.spokenText) texts.add(nextMove.coach.spokenText);
+    if (currentMove?.coach?.headline && currentMove?.coach?.explanation) {
+      texts.add(`${currentMove.coach.headline}. ${currentMove.coach.explanation}`);
+    }
+    if (texts.size === 0) return;
+    const tier = prefs.ttsTier;
+    const voiceId = prefs.ttsVoiceId;
     const timer = window.setTimeout(() => {
-      ttsRef.current?.prefetch(prefs.ttsTier, nextMove.coach.spokenText, prefs.ttsVoiceId);
-    }, 350);
+      for (const text of texts) ttsRef.current?.prefetch(tier, text, voiceId);
+    }, 300);
     return () => window.clearTimeout(timer);
-  }, [review, currentPly, prefs.ttsAutoRead, prefs.ttsTier, prefs.ttsVoiceId]);
+  }, [review, reviewing, currentPly, prefs.ttsEnabled, prefs.ttsTier, prefs.ttsVoiceId]);
 
   const speakSeqRef = useRef(0);
 
@@ -442,9 +461,23 @@ export function BrilliantApp() {
     if (!force && !prefsRef.current.ttsEnabled) return;
     const seq = ++speakSeqRef.current;
     ctrl.stopAll();
+    setTtsNotice(null);
     setIsSpeaking(true);
     setSpeechPhase('generating');
-    const adapter = ctrl.getAdapter(prefsRef.current.ttsTier);
+    const tier = prefsRef.current.ttsTier;
+    const reportFailure = (err: unknown) => {
+      if (speakSeqRef.current !== seq) return;
+      const message = err instanceof Error ? err.message : typeof err === 'string' ? err : '';
+      if (/abort|cancel|stop/i.test(message)) return;
+      setIsSpeaking(false);
+      setSpeechPhase('idle');
+      if (tier === 'byok') {
+        setTtsNotice('Cloud TTS failed. Check your API key, model and endpoint in Settings.');
+      } else {
+        setTtsNotice(message || 'Voice playback failed. Try another voice in Settings.');
+      }
+    };
+    const adapter = ctrl.getAdapter(tier);
     void adapter
       .speak(text, {
         voiceId: prefsRef.current.ttsVoiceId,
@@ -458,20 +491,22 @@ export function BrilliantApp() {
             setSpeechPhase('idle');
           }
         },
-        onError: () => {
-          if (speakSeqRef.current === seq) {
-            setIsSpeaking(false);
-            setSpeechPhase('idle');
-          }
+        onError: (err) => {
+          reportFailure(err);
         },
       })
-      .catch(() => undefined)
+      .catch(reportFailure)
       .finally(() => {
         if (speakSeqRef.current === seq) {
           setIsSpeaking(false);
           setSpeechPhase('idle');
         }
       });
+  }, []);
+
+  const prefetchText = useCallback((text: string) => {
+    if (!text || !prefsRef.current.ttsEnabled) return;
+    ttsRef.current?.prefetch(prefsRef.current.ttsTier, text, prefsRef.current.ttsVoiceId);
   }, []);
 
   const stopSpeak = useCallback(() => {
@@ -3234,6 +3269,7 @@ export function BrilliantApp() {
             prefs={prefs}
             onOpenSettings={() => openMorePage('settings')}
             onSpeakText={(t) => speakText(t)}
+            onPrefetchText={prefetchText}
             onStopSpeak={stopSpeak}
             onImmersiveChange={setLessonImmersive}
           />

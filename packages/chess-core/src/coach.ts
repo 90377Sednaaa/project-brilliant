@@ -363,16 +363,28 @@ export function buildGameNarrative(review: GameReviewSummary, game: ImportedGame
   return `${leader} (${whiteAccuracy.toFixed(1)}% vs ${blackAccuracy.toFixed(1)}%) with ${totalCritical} critical ${totalCritical === 1 ? 'swing' : 'swings'}.${keyText}`;
 }
 
+const COACH_MAX_PV_PLIES = 8;
+const COACH_MAX_MOTIFS = 4;
+const COACH_MAX_QUESTION_CHARS = 300;
+
+export const COACH_SYSTEM_PROMPT = [
+  'You are a concise, encouraging chess coach reviewing a game.',
+  'Ground every claim strictly in the verified facts supplied by the user.',
+  'Do NOT invent moves, pieces, squares, or threats not supported by the FENs, PV lines, or verified motifs.',
+  'Explain in 2-3 clear sentences why the played move earned its classification and what idea the player should notice.',
+  'When the player asks a follow-up question, answer it directly and briefly using only those verified facts.',
+].join(' ');
+
 export function buildCoachPrompt(request: AiCoachRequest): string {
   const { game, move, analyzed, question } = request;
-  const bestLine = analyzed.bestLineSan.join(' ');
-  const refLine = analyzed.coach.refutationLineSan?.join(' ');
+  const bestLine = analyzed.bestLineSan.slice(0, COACH_MAX_PV_PLIES).join(' ');
+  const refLine = analyzed.coach.refutationLineSan?.slice(0, COACH_MAX_PV_PLIES).join(' ');
   const motifLines = (analyzed.coach.motifs ?? [])
-    .slice(0, 5)
+    .slice(0, COACH_MAX_MOTIFS)
     .map((m) => `- [${m.source.toUpperCase()}] ${m.kind}: ${m.summary}`);
+  const trimmedQuestion = question?.trim().slice(0, COACH_MAX_QUESTION_CHARS);
 
   return [
-    `You are a concise, encouraging chess coach reviewing a game. Ground every claim strictly in the verified facts below.`,
     `Players: ${game.white.name} (${game.white.rating ?? '?'}) vs ${game.black.name} (${game.black.rating ?? '?'}).`,
     `Move ${move.moveNumber}${move.color === 'white' ? '.' : '...'} ${move.san} (${analyzed.classification.toUpperCase()}${analyzed.isDubiousBook ? ', DUBIOUS BOOK LINE' : ''}).`,
     `Eval before: ${formatScore(analyzed.evalBefore)}, after: ${formatScore(analyzed.evalAfter)}.`,
@@ -382,9 +394,7 @@ export function buildCoachPrompt(request: AiCoachRequest): string {
     motifLines.length > 0 ? `Verified tactical/positional motifs:\n${motifLines.join('\n')}` : '',
     `FEN before: ${move.fenBefore}`,
     `FEN after: ${move.fenAfter}`,
-    `Rules: Do NOT invent moves, pieces, squares, or threats not supported by the FENs, PV lines, or verified motifs.`,
-    `Explain in 2-3 clear sentences why ${move.san} earned "${analyzed.classification}" and what idea the player should notice.`,
-    question ? `Player follow-up question: ${question}` : '',
+    trimmedQuestion ? `Player follow-up question: ${trimmedQuestion}` : '',
   ]
     .filter(Boolean)
     .join('\n');
@@ -397,11 +407,260 @@ export interface ByokConfig {
   endpointUrl?: string;
 }
 
+export const BYOK_COACH_DEFAULT_MODELS = {
+  gemini: 'gemini-2.5-flash',
+  'openai-compatible': 'gpt-4o-mini',
+} as const;
+
+export function resolveByokCoachModel(provider: ByokConfig['provider'], model?: string): string {
+  return model?.trim() || BYOK_COACH_DEFAULT_MODELS[provider];
+}
+
+const BYOK_COACH_TIMEOUT_MS = 20_000;
+const BYOK_MAX_RETRIES = 2;
+const BYOK_MAX_RETRY_DELAY_MS = 4_000;
+const RETRYABLE_HTTP_STATUSES = new Set([429, 500, 502, 503, 504]);
+
+/**
+ * Validates a user-supplied endpoint URL. Only https:// is accepted, with a
+ * localhost/127.0.0.1 http:// exception for local model servers.
+ */
+export function validateByokEndpointUrl(raw: string): string {
+  const trimmed = raw.trim();
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error('Endpoint URL is invalid. Use a full https:// URL.');
+  }
+  const host = parsed.hostname.toLowerCase();
+  const isLocal = host === 'localhost' || host === '127.0.0.1';
+  if (parsed.protocol === 'https:') return parsed.toString();
+  if (parsed.protocol === 'http:' && isLocal) return parsed.toString();
+  throw new Error('Endpoint URL must use https:// (http:// is only allowed for localhost or 127.0.0.1).');
+}
+
+function createAbortError(): Error {
+  const err = new Error('AI Coach request was cancelled.');
+  err.name = 'AbortError';
+  return err;
+}
+
+function redactKey(text: string, apiKey: string): string {
+  if (!apiKey) return text;
+  let out = text.split(apiKey).join('[redacted]');
+  const encoded = encodeURIComponent(apiKey);
+  if (encoded !== apiKey) out = out.split(encoded).join('[redacted]');
+  return out;
+}
+
+function extractProviderErrorMessage(raw: string, apiKey: string): string | undefined {
+  if (!raw) return undefined;
+  let message: string | undefined;
+  try {
+    const data = JSON.parse(raw) as {
+      error?: { message?: string } | string;
+      message?: string;
+    };
+    if (typeof data.error === 'string') message = data.error;
+    else if (data.error && typeof data.error.message === 'string') message = data.error.message;
+    else if (typeof data.message === 'string') message = data.message;
+  } catch {
+    message = raw.trim().slice(0, 200);
+  }
+  if (!message) return undefined;
+  return redactKey(message, apiKey).slice(0, 240);
+}
+
+function describeHttpError(label: string, status: number, providerMessage?: string): string {
+  const detail = providerMessage ? ` Provider said: ${providerMessage}` : '';
+  if (status === 401 || status === 403) {
+    return `${label} rejected the API key (${status}). Check the key in Coach Settings.${detail}`;
+  }
+  if (status === 404) {
+    return `${label} could not find the model or endpoint (404). Check the model name and endpoint URL.${detail}`;
+  }
+  if (status === 429) {
+    return `${label} rate limit or quota exceeded (429). Wait a moment or check your plan.${detail}`;
+  }
+  if (status >= 500) {
+    return `${label} is having a provider issue (${status}). Try again shortly.${detail}`;
+  }
+  return `${label} request failed (${status}).${detail}`;
+}
+
+function parseRetryAfterMs(header: string | null): number | undefined {
+  if (!header) return undefined;
+  const trimmed = header.trim();
+  if (/^\d+(?:\.\d+)?$/.test(trimmed)) {
+    const secs = Number(trimmed);
+    if (Number.isFinite(secs)) return Math.max(0, Math.min(BYOK_MAX_RETRY_DELAY_MS, secs * 1000));
+  }
+  const date = Date.parse(trimmed);
+  if (!Number.isNaN(date)) {
+    return Math.max(0, Math.min(BYOK_MAX_RETRY_DELAY_MS, date - Date.now()));
+  }
+  return undefined;
+}
+
+function retryBackoffMs(attempt: number): number {
+  const base = 500 * Math.pow(2, attempt);
+  return Math.min(BYOK_MAX_RETRY_DELAY_MS, base + Math.floor(Math.random() * 200));
+}
+
+function sleepWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
+  if (ms <= 0) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(createAbortError());
+      return;
+    }
+    let timer: ReturnType<typeof setTimeout>;
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(createAbortError());
+    };
+    timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+interface PostJsonOptions {
+  url: string;
+  headers: Record<string, string>;
+  body: string;
+  signal?: AbortSignal;
+  timeoutMs: number;
+  label: string;
+  apiKey: string;
+}
+
+type AttemptResult =
+  | { kind: 'ok'; data: unknown }
+  | { kind: 'retry'; error: Error; retryAfterMs?: number }
+  | { kind: 'fatal'; error: Error };
+
+async function runCoachAttempt(opts: PostJsonOptions): Promise<AttemptResult> {
+  if (opts.signal?.aborted) return { kind: 'fatal', error: createAbortError() };
+
+  const controller = new AbortController();
+  let timedOut = false;
+  const onAbort = () => controller.abort();
+  opts.signal?.addEventListener('abort', onAbort, { once: true });
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, opts.timeoutMs);
+
+  const timeoutError = () =>
+    new Error(`${opts.label} request timed out after ${Math.round(opts.timeoutMs / 1000)}s. Check your connection and try again.`);
+
+  try {
+    let res: Response;
+    try {
+      res = await fetch(opts.url, {
+        method: 'POST',
+        headers: opts.headers,
+        body: opts.body,
+        signal: controller.signal,
+      });
+    } catch {
+      if (opts.signal?.aborted) return { kind: 'fatal', error: createAbortError() };
+      if (timedOut) return { kind: 'fatal', error: timeoutError() };
+      return { kind: 'retry', error: new Error(`${opts.label} network error. Check your connection and endpoint URL.`) };
+    }
+
+    if (!res.ok) {
+      const status = res.status;
+      const retryAfterMs = parseRetryAfterMs(res.headers.get('retry-after'));
+      let raw = '';
+      try {
+        raw = await res.text();
+      } catch {
+        // Ignore body read errors on failed responses.
+      }
+      if (opts.signal?.aborted) return { kind: 'fatal', error: createAbortError() };
+      if (timedOut) return { kind: 'fatal', error: timeoutError() };
+      const providerMessage = extractProviderErrorMessage(raw, opts.apiKey);
+      const error = new Error(describeHttpError(opts.label, status, providerMessage));
+      if (RETRYABLE_HTTP_STATUSES.has(status)) {
+        return { kind: 'retry', error, retryAfterMs };
+      }
+      return { kind: 'fatal', error };
+    }
+
+    let raw: string;
+    try {
+      raw = await res.text();
+    } catch {
+      if (opts.signal?.aborted) return { kind: 'fatal', error: createAbortError() };
+      if (timedOut) return { kind: 'fatal', error: timeoutError() };
+      return { kind: 'retry', error: new Error(`${opts.label} connection dropped while reading the response.`) };
+    }
+    if (opts.signal?.aborted) return { kind: 'fatal', error: createAbortError() };
+    try {
+      return { kind: 'ok', data: JSON.parse(raw) };
+    } catch {
+      return { kind: 'fatal', error: new Error(`${opts.label} returned an unreadable response.`) };
+    }
+  } finally {
+    clearTimeout(timer);
+    opts.signal?.removeEventListener('abort', onAbort);
+  }
+}
+
+async function postJsonWithRetry(opts: PostJsonOptions): Promise<unknown> {
+  let lastError: Error | undefined;
+  for (let attempt = 0; attempt <= BYOK_MAX_RETRIES; attempt++) {
+    if (opts.signal?.aborted) throw createAbortError();
+    const result = await runCoachAttempt(opts);
+    if (result.kind === 'ok') return result.data;
+    if (result.kind === 'fatal') throw result.error;
+    lastError = result.error;
+    if (attempt < BYOK_MAX_RETRIES) {
+      const delay = result.retryAfterMs ?? retryBackoffMs(attempt);
+      await sleepWithAbort(delay, opts.signal);
+    }
+  }
+  throw lastError ?? new Error(`${opts.label} request failed.`);
+}
+
+interface GeminiResponse {
+  promptFeedback?: { blockReason?: string };
+  candidates?: Array<{
+    content?: { parts?: Array<{ text?: string }> };
+    finishReason?: string;
+  }>;
+}
+
+interface OpenAiResponse {
+  choices?: Array<{
+    message?: { content?: string | Array<{ type?: string; text?: string }> };
+    finish_reason?: string;
+  }>;
+}
+
+function extractOpenAiContent(data: OpenAiResponse): string {
+  const content = data.choices?.[0]?.message?.content;
+  if (typeof content === 'string') return content.trim();
+  if (Array.isArray(content)) {
+    return content
+      .map((part) => (typeof part?.text === 'string' ? part.text : ''))
+      .join('')
+      .trim();
+  }
+  return '';
+}
+
 /**
  * Client-side BYOK (Bring Your Own Key) AI Coach adapter.
  * Calls the user's chosen LLM endpoint directly from the browser — zero backend cost.
  */
 export function createByokCoachProvider(config: ByokConfig): AiCoachProvider {
+  const label = config.provider === 'gemini' ? 'Gemini' : 'AI provider';
   return {
     id: `byok-${config.provider}`,
     label: config.provider === 'gemini' ? 'Gemini (BYOK)' : 'OpenAI-Compatible (BYOK)',
@@ -410,49 +669,68 @@ export function createByokCoachProvider(config: ByokConfig): AiCoachProvider {
       if (!key) {
         throw new Error('Add an API key in Coach Settings to use optional AI explanations.');
       }
-      const prompt = buildCoachPrompt(request);
+      const userPrompt = buildCoachPrompt(request);
+      const signal = request.signal;
 
       if (config.provider === 'gemini') {
-        const model = config.model || 'gemini-2.0-flash';
+        const model = resolveByokCoachModel('gemini', config.model);
         const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`;
-        const res = await fetch(url, {
-          method: 'POST',
+        const data = (await postJsonWithRetry({
+          url,
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            contents: [{ parts: [{ text: prompt }] }],
+            systemInstruction: { parts: [{ text: COACH_SYSTEM_PROMPT }] },
+            contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+            generationConfig: { temperature: 0.4, maxOutputTokens: 220 },
           }),
-        });
-        if (!res.ok) {
-          throw new Error(`Gemini request failed (${res.status}). Check your API key and model.`);
+          signal,
+          timeoutMs: BYOK_COACH_TIMEOUT_MS,
+          label,
+          apiKey: key,
+        })) as GeminiResponse;
+
+        if (data.promptFeedback?.blockReason) {
+          throw new Error(`Gemini blocked the prompt (${data.promptFeedback.blockReason}). Try rephrasing the question.`);
         }
-        const data = (await res.json()) as {
-          candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-        };
-        return data.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || 'No explanation returned.';
+        const parts = data.candidates?.[0]?.content?.parts;
+        const text = Array.isArray(parts)
+          ? parts.map((p) => (typeof p?.text === 'string' ? p.text : '')).join('').trim()
+          : '';
+        if (!text) {
+          throw new Error('Gemini returned an empty explanation. Try again.');
+        }
+        return text;
       }
 
-      const url = config.endpointUrl || 'https://api.openai.com/v1/chat/completions';
-      const model = config.model || 'gpt-4o-mini';
-      const res = await fetch(url, {
-        method: 'POST',
+      const rawEndpoint = config.endpointUrl?.trim();
+      const url = rawEndpoint ? validateByokEndpointUrl(rawEndpoint) : 'https://api.openai.com/v1/chat/completions';
+      const model = resolveByokCoachModel('openai-compatible', config.model);
+      const data = (await postJsonWithRetry({
+        url,
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${key}`,
         },
         body: JSON.stringify({
           model,
-          messages: [{ role: 'user', content: prompt }],
+          messages: [
+            { role: 'system', content: COACH_SYSTEM_PROMPT },
+            { role: 'user', content: userPrompt },
+          ],
           temperature: 0.4,
           max_tokens: 220,
         }),
-      });
-      if (!res.ok) {
-        throw new Error(`AI Coach request failed (${res.status}). Check your API key and endpoint.`);
+        signal,
+        timeoutMs: BYOK_COACH_TIMEOUT_MS,
+        label,
+        apiKey: key,
+      })) as OpenAiResponse;
+
+      const text = extractOpenAiContent(data);
+      if (!text) {
+        throw new Error('The AI provider returned an empty explanation. Try again.');
       }
-      const data = (await res.json()) as {
-        choices?: Array<{ message?: { content?: string } }>;
-      };
-      return data.choices?.[0]?.message?.content?.trim() || 'No explanation returned.';
+      return text;
     },
   };
 }

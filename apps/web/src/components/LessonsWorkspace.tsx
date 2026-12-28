@@ -61,6 +61,8 @@ interface LessonsWorkspaceProps {
   prefs: UserPreferences;
   onOpenSettings: () => void;
   onSpeakText?: (text: string) => void;
+  /** Optional warm-up hook for the active TTS engine (pre-synthesizes upcoming lines). */
+  onPrefetchText?: (text: string) => void;
   onStopSpeak?: () => void;
   /** Reports whether an interactive lesson is currently open (lets mobile hide duplicate chrome). */
   onImmersiveChange?: (immersive: boolean) => void;
@@ -76,6 +78,7 @@ export function LessonsWorkspace({
   prefs,
   onOpenSettings,
   onSpeakText,
+  onPrefetchText,
   onStopSpeak,
   onImmersiveChange,
 }: LessonsWorkspaceProps) {
@@ -143,6 +146,18 @@ export function LessonsWorkspace({
   }, []);
 
   const currentStep = activeLesson ? activeLesson.steps[stepIdx] : undefined;
+
+  // Warm the active voice with the current and next step narration so auto-read/playback is instant.
+  useEffect(() => {
+    if (!onPrefetchText || !prefs.ttsEnabled || voiceMuted || !activeLesson || !currentStep) return;
+    const texts = [`${currentStep.title}. ${currentStep.coachText}`];
+    const nextStep = activeLesson.steps[stepIdx + 1];
+    if (nextStep) texts.push(`${nextStep.title}. ${nextStep.coachText}`);
+    const timer = window.setTimeout(() => {
+      for (const text of texts) onPrefetchText(text);
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [activeLesson, currentStep, stepIdx, prefs.ttsEnabled, voiceMuted, onPrefetchText]);
 
   // Initialize a specific step inside the active lesson
   const loadStep = useCallback(

@@ -10,6 +10,30 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [0.4.5] — 2026-12-28
+
+### Added
+- **BYOK AI Coach hardening** (`coach.ts`, `CoachCard.tsx`, `byok-test.ts`):
+  - Requests now have a 20s timeout composed with cancellation, retry up to 2× on 429/5xx/network errors with exponential backoff + jitter (honoring `Retry-After`), and clear provider errors (401/403 key, 404 model/endpoint, 429 quota, 5xx) with API-key redaction.
+  - Endpoint URLs are validated (`https://`, plus `http://localhost` / `127.0.0.1` for local servers); defaults aligned to `gemini-2.5-flash` and `gpt-4o-mini`.
+  - Prompts are leaner: PV/refutation lines capped at 8 plies, motifs at 4, follow-up questions at 300 chars, and shared coach rules moved to a system instruction. Gemini now receives `systemInstruction` + `generationConfig` (`temperature 0.4`, `maxOutputTokens 220`); OpenAI-compatible sends a system + user message.
+  - CoachCard adds a 64-entry reply LRU cache, in-flight request dedupe, and per-request AbortController cancellation (move/config change, unmount, manual ask supersedes auto) — no more repeat paid calls when stepping back or stuck auto-loading. AI replies are checked with `validateCoachResponseSan` and flagged if they mention moves that cannot be verified against the position.
+  - Connection test now has a 10s timeout/abort and better errors; added **Test connection** for BYOK Cloud TTS in Settings.
+- **Faster, more efficient TTS** (`tts-engine.ts`, new `tts-text.ts`, `BrilliantApp.tsx`, `LessonsWorkspace.tsx`):
+  - New chess-notation-safe sentence chunker (≤220-char chunks; protects SAN/UCI, decimals, move numbers and abbreviations).
+  - Kokoro and Piper now use **chunked pipelined synthesis/playback**: the first sentence starts playing as soon as it is synthesized while later chunks are generated in the worker, with a single in-flight request, a priority queue (speak chunks jump ahead of prefetch chunks), a 96-chunk LRU audio cache, and clean `stop()` that resolves pending speech and drops queued prefetch work.
+  - Piper gains `warmup()` (preloads runtime + active voice session); Kokoro init is idempotent and fixes the prefetch-before-init race; failed CDN imports/worker crashes now reset cleanly instead of staying broken.
+  - BYOK Cloud TTS adds a 30s timeout, AbortController cancellation on stop, provider error details, `onError` propagation, HTTPS-or-localhost validation, a 16-entry blob cache and deduped prefetch (one request per line to avoid double billing).
+  - Game Review now prefetches the current + next move's spoken text and the full Explain text even when auto-read is off; Lessons prefetch the current + next step; the active downloadable voice warms on startup. TTS failures surface a concise notice instead of failing silently.
+- **Settings Voice tab clarity:** Kokoro labeled “Best quality · slower on CPU” and Piper “Fastest · CPU” (~3–5× faster synthesis), Piper shows active/ready state and downloaded voice count; BYOK Cloud TTS panel documents the endpoint shape and model examples.
+
+### Fixed
+- **Service worker no longer deletes downloaded TTS models**: activation now only retires old `pb-shell-*` caches, preserving transformers.js/Kokoro weight caches (`transformers-cache`) across app updates.
+- **Backups no longer export BYOK API keys**: `buildBackup()` strips `byokCoach`/`byokTts`, and `applyBackup()` strips any keys from older/foreign backups; the Data & privacy card documents this.
+- Fixed stale BYOK TTS voice/playback state races and worker-error recovery in the TTS engine.
+
+---
+
 ## [0.4.4] — 2026-12-28
 
 ### Changed

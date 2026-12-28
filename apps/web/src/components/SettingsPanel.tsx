@@ -40,7 +40,7 @@ import {
   getStorageSummary,
   type UserPreferences,
 } from '@/lib/storage';
-import { testByokCoachConnection } from '@/lib/byok-test';
+import { testByokCoachConnection, testByokTtsConnection } from '@/lib/byok-test';
 import { useDialogFocusTrap } from './GameOverOverlay';
 import { getRecommendedReviewWorkerCount } from '@/lib/stockfish-engine';
 import {
@@ -164,6 +164,7 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
   const [storageSummary, setStorageSummary] = useState<{ games: number; bytes: number } | null>(null);
   const [dataNotice, setDataNotice] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
   const [byokTest, setByokTest] = useState<{ busy: boolean; ok?: boolean; text: string } | null>(null);
+  const [byokTtsTest, setByokTtsTest] = useState<{ busy: boolean; ok?: boolean; text: string } | null>(null);
   const [activeTab, setActiveTab] = useState<'engine' | 'voice' | 'coach' | 'data'>('engine');
   const [cloudTtsOpen, setCloudTtsOpen] = useState(
     () => prefs.ttsTier === 'byok' || Boolean(prefs.byokTts?.apiKey?.trim())
@@ -366,6 +367,23 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
       setByokTest({ busy: false, ok: true, text: msg });
     } catch (err) {
       setByokTest({ busy: false, ok: false, text: err instanceof Error ? err.message : 'Connection failed.' });
+    }
+  };
+
+  // Clear any stale Cloud TTS test result whenever its connection settings change.
+  useEffect(() => {
+    setByokTtsTest(null);
+  }, [prefs.byokTts?.apiKey, prefs.byokTts?.endpointUrl, prefs.byokTts?.model]);
+
+  const handleTestByokTts = async () => {
+    const config = prefs.byokTts;
+    if (!config?.apiKey?.trim()) return;
+    setByokTtsTest({ busy: true, text: 'Testing connection…' });
+    try {
+      const msg = await testByokTtsConnection(config);
+      setByokTtsTest({ busy: false, ok: true, text: msg });
+    } catch (err) {
+      setByokTtsTest({ busy: false, ok: false, text: err instanceof Error ? err.message : 'Connection failed.' });
     }
   };
 
@@ -883,11 +901,12 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
                     Kokoro Neural Voice
                   </span>
                   <span className="mt-1 block font-mono text-[11px] font-bold uppercase tracking-[0.06em] text-ink-dim">
-                    Most natural · ~80 MB
+                    Best quality · slower on CPU · ~80 MB
                   </span>
                   <span className="mt-2 block min-h-[49px] text-[11.5px] leading-[1.4] text-ink-muted">
-                    The most natural local voice, but it runs on your CPU: about{' '}
-                    <span className="whitespace-nowrap">5–10 s</span> before speech starts.
+                    Highest-quality local voice, but it runs on your CPU: about{' '}
+                    <span className="whitespace-nowrap">5–10 s</span> before speech starts (~3–5× slower to
+                    synthesize than Piper).
                   </span>
                 </span>
               </button>
@@ -979,12 +998,12 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
                   <span className="block truncate text-[13.5px] font-extrabold leading-tight text-ink">
                     Piper Fast Voice
                   </span>
-                  <span className="mt-1 block font-mono text-[11px] font-bold uppercase tracking-[0.06em] text-ink-dim">
-                    Fast · ~63 MB
+                  <span className="mt-1 flex flex-wrap items-center gap-1.5 font-mono text-[11px] font-bold uppercase tracking-[0.06em] text-ink-dim">
+                    <span>Fastest · CPU · ~63 MB</span>
                   </span>
                   <span className="mt-2 block min-h-[49px] text-[11.5px] leading-[1.4] text-ink-muted sm:min-h-0 xl:min-h-[49px]">
-                    Clear, natural local voice that starts in about 1–3 s. Slightly less expressive than
-                    Kokoro.
+                    ~3–5× faster synthesis than Kokoro on CPU: starts in about 1–3 s. Slightly less
+                    expressive than Kokoro.
                   </span>
                 </span>
               </button>
@@ -1010,7 +1029,11 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
                     <div className="flex h-[34px] w-full items-center justify-between gap-2 rounded-[8px] bg-white/[0.05] pl-2.5 pr-1 sm:w-[230px] sm:shrink-0 xl:w-auto xl:shrink">
                       <span className="flex min-w-0 items-center gap-1.5 text-[11.5px] font-bold text-[#c6e2a4]">
                         <Check size={12} strokeWidth={3} className="shrink-0" />
-                        <span className="truncate">Downloaded — ready offline</span>
+                        <span className="truncate">
+                          {prefs.ttsTier === 'piper' && (prefs.ttsVoiceId || piperPick) === piperPick
+                            ? 'Active — ready offline'
+                            : 'Downloaded — ready offline'}
+                        </span>
                       </span>
                       <button
                         type="button"
@@ -1048,6 +1071,10 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
                   </div>
                 )}
                 {piperError && <p className="text-[11.5px] leading-snug text-[#f59c99]">{piperError}</p>}
+                <p className="text-[11px] leading-snug text-ink-dim">
+                  {piperState.voices.length}/{PIPER_VOICES.length} Piper voices downloaded. Pick any voice
+                  above to download it individually or switch instantly.
+                </p>
               </div>
             </div>
           </div>
@@ -1196,6 +1223,36 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
                 )}
               </div>
             </label>
+
+            <div className="mt-2.5 flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                disabled={!hasTtsKey || Boolean(byokTtsTest?.busy)}
+                onClick={() => void handleTestByokTts()}
+                className="pb-btn-secondary inline-flex min-h-[44px] items-center gap-1.5 rounded-[8px] px-3.5 text-[12.5px] font-bold disabled:opacity-45 sm:min-h-[40px]"
+              >
+                {byokTtsTest?.busy ? <Loader2 size={15} className="animate-spin" /> : <ShieldCheck size={15} />}
+                <span>Test connection</span>
+              </button>
+              {byokTtsTest && !byokTtsTest.busy && (
+                <span
+                  className={`text-[12px] font-semibold ${byokTtsTest.ok ? 'text-[#a9d874]' : 'text-[#f59c99]'}`}
+                  role="status"
+                >
+                  {byokTtsTest.text}
+                </span>
+              )}
+            </div>
+
+            <p className="mt-2 text-[11.5px] leading-snug text-ink-muted">
+              Endpoint must be an OpenAI-compatible{' '}
+              <code className="rounded bg-white/[0.06] px-1 py-0.5 font-mono text-[11px] text-ink">
+                /v1/audio/speech
+              </code>{' '}
+              route (default <span className="font-mono text-[11px]">https://api.openai.com/v1/audio/speech</span>).
+              Model examples: <span className="font-mono text-[11px]">tts-1</span>,{' '}
+              <span className="font-mono text-[11px]">gpt-4o-mini-tts</span>.
+            </p>
             </>
             )}
           </div>
@@ -1338,7 +1395,7 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
         <SettingsCard
           icon={<Database size={17} />}
           title="Data & privacy"
-          subtitle="Everything stays in this browser — no account, no cloud sync. Export a backup before clearing browser data or switching devices."
+          subtitle="Everything stays in this browser — no account, no cloud sync. Export a backup before clearing browser data or switching devices. API keys are never included in backups."
         >
           {dataNotice && (
             <div

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   BOT_ROSTER,
   BOT_TIERS,
@@ -72,11 +72,14 @@ import {
   updatePuzzleElo,
   validateLessonMove,
   validatePuzzleMove,
+  buildCoachPrompt,
+  createByokCoachProvider,
+  validateByokEndpointUrl,
 } from '../index.js';
 import { Chess } from 'chessops/chess';
 import { parseFen } from 'chessops/fen';
 import { parseUci } from 'chessops/util';
-import type { BotBanterTrigger, EngineAdapter, EngineEvalResult, EngineLine } from '../types.js';
+import type { AiCoachRequest, BotBanterTrigger, EngineAdapter, EngineEvalResult, EngineLine } from '../types.js';
 
 const REAL_TCN_190011007216 =
   'mCYQbsZJgvJCsC0SkA!Tlt5ZpxSKoETCtCZIvK9RnD8!jzICftRzemCsmlsdld7BheBaK191e819t3!389aBclBl';
@@ -1260,4 +1263,171 @@ describe('Game Review v2 regression suite', () => {
     expect(picked.length).toBeLessThanOrEqual(MAX_KEY_MOMENTS);
     expect(picked).toEqual([...picked].sort((a, b) => a - b));
   });
+
+  it('caps coach prompt PV lines, motifs, and follow-up question length', () => {
+    const request = makeCoachRequest();
+    const prompt = buildCoachPrompt(request);
+    expect(prompt).toContain('Players: Alice (1800) vs Bob (?).');
+    expect(prompt).toContain('Best line: e4 e5 Nf3 Nc6 Bb5 a6 Ba4 Nf6');
+    expect(prompt).not.toContain('O-O');
+    expect(prompt).toContain('motif 3');
+    expect(prompt).not.toContain('motif 4');
+    expect(prompt).toContain(`Player follow-up question: ${'Q'.repeat(300)}`);
+    expect(prompt).not.toContain('Q'.repeat(301));
+    expect(prompt).not.toContain('You are a concise');
+  });
+
+  it('validates BYOK endpoint URLs', () => {
+    expect(() => validateByokEndpointUrl('http://example.com/v1/chat')).toThrow(/https/);
+    expect(() => validateByokEndpointUrl('not a url')).toThrow();
+    expect(() => validateByokEndpointUrl('ftp://example.com')).toThrow();
+    expect(validateByokEndpointUrl('https://api.openai.com/v1/chat/completions')).toContain('https://');
+    expect(validateByokEndpointUrl('http://localhost:11434/v1/chat/completions')).toContain('localhost');
+    expect(validateByokEndpointUrl('http://127.0.0.1:1234/v1')).toContain('127.0.0.1');
+  });
+
+  it('retries transient BYOK failures and sends system + user messages', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(mockResponse(503, { error: { message: 'busy' } }, '0'))
+      .mockResolvedValueOnce(mockResponse(200, { choices: [{ message: { content: '  Good move.  ' } }] }));
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      const provider = createByokCoachProvider({ provider: 'openai-compatible', apiKey: 'sk-secret' });
+      const reply = await provider.explain(makeCoachRequest());
+      expect(reply).toBe('Good move.');
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      const init = fetchMock.mock.calls[1][1] as RequestInit;
+      const body = JSON.parse(String(init.body));
+      expect(body.model).toBe('gpt-4o-mini');
+      expect(body.messages[0].role).toBe('system');
+      expect(body.messages[0].content).toContain('chess coach');
+      expect(body.messages[1].role).toBe('user');
+      expect(body.messages[1].content).toContain('Players: Alice');
+      expect(body.max_tokens).toBe(220);
+      expect(body.temperature).toBe(0.4);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('reports provider errors without leaking the API key and does not retry 401', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(mockResponse(401, { error: { message: 'Incorrect API key provided: sk-secret' } }));
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      const provider = createByokCoachProvider({ provider: 'openai-compatible', apiKey: 'sk-secret' });
+      let message = '';
+      try {
+        await provider.explain(makeCoachRequest());
+      } catch (err) {
+        message = err instanceof Error ? err.message : String(err);
+      }
+      expect(message).toMatch(/rejected the API key \(401\)/);
+      expect(message).toContain('Incorrect API key provided');
+      expect(message).toContain('[redacted]');
+      expect(message).not.toContain('sk-secret');
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('uses Gemini system instructions, output limits, and joins text parts', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      mockResponse(200, {
+        candidates: [{ content: { parts: [{ text: 'Nice ' }, { text: 'move.' }] } }],
+      })
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      const provider = createByokCoachProvider({ provider: 'gemini', apiKey: 'gem-key' });
+      const reply = await provider.explain(makeCoachRequest());
+      expect(reply).toBe('Nice move.');
+      const url = String(fetchMock.mock.calls[0][0]);
+      expect(url).toContain('gemini-2.5-flash');
+      const init = fetchMock.mock.calls[0][1] as RequestInit;
+      const body = JSON.parse(String(init.body));
+      expect(body.systemInstruction.parts[0].text).toContain('chess coach');
+      expect(body.generationConfig).toEqual({ temperature: 0.4, maxOutputTokens: 220 });
+      expect(body.contents[0].parts[0].text).toContain('Players: Alice');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('rejects Gemini blocked prompts and empty responses clearly', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValueOnce(mockResponse(200, { promptFeedback: { blockReason: 'SAFETY' } }))
+    );
+    try {
+      const provider = createByokCoachProvider({ provider: 'gemini', apiKey: 'gem-key' });
+      await expect(provider.explain(makeCoachRequest())).rejects.toThrow(/blocked the prompt \(SAFETY\)/);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(mockResponse(200, { choices: [{ message: { content: '   ' } }] })));
+    try {
+      const provider = createByokCoachProvider({ provider: 'openai-compatible', apiKey: 'sk-secret' });
+      await expect(provider.explain(makeCoachRequest())).rejects.toThrow(/empty explanation/);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });
+
+function mockResponse(status: number, body: unknown, retryAfter?: string): Response {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    headers: {
+      get: (name: string) => (name.toLowerCase() === 'retry-after' ? retryAfter ?? null : null),
+    },
+    text: async () => JSON.stringify(body),
+  } as unknown as Response;
+}
+
+function makeCoachRequest(): AiCoachRequest {
+  return {
+    game: {
+      id: 'g1',
+      white: { name: 'Alice', rating: 1800 },
+      black: { name: 'Bob' },
+    },
+    move: {
+      ply: 1,
+      moveNumber: 1,
+      color: 'white',
+      san: 'e4',
+      uci: 'e2e4',
+      from: 'e2',
+      to: 'e4',
+      fenBefore: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
+      fenAfter: 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1',
+    },
+    analyzed: {
+      classification: 'good',
+      evalBefore: { type: 'cp', value: 20 },
+      evalAfter: { type: 'cp', value: 25 },
+      bestMoveSan: 'e4',
+      bestLineSan: ['e4', 'e5', 'Nf3', 'Nc6', 'Bb5', 'a6', 'Ba4', 'Nf6', 'O-O', 'Be7'],
+      coach: {
+        headline: 'Solid',
+        explanation: '',
+        bestLineSan: [],
+        refutationLineSan: ['e4', 'e5', 'Nf3', 'Nc6', 'Bb5', 'a6', 'Ba4', 'Nf6', 'O-O'],
+        motifs: Array.from({ length: 6 }, (_, i) => ({
+          kind: 'fork',
+          source: 'played',
+          priority: 50,
+          summary: `motif ${i}`,
+        })),
+        spokenText: '',
+      },
+    },
+    question: 'Q'.repeat(400),
+  } as unknown as AiCoachRequest;
+}

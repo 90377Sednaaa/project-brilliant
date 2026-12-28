@@ -1,4 +1,7 @@
 import type { TtsAdapter, TtsSpeakOptions, TtsTierId, TtsVoiceOption } from '@project-brilliant/chess-core';
+import { chunkTextForSpeech } from './tts-text';
+
+export { chunkTextForSpeech } from './tts-text';
 
 const KOKORO_CACHE_KEY = 'pb_kokoro_model_state_v1';
 
@@ -183,9 +186,10 @@ class OsSpeechTtsAdapter implements TtsAdapter {
         finish(() => options?.onError?.(new Error('Browser speech synthesis error.')));
       };
 
-      // Chrome/Edge stall long utterances after ~15s unless nudged.
+      // Chrome/Edge stall long utterances after ~15s unless nudged. Only nudge while
+      // actually speaking (never while paused or idle, which could resume a cancelled clip).
       this.keepAliveTimer = setInterval(() => {
-        if (typeof window !== 'undefined' && window.speechSynthesis.speaking) {
+        if (typeof window !== 'undefined' && window.speechSynthesis.speaking && !window.speechSynthesis.paused) {
           window.speechSynthesis.pause();
           window.speechSynthesis.resume();
         }
@@ -214,20 +218,495 @@ class OsSpeechTtsAdapter implements TtsAdapter {
   }
 }
 
-interface KokoroWorkerReply {
-  type: 'progress' | 'init-done' | 'result' | 'error';
+// ---------------------------------------------------------------------------
+// Shared helpers for chunked local neural adapters
+// ---------------------------------------------------------------------------
+
+const STOPPED = Symbol('tts-stopped');
+
+function toError(err: unknown): Error {
+  return err instanceof Error ? err : new Error(String(err));
+}
+
+/** Resolves pending `race()` calls immediately when `signal()` fires (used by `stop()`). */
+class StopSignal {
+  private waiters = new Set<() => void>();
+
+  signal(): void {
+    const waiters = [...this.waiters];
+    this.waiters.clear();
+    for (const fn of waiters) fn();
+  }
+
+  race<T>(promise: Promise<T>): Promise<T | typeof STOPPED> {
+    return new Promise<T | typeof STOPPED>((resolve, reject) => {
+      let settled = false;
+      const waiter = () => {
+        if (settled) return;
+        settled = true;
+        resolve(STOPPED);
+      };
+      this.waiters.add(waiter);
+      promise.then(
+        (value) => {
+          if (settled) return;
+          settled = true;
+          this.waiters.delete(waiter);
+          resolve(value);
+        },
+        (err: unknown) => {
+          if (settled) return;
+          settled = true;
+          this.waiters.delete(waiter);
+          reject(toError(err));
+        },
+      );
+    });
+  }
+}
+
+interface WorkerReply {
+  type: 'progress' | 'init-done' | 'downloaded' | 'flushed' | 'ready' | 'result' | 'error';
   id: number;
   status?: string;
   progress?: number;
+  loaded?: number;
+  total?: number;
   message?: string;
   buffer?: ArrayBuffer;
 }
 
-interface KokoroPendingRequest {
+interface PendingWorkerRequest {
   resolve: (value: unknown) => void;
   reject: (err: Error) => void;
-  onProgress?: (percent: number, status: string) => void;
+  onProgress?: (reply: WorkerReply) => void;
 }
+
+/** 0 = speak (high priority), 1 = prefetch (low priority). */
+type SynthPriority = 0 | 1;
+
+interface SynthJob {
+  kind: 'synth';
+  cacheKey: string;
+  text: string;
+  voice: string;
+  priority: SynthPriority;
+  started: boolean;
+  promise: Promise<Blob>;
+  resolve: (blob: Blob) => void;
+  reject: (err: Error) => void;
+}
+
+interface ControlJob {
+  kind: 'control';
+  priority: SynthPriority;
+  started: boolean;
+  run: () => Promise<unknown>;
+  promise: Promise<void>;
+  resolve: () => void;
+  reject: (err: Error) => void;
+}
+
+type QueueJob = SynthJob | ControlJob;
+
+/**
+ * Base for local neural TTS workers (Kokoro, Piper).
+ *
+ * - Splits text into sentence-sized chunks and plays them back-to-back, synthesizing the
+ *   next chunk while the current one is playing (pipelining cuts time-to-first-audio).
+ * - Runs a single in-flight worker request at a time (WASM inference is single-threaded),
+ *   with a two-level priority queue: speak chunks jump ahead of queued prefetch chunks.
+ * - Caches synthesized chunks in an LRU keyed `${voice}|${chunkText}`.
+ * - `stop()` cancels playback, resolves pending speak() calls, drops queued work and ignores
+ *   stale results; at most one short in-flight chunk finishes in the background.
+ */
+abstract class ChunkedWorkerTtsAdapter implements TtsAdapter {
+  abstract readonly tier: TtsTierId;
+  abstract readonly label: string;
+
+  protected static readonly CHUNK_CACHE_LIMIT = 96;
+  protected speakToken = 0;
+
+  private worker: Worker | null = null;
+  private workerUrl: string | null = null;
+  private requestSeq = 0;
+  private pending = new Map<number, PendingWorkerRequest>();
+
+  private queue: QueueJob[] = [];
+  private chunkJobs = new Map<string, SynthJob>();
+  private chunkCache = new Map<string, Blob>();
+  private pumping = false;
+
+  private readonly stopSignal = new StopSignal();
+  private currentAudio: HTMLAudioElement | null = null;
+  private currentUrl: string | null = null;
+  private playbackAbort: (() => void) | null = null;
+
+  protected abstract getWorkerSource(): string;
+  protected abstract isModelAvailable(): boolean;
+  protected abstract notReadyMessage(): string;
+  protected abstract resolveVoice(voiceId?: string): string;
+  protected abstract buildSynthMessage(text: string, voice: string): Record<string, unknown>;
+  protected abstract ensureReady(): Promise<void>;
+  protected abstract onWorkerReset(): void;
+
+  abstract isSupported(): boolean;
+  abstract listVoices(): Promise<TtsVoiceOption[]>;
+
+  // ----- Worker plumbing --------------------------------------------------
+
+  protected ensureWorker(): Worker {
+    if (this.worker) return this.worker;
+    const url = URL.createObjectURL(new Blob([this.getWorkerSource()], { type: 'text/javascript' }));
+    this.workerUrl = url;
+    const worker = new Worker(url, { type: 'module' });
+    worker.onmessage = (ev: MessageEvent<WorkerReply>) => {
+      const msg = ev.data;
+      const req = this.pending.get(msg.id);
+      if (!req) return;
+      if (msg.type === 'progress') {
+        req.onProgress?.(msg);
+        return;
+      }
+      this.pending.delete(msg.id);
+      if (msg.type === 'error') {
+        req.reject(new Error(msg.message || 'Voice engine failed.'));
+      } else if (msg.type === 'result') {
+        req.resolve(msg.buffer);
+      } else {
+        req.resolve(undefined);
+      }
+    };
+    worker.onerror = (ev) => {
+      const err = new Error(ev.message || 'Voice worker crashed.');
+      const reqs = [...this.pending.values()];
+      this.pending.clear();
+      for (const req of reqs) req.reject(err);
+      if (this.worker === worker) {
+        this.worker = null;
+        worker.onmessage = null;
+        worker.onerror = null;
+        try {
+          worker.terminate();
+        } catch {
+          // ignore
+        }
+        if (this.workerUrl) {
+          URL.revokeObjectURL(this.workerUrl);
+          this.workerUrl = null;
+        }
+        this.onWorkerReset();
+      }
+    };
+    this.worker = worker;
+    return worker;
+  }
+
+  protected rawRequest<T>(
+    message: Record<string, unknown>,
+    onProgress?: (percent: number, status: string) => void
+  ): Promise<T> {
+    const worker = this.ensureWorker();
+    const id = ++this.requestSeq;
+    return new Promise<T>((resolve, reject) => {
+      this.pending.set(id, {
+        resolve: resolve as (value: unknown) => void,
+        reject,
+        onProgress: onProgress
+          ? (reply) => {
+              const pct =
+                typeof reply.progress === 'number'
+                  ? Math.min(99, Math.round(reply.progress))
+                  : reply.total && reply.total > 0
+                    ? Math.min(99, Math.round(((reply.loaded ?? 0) * 100) / reply.total))
+                    : 50;
+              onProgress(pct, reply.status || 'Loading voice model...');
+            }
+          : undefined,
+      });
+      worker.postMessage({ ...message, id });
+    });
+  }
+
+  protected terminateWorker(): void {
+    const worker = this.worker;
+    this.worker = null;
+    if (worker) {
+      worker.onmessage = null;
+      worker.onerror = null;
+      try {
+        worker.terminate();
+      } catch {
+        // ignore
+      }
+    }
+    if (this.workerUrl) {
+      URL.revokeObjectURL(this.workerUrl);
+      this.workerUrl = null;
+    }
+    const err = new Error('Voice worker stopped.');
+    for (const req of this.pending.values()) req.reject(err);
+    this.pending.clear();
+    this.onWorkerReset();
+  }
+
+  protected clearChunkCache(): void {
+    this.chunkCache.clear();
+  }
+
+  // ----- Chunk cache + priority scheduler ---------------------------------
+
+  private cacheGet(key: string): Blob | undefined {
+    const blob = this.chunkCache.get(key);
+    if (!blob) return undefined;
+    this.chunkCache.delete(key);
+    this.chunkCache.set(key, blob);
+    return blob;
+  }
+
+  private cachePut(key: string, blob: Blob): void {
+    if (this.chunkCache.has(key)) this.chunkCache.delete(key);
+    while (this.chunkCache.size >= ChunkedWorkerTtsAdapter.CHUNK_CACHE_LIMIT) {
+      const oldest = this.chunkCache.keys().next().value;
+      if (oldest === undefined) break;
+      this.chunkCache.delete(oldest);
+    }
+    this.chunkCache.set(key, blob);
+  }
+
+  private getChunk(text: string, voice: string, priority: SynthPriority): Promise<Blob> {
+    const cacheKey = `${voice}|${text}`;
+    const cached = this.cacheGet(cacheKey);
+    if (cached) return Promise.resolve(cached);
+    const existing = this.chunkJobs.get(cacheKey);
+    if (existing) {
+      // A speak request bumps a queued (not yet started) prefetch chunk to high priority.
+      if (priority < existing.priority && !existing.started) existing.priority = priority;
+      return existing.promise;
+    }
+    let resolve!: (blob: Blob) => void;
+    let reject!: (err: Error) => void;
+    const promise = new Promise<Blob>((res, rej) => {
+      resolve = res;
+      reject = rej;
+    });
+    const job: SynthJob = { kind: 'synth', cacheKey, text, voice, priority, started: false, promise, resolve, reject };
+    this.chunkJobs.set(cacheKey, job);
+    this.queue.push(job);
+    void this.pump();
+    return promise;
+  }
+
+  protected enqueueControl(priority: SynthPriority, run: () => Promise<unknown>): Promise<void> {
+    let resolve!: () => void;
+    let reject!: (err: Error) => void;
+    const promise = new Promise<void>((res, rej) => {
+      resolve = res;
+      reject = rej;
+    });
+    this.queue.push({ kind: 'control', priority, started: false, run, promise, resolve, reject });
+    void this.pump();
+    return promise;
+  }
+
+  private async pump(): Promise<void> {
+    if (this.pumping) return;
+    this.pumping = true;
+    try {
+      while (this.queue.length > 0) {
+        let bestIdx = 0;
+        for (let i = 1; i < this.queue.length; i++) {
+          if (this.queue[i]!.priority < this.queue[bestIdx]!.priority) bestIdx = i;
+        }
+        const job = this.queue.splice(bestIdx, 1)[0]!;
+        job.started = true;
+        try {
+          if (job.kind === 'control') {
+            await job.run();
+            job.resolve();
+          } else {
+            await this.ensureReady();
+            const buffer = await this.rawRequest<ArrayBuffer>(this.buildSynthMessage(job.text, job.voice));
+            const blob = new Blob([buffer], { type: 'audio/wav' });
+            this.cachePut(job.cacheKey, blob);
+            job.resolve(blob);
+          }
+        } catch (err) {
+          job.reject(toError(err));
+        } finally {
+          if (job.kind === 'synth' && this.chunkJobs.get(job.cacheKey) === job) {
+            this.chunkJobs.delete(job.cacheKey);
+          }
+        }
+      }
+    } finally {
+      this.pumping = false;
+    }
+  }
+
+  private dropQueuedJobs(): void {
+    if (this.queue.length === 0) return;
+    const dropped = this.queue;
+    const keep: QueueJob[] = [];
+    this.queue = [];
+    for (const job of dropped) {
+      if (job.kind === 'synth' || job.priority === 1) {
+        if (job.kind === 'synth' && this.chunkJobs.get(job.cacheKey) === job) {
+          this.chunkJobs.delete(job.cacheKey);
+        }
+        job.reject(new Error('Voice synthesis stopped.'));
+      } else {
+        keep.push(job);
+      }
+    }
+    this.queue = keep;
+  }
+
+  // ----- Prefetch ----------------------------------------------------------
+
+  prefetch(text: string, voiceId?: string): void {
+    const clean = text.trim();
+    if (!clean || !this.isModelAvailable()) return;
+    const voice = this.resolveVoice(voiceId);
+    for (const chunk of chunkTextForSpeech(clean)) {
+      const key = `${voice}|${chunk}`;
+      if (this.chunkCache.has(key)) {
+        this.cacheGet(key);
+        continue;
+      }
+      if (this.chunkJobs.has(key)) continue;
+      void this.getChunk(chunk, voice, 1).catch(() => undefined);
+    }
+  }
+
+  // ----- Playback ----------------------------------------------------------
+
+  private playChunk(blob: Blob, rate: number, onStart?: () => void): Promise<'ended' | 'error' | 'stopped'> {
+    return new Promise((resolve) => {
+      const url = URL.createObjectURL(blob);
+      const audio = new Audio(url);
+      audio.playbackRate = rate;
+      let settled = false;
+      const finish = (kind: 'ended' | 'error' | 'stopped') => {
+        if (settled) return;
+        settled = true;
+        audio.onended = null;
+        audio.onerror = null;
+        if (this.playbackAbort === abort) this.playbackAbort = null;
+        audio.pause();
+        if (this.currentAudio === audio) this.currentAudio = null;
+        if (this.currentUrl === url) this.currentUrl = null;
+        URL.revokeObjectURL(url);
+        resolve(kind);
+      };
+      const abort = () => finish('stopped');
+      this.playbackAbort = abort;
+      this.currentAudio = audio;
+      this.currentUrl = url;
+      audio.onended = () => finish('ended');
+      audio.onerror = () => finish('error');
+      audio.play().then(
+        () => {
+          if (!settled) onStart?.();
+        },
+        () => finish('error')
+      );
+    });
+  }
+
+  private stopPlayback(): void {
+    const abort = this.playbackAbort;
+    this.playbackAbort = null;
+    if (abort) abort();
+    if (this.currentAudio) {
+      const audio = this.currentAudio;
+      this.currentAudio = null;
+      audio.pause();
+    }
+    if (this.currentUrl) {
+      URL.revokeObjectURL(this.currentUrl);
+      this.currentUrl = null;
+    }
+  }
+
+  // ----- TtsAdapter --------------------------------------------------------
+
+  async speak(text: string, options?: TtsSpeakOptions): Promise<void> {
+    this.stop();
+    const token = ++this.speakToken;
+    const chunks = chunkTextForSpeech(text);
+    if (chunks.length === 0) return;
+    if (!this.isModelAvailable()) throw new Error(this.notReadyMessage());
+    const voice = this.resolveVoice(options?.voiceId);
+    const rate = options?.rate ?? 1.0;
+
+    let ready: void | typeof STOPPED;
+    try {
+      ready = await this.stopSignal.race(this.ensureReady());
+    } catch (err) {
+      if (token !== this.speakToken) return;
+      throw err;
+    }
+    if (ready === STOPPED || token !== this.speakToken) return;
+
+    let started = false;
+    let nextChunk: Promise<Blob> | null = null;
+    for (let i = 0; i < chunks.length; i++) {
+      const chunk = chunks[i]!;
+      const current = nextChunk ?? this.getChunk(chunk, voice, 0);
+      nextChunk = null;
+
+      let blob: Blob;
+      try {
+        const result = await this.stopSignal.race(current);
+        if (result === STOPPED || token !== this.speakToken) return;
+        blob = result;
+      } catch (err) {
+        if (token !== this.speakToken) return;
+        this.stopPlayback();
+        options?.onError?.(toError(err));
+        return;
+      }
+
+      // Pipeline: synthesize the next chunk while the current one plays.
+      if (i + 1 < chunks.length) {
+        nextChunk = this.getChunk(chunks[i + 1]!, voice, 0);
+        nextChunk.catch(() => undefined);
+      }
+
+      const kind = await this.playChunk(
+        blob,
+        rate,
+        started
+          ? undefined
+          : () => {
+              started = true;
+              options?.onStart?.();
+            }
+      );
+      if (kind === 'stopped' || token !== this.speakToken) return;
+      if (kind === 'error') {
+        this.stopPlayback();
+        options?.onError?.(new Error(`Could not play generated ${this.tier} audio.`));
+        return;
+      }
+    }
+
+    if (token !== this.speakToken) return;
+    options?.onEnd?.();
+  }
+
+  stop(): void {
+    this.speakToken++;
+    this.stopSignal.signal();
+    this.dropQueuedJobs();
+    this.stopPlayback();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Kokoro (kokoro-js, WASM q8)
+// ---------------------------------------------------------------------------
 
 /**
  * Worker source for kokoro-js. The int8 model runs on the WASM backend (WebGPU + q8
@@ -237,28 +716,40 @@ interface KokoroPendingRequest {
 const KOKORO_WORKER_SOURCE = [
   "let modPromise = null;",
   "let ttsPromise = null;",
+  "let initId = 0;",
+  "function getMod() {",
+  "  if (!modPromise) {",
+  "    modPromise = import('https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/+esm').catch((err) => { modPromise = null; throw err; });",
+  "  }",
+  "  return modPromise;",
+  "}",
+  "function getTts() {",
+  "  if (!ttsPromise) {",
+  "    ttsPromise = (async () => {",
+  "      const mod = await getMod();",
+  "      return mod.KokoroTTS.from_pretrained('onnx-community/Kokoro-82M-v1.0-ONNX', {",
+  "        dtype: 'q8',",
+  "        device: 'wasm',",
+  "        progress_callback: (info) => {",
+  "          self.postMessage({ type: 'progress', id: initId, status: info && info.status, progress: info && info.progress });",
+  "        },",
+  "      });",
+  "    })().catch((err) => { ttsPromise = null; throw err; });",
+  "  }",
+  "  return ttsPromise;",
+  "}",
   "self.onmessage = async (ev) => {",
   "  const msg = ev.data || {};",
   "  try {",
-  "    if (!modPromise) modPromise = import('https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/+esm');",
-  "    const mod = await modPromise;",
   "    if (msg.type === 'init') {",
-  "      if (!ttsPromise) {",
-  "        ttsPromise = mod.KokoroTTS.from_pretrained('onnx-community/Kokoro-82M-v1.0-ONNX', {",
-  "          dtype: 'q8',",
-  "          device: 'wasm',",
-  "          progress_callback: (info) => {",
-  "            self.postMessage({ type: 'progress', id: msg.id, status: info && info.status, progress: info && info.progress });",
-  "          },",
-  "        });",
-  "      }",
-  "      await ttsPromise;",
+  "      initId = msg.id;",
+  "      await getTts();",
   "      self.postMessage({ type: 'init-done', id: msg.id });",
   "      return;",
   "    }",
   "    if (msg.type === 'generate') {",
-  "      const tts = await ttsPromise;",
-  "      if (!tts) throw new Error('Kokoro model is not loaded yet.');",
+  "      if (!ttsPromise) throw new Error('Kokoro model is not loaded yet.');",
+  "      const tts = await getTts();",
   "      const audioOut = await tts.generate(msg.text, { voice: msg.voice });",
   "      const blob = audioOut.toBlob();",
   "      const buffer = await blob.arrayBuffer();",
@@ -266,7 +757,6 @@ const KOKORO_WORKER_SOURCE = [
   "      return;",
   "    }",
   "  } catch (err) {",
-  "    if (msg.type === 'init') ttsPromise = null;",
   "    self.postMessage({ type: 'error', id: msg.id, message: err && err.message ? err.message : String(err) });",
   "  }",
   "};",
@@ -276,44 +766,37 @@ const KOKORO_WORKER_SOURCE = [
  * Strictly opt-in local neural TTS using Kokoro-82M (Apache-2.0) via kokoro-js.
  * Zero bytes are fetched until the user explicitly clicks "Download Natural Voice".
  */
-class KokoroLocalTtsAdapter implements TtsAdapter {
+class KokoroLocalTtsAdapter extends ChunkedWorkerTtsAdapter {
   readonly tier: TtsTierId = 'kokoro';
   readonly label = 'Kokoro-82M Neural Voice (Opt-In ~80 MB)';
-  private worker: Worker | null = null;
-  private workerUrl: string | null = null;
   private readyPromise: Promise<void> | null = null;
-  private requestSeq = 0;
-  private pending = new Map<number, KokoroPendingRequest>();
-  private currentAudio: HTMLAudioElement | null = null;
-  private currentUrl: string | null = null;
-  private speakToken = 0;
-  private pendingAbort: (() => void) | null = null;
-  private audioCache = new Map<string, Blob>();
-  private prefetchInFlight = new Set<string>();
-  private static readonly AUDIO_CACHE_LIMIT = 16;
 
-  prefetch(text: string, voiceId?: string): void {
-    const clean = text.trim();
-    if (!clean) return;
-    const state = getKokoroState();
-    if (!state.downloaded) return;
-    const voice = KOKORO_VOICES.some((v) => v.id === voiceId) ? voiceId! : state.voiceId || 'af_heart';
-    const cacheKey = `${voice}|${clean}`;
-    if (this.audioCache.has(cacheKey) || this.prefetchInFlight.has(cacheKey)) return;
-    this.prefetchInFlight.add(cacheKey);
-    void this.request<ArrayBuffer>({ type: 'generate', text: clean, voice })
-      .then((buffer) => {
-        const blob = new Blob([buffer], { type: 'audio/wav' });
-        if (this.audioCache.size >= KokoroLocalTtsAdapter.AUDIO_CACHE_LIMIT) {
-          const oldest = this.audioCache.keys().next().value;
-          if (oldest !== undefined) this.audioCache.delete(oldest);
-        }
-        this.audioCache.set(cacheKey, blob);
-      })
-      .catch(() => undefined)
-      .finally(() => {
-        this.prefetchInFlight.delete(cacheKey);
-      });
+  protected getWorkerSource(): string {
+    return KOKORO_WORKER_SOURCE;
+  }
+
+  protected isModelAvailable(): boolean {
+    return getKokoroState().downloaded;
+  }
+
+  protected notReadyMessage(): string {
+    return 'Download the optional Kokoro-82M voice in Settings first.';
+  }
+
+  protected resolveVoice(voiceId?: string): string {
+    return voiceId && KOKORO_VOICES.some((v) => v.id === voiceId) ? voiceId : getKokoroState().voiceId || 'af_heart';
+  }
+
+  protected buildSynthMessage(text: string, voice: string): Record<string, unknown> {
+    return { type: 'generate', text, voice };
+  }
+
+  protected onWorkerReset(): void {
+    this.readyPromise = null;
+  }
+
+  protected async ensureReady(): Promise<void> {
+    await this.downloadAndInit();
   }
 
   isSupported(): boolean {
@@ -325,81 +808,13 @@ class KokoroLocalTtsAdapter implements TtsAdapter {
     return KOKORO_VOICES.map((v) => ({ ...v, isDownloaded: state.downloaded }));
   }
 
-  private ensureWorker(): Worker {
-    if (this.worker) return this.worker;
-    const url = URL.createObjectURL(new Blob([KOKORO_WORKER_SOURCE], { type: 'text/javascript' }));
-    this.workerUrl = url;
-    const worker = new Worker(url, { type: 'module' });
-    worker.onmessage = (ev: MessageEvent<KokoroWorkerReply>) => {
-      const msg = ev.data;
-      const req = this.pending.get(msg.id);
-      if (!req) return;
-      if (msg.type === 'progress') {
-        const pct = typeof msg.progress === 'number' ? Math.min(99, Math.round(msg.progress)) : 50;
-        req.onProgress?.(pct, msg.status || 'Downloading voice model...');
-        return;
-      }
-      this.pending.delete(msg.id);
-      if (msg.type === 'error') {
-        req.reject(new Error(msg.message || 'Kokoro voice engine failed.'));
-      } else if (msg.type === 'init-done') {
-        req.resolve(undefined);
-      } else if (msg.type === 'result') {
-        req.resolve(msg.buffer);
-      }
-    };
-    worker.onerror = (ev) => {
-      const err = new Error(ev.message || 'Kokoro voice worker crashed.');
-      for (const req of this.pending.values()) req.reject(err);
-      this.pending.clear();
-      this.readyPromise = null;
-      try {
-        worker.terminate();
-      } catch {
-        // ignore
-      }
-      if (this.worker === worker) this.worker = null;
-      if (this.workerUrl) {
-        URL.revokeObjectURL(this.workerUrl);
-        this.workerUrl = null;
-      }
-    };
-    this.worker = worker;
-    return worker;
-  }
-
-  private request<T>(message: Record<string, unknown>, onProgress?: (percent: number, status: string) => void): Promise<T> {
-    const worker = this.ensureWorker();
-    const id = ++this.requestSeq;
-    return new Promise<T>((resolve, reject) => {
-      this.pending.set(id, {
-        resolve: resolve as (value: unknown) => void,
-        reject,
-        onProgress,
-      });
-      worker.postMessage({ ...message, id });
-    });
-  }
-
-  private terminateWorker(): void {
-    if (this.worker) {
-      this.worker.terminate();
-      this.worker = null;
-    }
-    if (this.workerUrl) {
-      URL.revokeObjectURL(this.workerUrl);
-      this.workerUrl = null;
-    }
-    for (const req of this.pending.values()) req.reject(new Error('Kokoro voice worker stopped.'));
-    this.pending.clear();
-    this.readyPromise = null;
-  }
-
   async downloadAndInit(onProgress?: (percent: number, status: string) => void): Promise<void> {
     onProgress?.(5, 'Loading Kokoro neural runtime...');
+    let fresh = false;
     if (!this.readyPromise) {
+      fresh = true;
       onProgress?.(12, 'Fetching quantized Kokoro-82M model (WASM)...');
-      this.readyPromise = this.request<void>({ type: 'init' }, (pct, status) => {
+      this.readyPromise = this.rawRequest<void>({ type: 'init' }, (pct, status) => {
         onProgress?.(Math.max(12, pct), status);
       })
         .then(() => {
@@ -412,26 +827,28 @@ class KokoroLocalTtsAdapter implements TtsAdapter {
     }
     await this.readyPromise;
 
-    saveKokoroState({
-      downloaded: true,
-      voiceId: getKokoroState().voiceId,
-      sizeLabel: '~80 MB',
-      downloadedAt: new Date().toISOString(),
-    });
+    if (fresh) {
+      saveKokoroState({
+        downloaded: true,
+        voiceId: getKokoroState().voiceId,
+        sizeLabel: '~80 MB',
+        downloadedAt: new Date().toISOString(),
+      });
+    }
     onProgress?.(100, 'Natural voice ready offline!');
   }
 
   /** Loads the model in the background (off the main thread) so the first request is faster. */
   warmup(): void {
     if (!getKokoroState().downloaded) return;
-    if (this.worker && this.readyPromise) return;
+    if (this.readyPromise) return;
     void this.downloadAndInit().catch(() => undefined);
   }
 
   async clearCachedModel(): Promise<void> {
     this.stop();
     this.terminateWorker();
-    this.audioCache.clear();
+    this.clearChunkCache();
     if (typeof window !== 'undefined' && 'caches' in window) {
       const names = await caches.keys();
       for (const n of names) {
@@ -442,99 +859,11 @@ class KokoroLocalTtsAdapter implements TtsAdapter {
     }
     saveKokoroState({ downloaded: false, voiceId: 'af_heart', sizeLabel: '~80 MB' });
   }
-
-  async speak(text: string, options?: TtsSpeakOptions): Promise<void> {
-    this.stop();
-    const token = ++this.speakToken;
-    if (!this.worker || !this.readyPromise) {
-      if (!getKokoroState().downloaded) {
-        throw new Error('Download the optional Kokoro-82M voice in Settings first.');
-      }
-      await this.downloadAndInit();
-      if (token !== this.speakToken) return;
-    }
-    const requestedVoice = options?.voiceId;
-    const voice = KOKORO_VOICES.some((v) => v.id === requestedVoice)
-      ? requestedVoice!
-      : getKokoroState().voiceId || 'af_heart';
-    const cacheKey = `${voice}|${text}`;
-    let blob = this.audioCache.get(cacheKey);
-    if (!blob) {
-      const buffer = await this.request<ArrayBuffer>({ type: 'generate', text, voice });
-      // A newer speak()/stop() superseded this request while the model was generating.
-      if (token !== this.speakToken) return;
-      blob = new Blob([buffer], { type: 'audio/wav' });
-      if (this.audioCache.size >= KokoroLocalTtsAdapter.AUDIO_CACHE_LIMIT) {
-        const oldest = this.audioCache.keys().next().value;
-        if (oldest !== undefined) this.audioCache.delete(oldest);
-      }
-      this.audioCache.set(cacheKey, blob);
-    }
-    const url = URL.createObjectURL(blob);
-
-    const audio = new Audio(url);
-    audio.playbackRate = options?.rate ?? 1.0;
-    this.currentUrl = url;
-    this.currentAudio = audio;
-    options?.onStart?.();
-
-    await new Promise<void>((resolve) => {
-      let settled = false;
-      const finish = (kind: 'end' | 'error' | 'abort', err?: Error) => {
-        if (settled) return;
-        settled = true;
-        if (this.pendingAbort === abort) this.pendingAbort = null;
-        if (this.currentAudio === audio) {
-          this.cleanupAudio();
-        } else {
-          URL.revokeObjectURL(url);
-        }
-        if (kind === 'end') options?.onEnd?.();
-        else if (kind === 'error') {
-          options?.onError?.(err ?? new Error('Could not play generated neural audio.'));
-        }
-        resolve();
-      };
-      const abort = () => finish('abort');
-      this.pendingAbort = abort;
-      audio.onended = () => finish('end');
-      audio.onerror = () => finish('error');
-      audio.play().catch((err) => {
-        finish('error', err instanceof Error ? err : new Error('Audio playback blocked.'));
-      });
-    });
-  }
-
-  private cleanupAudio(): void {
-    if (this.currentUrl) {
-      URL.revokeObjectURL(this.currentUrl);
-      this.currentUrl = null;
-    }
-    this.currentAudio = null;
-  }
-
-  stop(): void {
-    this.speakToken++;
-    if (this.currentAudio) {
-      this.currentAudio.pause();
-      this.currentAudio.currentTime = 0;
-    }
-    this.cleanupAudio();
-    // Resolve any in-flight speak() promise so callers never hang on a stopped clip.
-    const abort = this.pendingAbort;
-    this.pendingAbort = null;
-    abort?.();
-  }
 }
 
-interface PiperWorkerReply {
-  type: 'progress' | 'downloaded' | 'result' | 'flushed' | 'error';
-  id: number;
-  loaded?: number;
-  total?: number;
-  message?: string;
-  buffer?: ArrayBuffer;
-}
+// ---------------------------------------------------------------------------
+// Piper (vits-web, OPFS voices)
+// ---------------------------------------------------------------------------
 
 /**
  * Worker source for Piper (VITS) via @diffusionstudio/vits-web. Runs in the same
@@ -543,8 +872,10 @@ interface PiperWorkerReply {
  */
 const PIPER_WORKER_SOURCE = [
   "let ttsPromise = null;",
-  "async function getTts() {",
-  "  if (!ttsPromise) ttsPromise = import('https://cdn.jsdelivr.net/npm/@diffusionstudio/vits-web@1.0.3/+esm');",
+  "function getTts() {",
+  "  if (!ttsPromise) {",
+  "    ttsPromise = import('https://cdn.jsdelivr.net/npm/@diffusionstudio/vits-web@1.0.3/+esm').catch((err) => { ttsPromise = null; throw err; });",
+  "  }",
   "  return ttsPromise;",
   "}",
   "function normalizeWav(buffer) {",
@@ -580,6 +911,14 @@ const PIPER_WORKER_SOURCE = [
   "      self.postMessage({ type: 'downloaded', id: msg.id });",
   "      return;",
   "    }",
+  "    if (msg.type === 'warm') {",
+  "      // Best-effort: import the runtime and pull the voice session into memory with a tiny predict.",
+  "      if (msg.voiceId) {",
+  "        try { await tts.predict({ text: 'Hi.', voiceId: msg.voiceId }); } catch (e) {}",
+  "      }",
+  "      self.postMessage({ type: 'ready', id: msg.id });",
+  "      return;",
+  "    }",
   "    if (msg.type === 'predict') {",
   "      const blob = await tts.predict({ text: msg.text, voiceId: msg.voiceId });",
   "      const buffer = await blob.arrayBuffer();",
@@ -602,48 +941,40 @@ const PIPER_WORKER_SOURCE = [
  * Opt-in fast local neural TTS using Piper (VITS) voices via @diffusionstudio/vits-web.
  * Voices are ~63 MB (medium) and synthesize several times faster than Kokoro on CPU.
  */
-class PiperLocalTtsAdapter implements TtsAdapter {
+class PiperLocalTtsAdapter extends ChunkedWorkerTtsAdapter {
   readonly tier: TtsTierId = 'piper';
   readonly label = 'Piper Fast Local Voice (Opt-In ~63 MB)';
-  private worker: Worker | null = null;
-  private workerUrl: string | null = null;
-  private requestSeq = 0;
-  private pending = new Map<number, KokoroPendingRequest>();
-  private currentAudio: HTMLAudioElement | null = null;
-  private currentUrl: string | null = null;
-  private speakToken = 0;
-  private pendingAbort: (() => void) | null = null;
-  private audioCache = new Map<string, Blob>();
-  private prefetchInFlight = new Set<string>();
-  private static readonly AUDIO_CACHE_LIMIT = 16;
+  private warmed = false;
 
-  prefetch(text: string, voiceId?: string): void {
-    const clean = text.trim();
-    if (!clean) return;
+  protected getWorkerSource(): string {
+    return PIPER_WORKER_SOURCE;
+  }
+
+  protected isModelAvailable(): boolean {
+    return getPiperState().voices.length > 0;
+  }
+
+  protected notReadyMessage(): string {
+    return 'Download the optional Piper voice in Settings first.';
+  }
+
+  protected resolveVoice(voiceId?: string): string {
     const state = getPiperState();
-    if (state.voices.length === 0) return;
-    const voice =
-      voiceId && state.voices.includes(voiceId)
-        ? voiceId
-        : state.voices.includes(state.voiceId)
-          ? state.voiceId
-          : state.voices[0]!;
-    const cacheKey = `${voice}|${clean}`;
-    if (this.audioCache.has(cacheKey) || this.prefetchInFlight.has(cacheKey)) return;
-    this.prefetchInFlight.add(cacheKey);
-    void this.request<ArrayBuffer>({ type: 'predict', text: clean, voiceId: voice })
-      .then((buffer) => {
-        const blob = new Blob([buffer], { type: 'audio/wav' });
-        if (this.audioCache.size >= PiperLocalTtsAdapter.AUDIO_CACHE_LIMIT) {
-          const oldest = this.audioCache.keys().next().value;
-          if (oldest !== undefined) this.audioCache.delete(oldest);
-        }
-        this.audioCache.set(cacheKey, blob);
-      })
-      .catch(() => undefined)
-      .finally(() => {
-        this.prefetchInFlight.delete(cacheKey);
-      });
+    if (voiceId && state.voices.includes(voiceId)) return voiceId;
+    if (state.voices.includes(state.voiceId)) return state.voiceId;
+    return state.voices[0] ?? PIPER_VOICES[0]!.id;
+  }
+
+  protected buildSynthMessage(text: string, voice: string): Record<string, unknown> {
+    return { type: 'predict', text, voiceId: voice };
+  }
+
+  protected onWorkerReset(): void {
+    this.warmed = false;
+  }
+
+  protected async ensureReady(): Promise<void> {
+    this.ensureWorker();
   }
 
   isSupported(): boolean {
@@ -662,168 +993,55 @@ class PiperLocalTtsAdapter implements TtsAdapter {
     return PIPER_VOICES.map((v) => ({ ...v, isDownloaded: state.voices.includes(v.id) }));
   }
 
-  private ensureWorker(): Worker {
-    if (this.worker) return this.worker;
-    const url = URL.createObjectURL(new Blob([PIPER_WORKER_SOURCE], { type: 'text/javascript' }));
-    this.workerUrl = url;
-    const worker = new Worker(url, { type: 'module' });
-    worker.onmessage = (ev: MessageEvent<PiperWorkerReply>) => {
-      const msg = ev.data;
-      const req = this.pending.get(msg.id);
-      if (!req) return;
-      if (msg.type === 'progress') {
-        const pct = msg.total && msg.total > 0 ? Math.min(99, Math.round((msg.loaded ?? 0) * 100 / msg.total)) : 50;
-        req.onProgress?.(pct, 'Downloading Piper voice...');
-        return;
-      }
-      this.pending.delete(msg.id);
-      if (msg.type === 'error') {
-        req.reject(new Error(msg.message || 'Piper voice engine failed.'));
-      } else if (msg.type === 'downloaded' || msg.type === 'flushed') {
-        req.resolve(undefined);
-      } else if (msg.type === 'result') {
-        req.resolve(msg.buffer);
-      }
-    };
-    worker.onerror = (ev) => {
-      const err = new Error(ev.message || 'Piper voice worker crashed.');
-      for (const req of this.pending.values()) req.reject(err);
-      this.pending.clear();
-    };
-    this.worker = worker;
-    return worker;
-  }
-
-  private request<T>(message: Record<string, unknown>, onProgress?: (percent: number, status: string) => void): Promise<T> {
-    const worker = this.ensureWorker();
-    const id = ++this.requestSeq;
-    return new Promise<T>((resolve, reject) => {
-      this.pending.set(id, {
-        resolve: resolve as (value: unknown) => void,
-        reject,
-        onProgress,
-      });
-      worker.postMessage({ ...message, id });
-    });
-  }
-
-  private terminateWorker(): void {
-    if (this.worker) {
-      this.worker.terminate();
-      this.worker = null;
-    }
-    if (this.workerUrl) {
-      URL.revokeObjectURL(this.workerUrl);
-      this.workerUrl = null;
-    }
-    for (const req of this.pending.values()) req.reject(new Error('Piper voice worker stopped.'));
-    this.pending.clear();
-  }
-
   async downloadVoice(voiceId: string, onProgress?: (percent: number) => void): Promise<void> {
     const voice = PIPER_VOICES.find((v) => v.id === voiceId) ?? PIPER_VOICES[0]!;
     onProgress?.(1);
-    await this.request<void>({ type: 'download', voiceId: voice.id }, (pct) => onProgress?.(pct));
+    await this.enqueueControl(0, () =>
+      this.rawRequest<void>({ type: 'download', voiceId: voice.id }, (pct) => onProgress?.(pct))
+    );
     const state = getPiperState();
     const voices = state.voices.includes(voice.id) ? state.voices : [...state.voices, voice.id];
     savePiperState({ downloaded: true, voiceId: voice.id, voices });
+    this.warmed = false;
     onProgress?.(100);
+  }
+
+  /**
+   * Preloads the vits-web runtime and the active voice session in the worker (low priority)
+   * so the first spoken chunk does not pay module import + voice-session setup costs.
+   */
+  warmup(): void {
+    if (!this.isModelAvailable()) return;
+    if (this.warmed) return;
+    this.warmed = true;
+    const voice = this.resolveVoice(undefined);
+    void this.enqueueControl(1, async () => {
+      try {
+        await this.rawRequest<void>({ type: 'warm', voiceId: voice });
+      } catch {
+        this.warmed = false;
+      }
+    }).catch(() => {
+      this.warmed = false;
+    });
   }
 
   async clearCachedModel(): Promise<void> {
     this.stop();
-    this.audioCache.clear();
+    this.clearChunkCache();
     try {
-      await this.request<void>({ type: 'flush' });
+      await this.enqueueControl(0, () => this.rawRequest<void>({ type: 'flush' }));
     } catch {
       // ignore — OPFS cleanup is best-effort
     }
     this.terminateWorker();
     savePiperState({ downloaded: false, voiceId: PIPER_VOICES[0]!.id, voices: [] });
   }
-
-  async speak(text: string, options?: TtsSpeakOptions): Promise<void> {
-    this.stop();
-    const token = ++this.speakToken;
-    const state = getPiperState();
-    if (state.voices.length === 0) {
-      throw new Error('Download the optional Piper voice in Settings first.');
-    }
-    const requested = options?.voiceId;
-    const voice =
-      requested && state.voices.includes(requested)
-        ? requested
-        : state.voices.includes(state.voiceId)
-          ? state.voiceId
-          : state.voices[0]!;
-
-    const cacheKey = `${voice}|${text}`;
-    let blob = this.audioCache.get(cacheKey);
-    if (!blob) {
-      const buffer = await this.request<ArrayBuffer>({ type: 'predict', text, voiceId: voice });
-      if (token !== this.speakToken) return;
-      blob = new Blob([buffer], { type: 'audio/wav' });
-      if (this.audioCache.size >= PiperLocalTtsAdapter.AUDIO_CACHE_LIMIT) {
-        const oldest = this.audioCache.keys().next().value;
-        if (oldest !== undefined) this.audioCache.delete(oldest);
-      }
-      this.audioCache.set(cacheKey, blob);
-    }
-    const url = URL.createObjectURL(blob);
-
-    const audio = new Audio(url);
-    audio.playbackRate = options?.rate ?? 1.0;
-    this.currentUrl = url;
-    this.currentAudio = audio;
-    options?.onStart?.();
-
-    await new Promise<void>((resolve) => {
-      let settled = false;
-      const finish = (kind: 'end' | 'error' | 'abort', err?: Error) => {
-        if (settled) return;
-        settled = true;
-        if (this.pendingAbort === abort) this.pendingAbort = null;
-        if (this.currentAudio === audio) {
-          this.cleanupAudio();
-        } else {
-          URL.revokeObjectURL(url);
-        }
-        if (kind === 'end') options?.onEnd?.();
-        else if (kind === 'error') {
-          options?.onError?.(err ?? new Error('Could not play generated Piper audio.'));
-        }
-        resolve();
-      };
-      const abort = () => finish('abort');
-      this.pendingAbort = abort;
-      audio.onended = () => finish('end');
-      audio.onerror = () => finish('error');
-      audio.play().catch((err) => {
-        finish('error', err instanceof Error ? err : new Error('Audio playback blocked.'));
-      });
-    });
-  }
-
-  private cleanupAudio(): void {
-    if (this.currentUrl) {
-      URL.revokeObjectURL(this.currentUrl);
-      this.currentUrl = null;
-    }
-    this.currentAudio = null;
-  }
-
-  stop(): void {
-    this.speakToken++;
-    if (this.currentAudio) {
-      this.currentAudio.pause();
-      this.currentAudio.currentTime = 0;
-    }
-    this.cleanupAudio();
-    const abort = this.pendingAbort;
-    this.pendingAbort = null;
-    abort?.();
-  }
 }
+
+// ---------------------------------------------------------------------------
+// BYOK cloud TTS
+// ---------------------------------------------------------------------------
 
 export interface ByokTtsConfig {
   apiKey: string;
@@ -832,11 +1050,50 @@ export interface ByokTtsConfig {
   voice?: string;
 }
 
+interface ResolvedByokConfig {
+  apiKey: string;
+  endpoint: string;
+  model: string;
+  voice: string;
+}
+
+function extractProviderError(raw: string): string {
+  const text = raw.trim();
+  if (!text) return '';
+  try {
+    const parsed: unknown = JSON.parse(text);
+    if (parsed && typeof parsed === 'object') {
+      const obj = parsed as { error?: unknown; message?: unknown; detail?: unknown };
+      const errField = obj.error;
+      if (errField && typeof errField === 'object') {
+        const msg = (errField as { message?: unknown }).message;
+        if (typeof msg === 'string' && msg.trim()) return msg.trim().slice(0, 180);
+      } else if (typeof errField === 'string' && errField.trim()) {
+        return errField.trim().slice(0, 180);
+      }
+      if (typeof obj.message === 'string' && obj.message.trim()) return obj.message.trim().slice(0, 180);
+      if (typeof obj.detail === 'string' && obj.detail.trim()) return obj.detail.trim().slice(0, 180);
+    }
+  } catch {
+    // not JSON — fall through to plain text
+  }
+  return text.replace(/\s+/g, ' ').slice(0, 180);
+}
+
 class ByokCloudTtsAdapter implements TtsAdapter {
   readonly tier: TtsTierId = 'byok';
   readonly label = 'BYOK Cloud TTS';
+  private static readonly CACHE_LIMIT = 16;
+  private static readonly TIMEOUT_MS = 30_000;
+
   private audio: HTMLAudioElement | null = null;
   private url: string | null = null;
+  private playbackAbort: (() => void) | null = null;
+  private fetchController: AbortController | null = null;
+  private speakToken = 0;
+  private readonly stopSignal = new StopSignal();
+  private cache = new Map<string, Blob>();
+  private inFlight = new Map<string, Promise<Blob>>();
 
   constructor(private getConfig: () => ByokTtsConfig | undefined) {}
 
@@ -852,57 +1109,209 @@ class ByokCloudTtsAdapter implements TtsAdapter {
     ];
   }
 
-  async speak(text: string, options?: TtsSpeakOptions): Promise<void> {
-    this.stop();
+  private resolveConfig(voiceId?: string): ResolvedByokConfig {
     const cfg = this.getConfig();
-    if (!cfg?.apiKey?.trim()) {
+    const apiKey = cfg?.apiKey?.trim() ?? '';
+    if (!apiKey) {
       throw new Error('Add a Cloud TTS API key in Settings to use BYOK voiceovers.');
     }
-    const endpoint = cfg.endpointUrl || 'https://api.openai.com/v1/audio/speech';
-    const res = await fetch(endpoint, {
+    const endpoint = (cfg?.endpointUrl || 'https://api.openai.com/v1/audio/speech').trim();
+    let parsed: URL;
+    try {
+      parsed = new URL(endpoint);
+    } catch {
+      throw new Error('BYOK TTS endpoint URL is invalid.');
+    }
+    const host = parsed.hostname.toLowerCase();
+    const isLocal = host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || host === '::1';
+    if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && isLocal)) {
+      throw new Error('BYOK TTS endpoint must use HTTPS (HTTP is only allowed for localhost).');
+    }
+    const model = (cfg?.model || 'tts-1').trim() || 'tts-1';
+    const voice = (voiceId || cfg?.voice || 'onyx').trim() || 'onyx';
+    return { apiKey, endpoint: parsed.toString(), model, voice };
+  }
+
+  private cacheGet(key: string): Blob | undefined {
+    const blob = this.cache.get(key);
+    if (!blob) return undefined;
+    this.cache.delete(key);
+    this.cache.set(key, blob);
+    return blob;
+  }
+
+  private cachePut(key: string, blob: Blob): void {
+    if (this.cache.has(key)) this.cache.delete(key);
+    while (this.cache.size >= ByokCloudTtsAdapter.CACHE_LIMIT) {
+      const oldest = this.cache.keys().next().value;
+      if (oldest === undefined) break;
+      this.cache.delete(oldest);
+    }
+    this.cache.set(key, blob);
+  }
+
+  private async requestAudio(cfg: ResolvedByokConfig, text: string, signal: AbortSignal): Promise<Blob> {
+    const res = await fetch(cfg.endpoint, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${cfg.apiKey.trim()}`,
+        Authorization: `Bearer ${cfg.apiKey}`,
       },
       body: JSON.stringify({
-        model: cfg.model || 'tts-1',
-        voice: options?.voiceId || cfg.voice || 'onyx',
+        model: cfg.model,
+        voice: cfg.voice,
         input: text,
       }),
+      signal,
     });
     if (!res.ok) {
-      throw new Error(`BYOK TTS failed (${res.status}). Check your key and endpoint.`);
+      let detail = '';
+      try {
+        detail = extractProviderError(await res.text());
+      } catch {
+        // ignore body read failures
+      }
+      const cleanDetail = detail.replace(/[.\s]+$/, '');
+      throw new Error(
+        `BYOK TTS failed (${res.status})${cleanDetail ? `: ${cleanDetail}` : ''}. Check your key and endpoint.`
+      );
     }
     const blob = await res.blob();
-    const url = URL.createObjectURL(blob);
-    this.url = url;
-    const audio = new Audio(url);
-    audio.playbackRate = options?.rate ?? 1.0;
-    this.audio = audio;
-    options?.onStart?.();
+    if (blob.size === 0) throw new Error('BYOK TTS returned empty audio.');
+    return blob;
+  }
 
-    await new Promise<void>((resolve) => {
-      audio.onended = () => {
-        this.stop();
-        options?.onEnd?.();
-        resolve();
-      };
-      audio.onerror = () => {
-        this.stop();
-        resolve();
-      };
-      audio.play().catch(() => {
-        this.stop();
-        resolve();
+  private startFetch(key: string, cfg: ResolvedByokConfig, text: string, abortOnStop: boolean): Promise<Blob> {
+    const controller = new AbortController();
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, ByokCloudTtsAdapter.TIMEOUT_MS);
+    if (abortOnStop) this.fetchController = controller;
+
+    const promise = this.requestAudio(cfg, text, controller.signal)
+      .then(
+        (blob) => {
+          this.cachePut(key, blob);
+          return blob;
+        },
+        (err: unknown) => {
+          throw timedOut ? new Error('BYOK TTS request timed out.') : toError(err);
+        }
+      )
+      .finally(() => {
+        clearTimeout(timer);
+        this.inFlight.delete(key);
+        if (this.fetchController === controller) this.fetchController = null;
       });
+    this.inFlight.set(key, promise);
+    promise.catch(() => undefined);
+    return promise;
+  }
+
+  /** Low-priority background fetch of one whole line (one request per text to avoid extra billing). */
+  prefetch(text: string, voiceId?: string): void {
+    const clean = text.trim();
+    if (!clean) return;
+    let cfg: ResolvedByokConfig;
+    try {
+      cfg = this.resolveConfig(voiceId);
+    } catch {
+      return;
+    }
+    const key = `${cfg.endpoint}|${cfg.model}|${cfg.voice}|${clean}`;
+    if (this.cacheGet(key)) return;
+    if (this.inFlight.has(key)) return;
+    void this.startFetch(key, cfg, clean, false).catch(() => undefined);
+  }
+
+  private playBlob(blob: Blob, rate: number, options?: TtsSpeakOptions): Promise<'ended' | 'error' | 'stopped'> {
+    return new Promise((resolve) => {
+      const url = URL.createObjectURL(blob);
+      const audio = new Audio(url);
+      audio.playbackRate = rate;
+      let settled = false;
+      const finish = (kind: 'ended' | 'error' | 'stopped') => {
+        if (settled) return;
+        settled = true;
+        audio.onended = null;
+        audio.onerror = null;
+        if (this.playbackAbort === abort) this.playbackAbort = null;
+        audio.pause();
+        if (this.audio === audio) this.audio = null;
+        if (this.url === url) this.url = null;
+        URL.revokeObjectURL(url);
+        resolve(kind);
+      };
+      const abort = () => finish('stopped');
+      this.playbackAbort = abort;
+      this.audio = audio;
+      this.url = url;
+      audio.onended = () => finish('ended');
+      audio.onerror = () => finish('error');
+      audio.play().then(
+        () => {
+          if (!settled) options?.onStart?.();
+        },
+        () => finish('error')
+      );
     });
   }
 
+  async speak(text: string, options?: TtsSpeakOptions): Promise<void> {
+    this.stop();
+    const token = ++this.speakToken;
+    const clean = text.trim();
+    if (!clean) return;
+    const cfg = this.resolveConfig(options?.voiceId);
+    const key = `${cfg.endpoint}|${cfg.model}|${cfg.voice}|${clean}`;
+    const rate = options?.rate ?? 1.0;
+
+    let blob = this.cacheGet(key);
+    if (!blob) {
+      // Share an in-flight prefetch/speak request for the same line (avoids duplicate billing).
+      const pending = this.inFlight.get(key) ?? this.startFetch(key, cfg, clean, true);
+      try {
+        const result = await this.stopSignal.race(pending);
+        if (result === STOPPED || token !== this.speakToken) return;
+        blob = result;
+      } catch (err) {
+        if (token !== this.speakToken) return;
+        const error = toError(err);
+        options?.onError?.(error);
+        throw error;
+      }
+    }
+    if (token !== this.speakToken) return;
+
+    const kind = await this.playBlob(blob, rate, options);
+    if (kind === 'ended') {
+      if (token === this.speakToken) options?.onEnd?.();
+    } else if (kind === 'error') {
+      if (token === this.speakToken) options?.onError?.(new Error('Could not play BYOK cloud audio.'));
+    }
+  }
+
   stop(): void {
+    this.speakToken++;
+    this.stopSignal.signal();
+    const controller = this.fetchController;
+    this.fetchController = null;
+    if (controller) {
+      try {
+        controller.abort();
+      } catch {
+        // ignore
+      }
+    }
+    const abort = this.playbackAbort;
+    this.playbackAbort = null;
+    if (abort) abort();
     if (this.audio) {
-      this.audio.pause();
+      const audio = this.audio;
       this.audio = null;
+      audio.pause();
     }
     if (this.url) {
       URL.revokeObjectURL(this.url);
@@ -933,6 +1342,8 @@ export function createTtsController(getByokConfig: () => ByokTtsConfig | undefin
         kokoroTts.prefetch(text, voiceId);
       } else if (tier === 'piper' && getPiperState().downloaded) {
         piperTts.prefetch(text, voiceId);
+      } else if (tier === 'byok' && byok.isSupported()) {
+        byok.prefetch(text, voiceId);
       }
     },
     stopAll() {
@@ -943,7 +1354,6 @@ export function createTtsController(getByokConfig: () => ByokTtsConfig | undefin
     },
   };
 }
-
 
 export type CoachGender = 'male' | 'female';
 

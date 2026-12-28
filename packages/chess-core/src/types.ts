@@ -363,6 +363,8 @@ export interface AiCoachRequest {
   move: ParsedMove;
   analyzed: AnalyzedMove;
   question?: string;
+  /** Optional abort signal so callers can cancel in-flight provider requests. */
+  signal?: AbortSignal;
 }
 
 export interface AiCoachProvider {

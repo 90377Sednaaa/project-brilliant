@@ -662,11 +662,13 @@ export interface BackupPayload {
 }
 
 export async function buildBackup(): Promise<BackupPayload> {
+  // API keys and BYOK endpoints are device-local secrets; never export them in backups.
+  const { byokCoach: _byokCoach, byokTts: _byokTts, ...safePreferences } = loadPreferences();
   return {
     format: 'project-brilliant-backup',
     version: 1,
     exportedAt: Date.now(),
-    preferences: loadPreferences(),
+    preferences: safePreferences,
     playSetup: loadPlaySetup(),
     botStats: loadBotStats(),
     puzzleStats: loadPuzzleStats(),
@@ -704,7 +706,13 @@ export async function applyBackup(raw: unknown): Promise<void> {
     throw new Error('This is not a Project Brilliant backup file.');
   }
   if (data.preferences && typeof data.preferences === 'object') {
-    savePreferences({ ...DEFAULT_PREFERENCES, ...data.preferences });
+    // Backups never carry API keys; strip any keys present in older/foreign backup files.
+    const {
+      byokCoach: _byokCoach,
+      byokTts: _byokTts,
+      ...importedPrefs
+    } = data.preferences as Partial<UserPreferences>;
+    savePreferences({ ...DEFAULT_PREFERENCES, ...importedPrefs });
   }
   if (data.playSetup && typeof data.playSetup === 'object') {
     savePlaySetup({ ...DEFAULT_PLAY_SETUP, ...data.playSetup });
