@@ -10,6 +10,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [0.4.6] — 2026-12-28
+
+### Fixed
+- **Removed the teal splash strip at the top of the Android APK** (`styles.xml`, `res/drawable*/splash.png`):
+  - The launch theme inherited `Theme.SplashScreen` with the legacy teal `@drawable/splash` background, and because no splash plugin calls `SplashScreen.installSplashScreen()`, `postSplashScreenTheme` was never applied — leaving the teal pawn splash drawable visible in the exposed status-bar/inset area above the WebView (also affecting pushed screens such as the Game Review summary).
+  - `AppTheme.NoActionBarLaunch` now extends the dark `AppTheme.NoActionBar` directly with a `#22211f` window background and native Android 12+ splash attributes (`android:windowSplashScreenBackground = #1b1a18`, `android:windowSplashScreenAnimatedIcon = @mipmap/ic_launcher`), so cold starts are dark with the app icon and no teal ever appears behind the UI.
+  - Deleted the 26 unused teal `splash.png` assets across all density buckets (~1 MB smaller APK).
+
+---
+
 ## [0.4.5] — 2026-12-28
 
 ### Added
