@@ -8,6 +8,7 @@ export type MobileTabId = 'review' | 'puzzles' | 'play' | 'openings' | 'more';
 interface MobileTabBarProps {
   activeTab: MobileTabId;
   onSelect: (tab: MobileTabId) => void;
+  onPreload?: (tab: MobileTabId) => void;
 }
 
 /* ------------------------------------------------------------------ */
@@ -72,11 +73,11 @@ const TABS: Array<{ id: MobileTabId; label: string; icon: React.ReactNode }> = [
  * indicator on the active destination. Sits as a normal flex child at the bottom
  * of the phone shell (never overlays content) and hides on `md+`.
  */
-export function MobileTabBar({ activeTab, onSelect }: MobileTabBarProps) {
+export function MobileTabBar({ activeTab, onSelect, onPreload }: MobileTabBarProps) {
   return (
     <nav
       aria-label="Mobile navigation"
-      className="shrink-0 border-t border-white/[0.07] bg-[#1b1a18] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] [contain:layout_style] md:hidden"
+      className="shrink-0 border-t border-white/[0.08] bg-[#1b1a18] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] [contain:layout_style_paint] md:hidden"
     >
       <div className="grid h-[58px] grid-cols-5 items-stretch px-1">
         {TABS.map((tab) => {
@@ -85,6 +86,7 @@ export function MobileTabBar({ activeTab, onSelect }: MobileTabBarProps) {
             <button
               key={tab.id}
               type="button"
+              onPointerDown={() => onPreload?.(tab.id)}
               onClick={() => {
                 if (!active) triggerHaptic('light');
                 onSelect(tab.id);
@@ -95,12 +97,16 @@ export function MobileTabBar({ activeTab, onSelect }: MobileTabBarProps) {
                 active ? 'text-[#d9f0ba]' : 'text-[#8f8a82] active:text-ink'
               }`}
             >
-              <span
-                className={`flex h-[30px] w-[52px] items-center justify-center rounded-full transition-colors duration-150 ${
-                  active ? 'bg-[#2e3a24]' : ''
-                }`}
-              >
-                {tab.icon}
+              <span className="relative flex h-[30px] w-[52px] items-center justify-center">
+                {active && (
+                  <span
+                    aria-hidden="true"
+                    className="pb-m3-pill-in absolute inset-0 rounded-full bg-[#2e3a24]"
+                  />
+                )}
+                <span className="relative z-10 flex items-center justify-center">
+                  {tab.icon}
+                </span>
               </span>
               <span className="truncate">{tab.label}</span>
             </button>

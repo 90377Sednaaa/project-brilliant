@@ -1,10 +1,11 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
+import { triggerHaptic } from '@/lib/haptics';
 import { useMobileBack } from '@/lib/mobile-back';
 import { BackIcon, CloseIcon } from './NavIcons';
 
-type PagePhase = 'closed' | 'open' | 'closing';
+type PagePhase = 'closed' | 'open' | 'dismissing' | 'closing';
 
 interface MobileFullPageProps {
   open: boolean;
@@ -39,36 +40,70 @@ export function MobileFullPage({
   children,
 }: MobileFullPageProps) {
   const [phase, setPhase] = useState<PagePhase>(open ? 'open' : 'closed');
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const swipeTimerRef = useRef<number | null>(null);
   const swipeRef = useRef<{
     pointerId: number;
     startX: number;
     startY: number;
-    triggered: boolean;
+    lastX: number;
+    lastTime: number;
+    velocityX: number;
+    dx: number;
+    width: number;
+    engaged: boolean;
   } | null>(null);
+
+  const resetPanelSwipe = () => {
+    if (swipeTimerRef.current !== null) {
+      window.clearTimeout(swipeTimerRef.current);
+      swipeTimerRef.current = null;
+    }
+    const panel = panelRef.current;
+    if (panel) {
+      panel.style.transition = '';
+      panel.style.transform = '';
+      panel.style.willChange = '';
+      panel.style.boxShadow = '';
+    }
+  };
+
+  useEffect(() => () => {
+    if (swipeTimerRef.current !== null) window.clearTimeout(swipeTimerRef.current);
+  }, []);
 
   useEffect(() => {
     if (open) {
+      resetPanelSwipe();
       setPhase('open');
       return;
     }
-    setPhase((prev) => (prev === 'closed' || prev === 'closing' ? prev : 'closing'));
+    setPhase((prev) =>
+      prev === 'closed' || prev === 'closing' || prev === 'dismissing' ? prev : 'closing'
+    );
   }, [open]);
 
   useEffect(() => {
-    if (phase !== 'closing') return;
-    const timer = window.setTimeout(() => setPhase('closed'), 170);
+    if (phase !== 'closing' && phase !== 'dismissing') return;
+    const timer = window.setTimeout(() => {
+      setPhase('closed');
+      resetPanelSwipe();
+    }, phase === 'dismissing' ? 190 : 170);
     return () => window.clearTimeout(timer);
   }, [phase]);
 
   const mounted = phase !== 'closed';
   const closing = phase === 'closing';
+  const dismissing = phase === 'dismissing';
 
   useEffect(() => {
     if (!mounted) return;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    const { body, documentElement: docEl } = document;
+    if (window.scrollY === 0 && docEl.scrollHeight <= window.innerHeight + 2) return;
+    const prevOverflow = body.style.overflow;
+    body.style.overflow = 'hidden';
     return () => {
-      document.body.style.overflow = prevOverflow;
+      body.style.overflow = prevOverflow;
     };
   }, [mounted]);
 
@@ -92,38 +127,91 @@ export function MobileFullPage({
 
   if (!mounted) return null;
 
-  const panelAnimClass = closing ? 'pb-page-exit' : 'pb-page-enter';
-  const backdropAnimClass = closing ? 'pb-backdrop-exit' : 'pb-backdrop-enter';
+  const panelAnimClass = dismissing ? '' : closing ? 'pb-page-exit' : 'pb-page-enter';
+  const backdropAnimClass = closing || dismissing ? 'pb-backdrop-exit' : 'pb-backdrop-enter';
 
+  // Interactive left-edge swipe-back that tracks your finger in real time like iOS/Android native navigation.
   const handleEdgePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (closing) return;
+    if (closing || dismissing) return;
     if (desktopModal && typeof window !== 'undefined' && window.innerWidth >= 768) return;
-    if (e.clientX > 24) return;
+    if (e.clientX > 28) return;
+    const now = performance.now();
     swipeRef.current = {
       pointerId: e.pointerId,
       startX: e.clientX,
       startY: e.clientY,
-      triggered: false,
+      lastX: e.clientX,
+      lastTime: now,
+      velocityX: 0,
+      dx: 0,
+      width: panelRef.current?.offsetWidth || window.innerWidth || 390,
+      engaged: false,
     };
   };
 
   const handleEdgePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const swipe = swipeRef.current;
-    if (!swipe || swipe.triggered || swipe.pointerId !== e.pointerId) return;
+    if (!swipe || swipe.pointerId !== e.pointerId) return;
     const dx = e.clientX - swipe.startX;
     const dy = e.clientY - swipe.startY;
-    if (dx > 72 && Math.abs(dx) > Math.abs(dy) * 1.5) {
-      swipe.triggered = true;
-      swipeRef.current = null;
-      onClose();
-    } else if (dx < -12 || (Math.abs(dy) > 24 && Math.abs(dx) < Math.abs(dy))) {
-      swipeRef.current = null;
+    if (!swipe.engaged) {
+      if (dx < -10 || (Math.abs(dy) > 20 && Math.abs(dx) < Math.abs(dy))) {
+        swipeRef.current = null;
+        return;
+      }
+      if (dx <= 10 || Math.abs(dx) < Math.abs(dy) * 1.25) return;
+      swipe.engaged = true;
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore synthetic pointers
+      }
+    }
+    const now = performance.now();
+    const dt = Math.max(1, now - swipe.lastTime);
+    swipe.velocityX = (e.clientX - swipe.lastX) / dt;
+    swipe.lastX = e.clientX;
+    swipe.lastTime = now;
+    swipe.dx = Math.max(0, dx);
+    const panel = panelRef.current;
+    if (panel) {
+      panel.style.transition = 'none';
+      panel.style.willChange = 'transform';
+      panel.style.transform = `translate3d(${swipe.dx.toFixed(1)}px, 0, 0)`;
+      panel.style.boxShadow = '-12px 0 32px rgba(0,0,0,0.45)';
     }
   };
 
   const handleEdgePointerEnd = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (swipeRef.current?.pointerId === e.pointerId) {
-      swipeRef.current = null;
+    const swipe = swipeRef.current;
+    if (!swipe || swipe.pointerId !== e.pointerId) return;
+    swipeRef.current = null;
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // ignore
+    }
+    if (!swipe.engaged) return;
+
+    const panel = panelRef.current;
+    const shouldDismiss = swipe.dx > swipe.width * 0.28 || swipe.velocityX > 0.45;
+    if (shouldDismiss) {
+      triggerHaptic('light');
+      if (panel) {
+        panel.style.transition = 'transform 180ms var(--m3-ease-emphasized-accel)';
+        panel.style.transform = 'translate3d(100%, 0, 0)';
+      }
+      setPhase('dismissing');
+      onClose();
+    } else if (panel) {
+      panel.style.transition = 'transform 240ms var(--m3-ease-emphasized-decel)';
+      panel.style.transform = 'translate3d(0, 0, 0)';
+      swipeTimerRef.current = window.setTimeout(() => {
+        swipeTimerRef.current = null;
+        resetPanelSwipe();
+      }, 250);
     }
   };
 
@@ -140,6 +228,7 @@ export function MobileFullPage({
       }`}
     >
       <div
+        ref={panelRef}
         onClick={desktopModal ? (e) => e.stopPropagation() : undefined}
         onPointerDown={handleEdgePointerDown}
         onPointerMove={handleEdgePointerMove}
@@ -151,12 +240,15 @@ export function MobileFullPage({
             : ''
         } ${panelAnimClass}`}
       >
-        <header className="shrink-0 border-b border-white/8 bg-[#22211f] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] pt-[env(safe-area-inset-top)] md:pl-0 md:pr-0 md:pt-0">
+        <header className="shrink-0 border-b border-white/8 bg-[#22211f] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] pt-[env(safe-area-inset-top)] [contain:layout_style] md:pl-0 md:pr-0 md:pt-0">
           <div className="flex h-[52px] items-center justify-between gap-2 pl-2 pr-2 md:pl-5 md:pr-3">
             <div className="flex min-w-0 flex-1 items-center gap-2">
               <button
                 type="button"
-                onClick={onClose}
+                onClick={() => {
+                  triggerHaptic('light');
+                  onClose();
+                }}
                 aria-label={backLabel ?? `Back from ${title}`}
                 className={`pb-press flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-ink active:bg-white/10 ${
                   desktopModal ? 'md:hidden' : ''

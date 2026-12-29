@@ -37,9 +37,11 @@ export function CoachAvatar({ gender = 'male', size = 46, className = '' }: Coac
         alt={gender === 'female' ? 'Female chess coach' : 'Male chess coach'}
         width={size}
         height={size}
+        loading="eager"
+        fetchPriority="high"
         decoding="async"
         draggable={false}
-        className="pb-fade-in h-full w-full select-none object-contain object-bottom drop-shadow-[0_2px_6px_rgba(0,0,0,0.45)]"
+        className="pb-fade-in h-full w-full select-none object-contain object-bottom md:drop-shadow-[0_2px_6px_rgba(0,0,0,0.45)]"
       />
     </span>
   );

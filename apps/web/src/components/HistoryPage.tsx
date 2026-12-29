@@ -374,7 +374,7 @@ export function HistoryPage({
                   <div
                     key={rec.id}
                     data-history-card="true"
-                    className="pb-card flex flex-col justify-between gap-3 rounded-[12px] px-4 py-3.5 transition-colors hover:bg-[#312f2b] sm:flex-row sm:items-center"
+                    className="pb-card pb-cv-history flex flex-col justify-between gap-3 rounded-[12px] px-4 py-3.5 transition-colors hover:bg-[#312f2b] sm:flex-row sm:items-center"
                   >
                     <div className="min-w-0 flex-1">
                       {/* Players & Result */}

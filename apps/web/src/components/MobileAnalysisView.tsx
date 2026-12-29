@@ -13,6 +13,7 @@ import {
   type ParsedMove,
 } from '@project-brilliant/chess-core';
 import { Check, Compass, Copy, GitBranch, List, Loader2, RotateCcw } from 'lucide-react';
+import { triggerHaptic } from '@/lib/haptics';
 import { renderFigurineSan } from './ChessFigurine';
 import { ClassificationBadge } from './ClassificationBadge';
 import { HorizontalEvalBar } from './EvalBar';
@@ -405,7 +406,7 @@ export function MobileAnalysisView({
             {rows.map((row, idx) => (
               <div
                 key={row.moveNumber}
-                className={`grid grid-cols-[28px_1fr_1fr] items-center gap-1 rounded-[4px] px-1.5 py-[2px] ${
+                className={`pb-cv-move-row grid grid-cols-[28px_1fr_1fr] items-center gap-1 rounded-[4px] px-1.5 py-[2px] ${
                   idx % 2 === 0 ? 'bg-[#2b2926]' : 'bg-transparent'
                 }`}
               >
@@ -426,10 +427,13 @@ export function MobileAnalysisView({
       </div>
 
       {/* 7. Bottom 5-Slot Analysis Dock (62px + safe-area-inset-bottom) */}
-      <div className="grid h-[calc(62px+var(--pb-safe-bottom,env(safe-area-inset-bottom)))] shrink-0 grid-cols-5 items-end gap-0.5 border-t border-white/10 bg-[#1f1e1c] px-1.5 pb-[calc(4px+var(--pb-safe-bottom,env(safe-area-inset-bottom)))]">
+      <div className="grid h-[calc(62px+var(--pb-safe-bottom,env(safe-area-inset-bottom)))] shrink-0 grid-cols-5 items-end gap-0.5 border-t border-white/10 bg-[#1f1e1c] px-1.5 pb-[calc(4px+var(--pb-safe-bottom,env(safe-area-inset-bottom)))] [contain:layout_style_paint]">
         <button
           type="button"
-          onClick={() => setOptionsOpen(true)}
+          onClick={() => {
+            triggerHaptic('light');
+            setOptionsOpen(true);
+          }}
           aria-label="Open analysis options"
           className={DOCK_BTN_BASE}
         >
@@ -439,7 +443,10 @@ export function MobileAnalysisView({
 
         <button
           type="button"
-          onClick={() => setSummaryOpen(true)}
+          onClick={() => {
+            triggerHaptic('light');
+            setSummaryOpen(true);
+          }}
           disabled={!review || reviewing}
           aria-label="Open game summary"
           className={DOCK_BTN_BASE}
@@ -452,7 +459,10 @@ export function MobileAnalysisView({
         <div className="flex items-end justify-center pb-0.5">
           <button
             type="button"
-            onClick={onPrimaryCta}
+            onClick={() => {
+              triggerHaptic('light');
+              onPrimaryCta();
+            }}
             disabled={game.moves.length === 0}
             aria-label={review ? 'Open Game Review' : 'Start Game Review'}
             title={review ? 'Open Game Review' : 'Start Game Review'}
@@ -468,7 +478,10 @@ export function MobileAnalysisView({
 
         <button
           type="button"
-          onClick={onPrev}
+          onClick={() => {
+            triggerHaptic('light');
+            onPrev();
+          }}
           disabled={!canGoPrev}
           aria-label="Previous move"
           className={DOCK_BTN_BASE}
@@ -479,7 +492,10 @@ export function MobileAnalysisView({
 
         <button
           type="button"
-          onClick={onNext}
+          onClick={() => {
+            triggerHaptic('light');
+            onNext();
+          }}
           disabled={!canGoNext}
           aria-label="Next move"
           className={DOCK_BTN_BASE}

@@ -8,6 +8,16 @@ const HAPTIC_PATTERNS: Record<HapticStyle, number | number[]> = {
   error: [20, 30, 20, 30, 34],
 };
 
+let reducedMotionQuery: MediaQueryList | null | undefined;
+
+function prefersReducedMotion(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
+  if (reducedMotionQuery === undefined) {
+    reducedMotionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+  }
+  return Boolean(reducedMotionQuery?.matches);
+}
+
 /**
  * Triggers a subtle device vibration via the Web Vibration API.
  * Safe no-op when unsupported (e.g. desktop / iOS Safari) or when the user
@@ -16,12 +26,7 @@ const HAPTIC_PATTERNS: Record<HapticStyle, number | number[]> = {
 export function triggerHaptic(style: HapticStyle): void {
   if (typeof window === 'undefined' || typeof navigator === 'undefined') return;
   if (typeof navigator.vibrate !== 'function') return;
-  if (
-    typeof window.matchMedia === 'function' &&
-    window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  ) {
-    return;
-  }
+  if (prefersReducedMotion()) return;
   try {
     navigator.vibrate(HAPTIC_PATTERNS[style]);
   } catch {

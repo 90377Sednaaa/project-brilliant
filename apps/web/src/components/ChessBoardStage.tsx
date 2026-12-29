@@ -483,9 +483,27 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
   const [draftAnnotation, setDraftAnnotation] = useState<AnnotationDraft | null>(null);
   const annotationDragRef = useRef<AnnotationDrag | null>(null);
   // Whitish target-tile tint under the pointer while dragging or aiming a piece.
-  const [dropHoverSquare, setDropHoverSquare] = useState<string | null>(null);
+  // Kept purely imperative (no React state) so crossing squares during touch drag never re-renders the board.
   const dropHoverRef = useRef<string | null>(null);
-  dropHoverRef.current = dropHoverSquare;
+  const customHighlightDepsRef = useRef<{
+    highlights: Record<string, HighlightColor>;
+    arcade: boolean;
+    lastMoveFrom?: string;
+    lastMoveTo?: string;
+  }>({ highlights: {}, arcade: false });
+  // Mobile/touch GPU fast-path: skips per-frame CSS `filter: drop-shadow` blur rasterization
+  // so touch drags and piece flights stay on the GPU compositor thread at 60/120fps.
+  const isCoarsePointerRef = useRef(false);
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(pointer: coarse), (max-width: 767px)');
+    const sync = () => {
+      isCoarsePointerRef.current = mq.matches;
+    };
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, []);
   // Visual-only drag/hold animation for opponent or locked pieces (snaps back on release).
   const [peekDrag, setPeekDrag] = useState<PeekDragState | null>(null);
   const peekDragRef = useRef<PeekDragState | null>(null);
@@ -539,6 +557,7 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
   const swayStateRef = useRef<{
     active: boolean;
     isPeek: boolean;
+    isTouch: boolean;
     pointerX: number;
     pointerY: number;
     pendingDx: number;
@@ -560,6 +579,7 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
   }>({
     active: false,
     isPeek: false,
+    isTouch: false,
     pointerX: 0,
     pointerY: 0,
     pendingDx: 0,
@@ -657,6 +677,7 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
     }
     s.active = false;
     s.isPeek = false;
+    s.isTouch = false;
     s.pendingDx = 0;
     s.pendingDy = 0;
     s.hasMoved = false;
@@ -1185,24 +1206,23 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
     premoveResetKey,
   ]);
 
-  // Update the drag/aim drop-target square directly inside cg-board without
-  // passing `fen`, so dragging stays uninterrupted and pieces stay on top.
-  useEffect(() => {
+  const applyCustomSquaresToBoard = React.useCallback((hoverSq: string | null) => {
     const api = apiRef.current;
     if (!api) return;
+    const { highlights, arcade, lastMoveFrom: lmFrom, lastMoveTo: lmTo } = customHighlightDepsRef.current;
     const customSquares = new Map<Key, string>();
-    for (const [sq, color] of Object.entries(renderedHighlights)) {
+    for (const [sq, color] of Object.entries(highlights)) {
       customSquares.set(sq as Key, HIGHLIGHT_CLASS_MAP[color]);
     }
-    if (dropHoverSquare) {
-      const existing = customSquares.get(dropHoverSquare as Key);
+    if (hoverSq) {
+      const existing = customSquares.get(hoverSq as Key);
       customSquares.set(
-        dropHoverSquare as Key,
+        hoverSq as Key,
         existing ? `${existing} pb-drop-target` : 'pb-drop-target'
       );
     }
-    if (expressiveActive && resolvedPreset.cyanOutlineHighlights && lastMoveFrom && lastMoveTo) {
-      for (const sq of [lastMoveFrom, lastMoveTo]) {
+    if (arcade && lmFrom && lmTo) {
+      for (const sq of [lmFrom, lmTo]) {
         const existing = customSquares.get(sq as Key);
         customSquares.set(sq as Key, existing ? `${existing} pb-arcade-outline` : 'pb-arcade-outline');
       }
@@ -1210,7 +1230,27 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
     api.set({
       highlight: { lastMove: true, check: true, custom: customSquares },
     });
-  }, [dropHoverSquare, renderedHighlights, expressiveActive, resolvedPreset.cyanOutlineHighlights, lastMoveFrom, lastMoveTo]);
+  }, []);
+
+  const setDropHoverImperative = React.useCallback(
+    (next: string | null) => {
+      if (dropHoverRef.current === next) return;
+      dropHoverRef.current = next;
+      applyCustomSquaresToBoard(next);
+    },
+    [applyCustomSquaresToBoard]
+  );
+
+  // Sync non-drag highlight inputs (right-click tiles, arcade outlines) into Chessground.
+  useEffect(() => {
+    customHighlightDepsRef.current = {
+      highlights: renderedHighlights,
+      arcade: Boolean(expressiveActive && resolvedPreset.cyanOutlineHighlights),
+      lastMoveFrom,
+      lastMoveTo,
+    };
+    applyCustomSquaresToBoard(dropHoverRef.current);
+  }, [renderedHighlights, expressiveActive, resolvedPreset.cyanOutlineHighlights, lastMoveFrom, lastMoveTo, applyCustomSquaresToBoard]);
 
   // Explicit resets (new game, rematch, undo, resign, history view, promotion cancel)
   // discard any armed premove and its pending auto-play timer.
@@ -1245,9 +1285,9 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
     setAnnotations(EMPTY_ANNOTATIONS);
     setDraftAnnotation(null);
     annotationDragRef.current = null;
-    setDropHoverSquare(null);
+    setDropHoverImperative(null);
     clearPeekDrag();
-  }, [fen, orientation, pieceSetId, clearPeekDrag]);
+  }, [fen, orientation, pieceSetId, clearPeekDrag, setDropHoverImperative]);
 
   useEffect(() => () => clearPeekDrag(), [clearPeekDrag]);
 
@@ -1542,34 +1582,62 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
     );
 
     const { moveFeel, bounceOn: flightBounce, dirSign, totalMs, easing } = flightOverlay;
+    const useFilters = !isCoarsePointerRef.current;
     let innerKeyframes: Keyframe[];
     if (moveFeel === 'playful') {
       innerKeyframes = flightBounce
+        ? useFilters
+          ? [
+              { transform: 'scale(1)', filter: 'drop-shadow(0 0 0 rgba(0,0,0,0))', offset: 0 },
+              { transform: 'scale(1.46)', filter: 'drop-shadow(0 14px 12px rgba(0,0,0,0.34))', offset: 0.22 },
+              { transform: 'scale(0.88)', filter: 'drop-shadow(0 2px 3px rgba(0,0,0,0.2))', offset: 0.38 },
+              { transform: 'scale(1.12)', filter: 'drop-shadow(0 4px 5px rgba(0,0,0,0.12))', offset: 0.56 },
+              { transform: 'scale(0.98)', filter: 'drop-shadow(0 1px 2px rgba(0,0,0,0.06))', offset: 0.78 },
+              { transform: 'scale(1)', filter: 'drop-shadow(0 0 0 rgba(0,0,0,0))', offset: 1 },
+            ]
+          : [
+              { transform: 'scale(1)', offset: 0 },
+              { transform: 'scale(1.42)', offset: 0.22 },
+              { transform: 'scale(0.89)', offset: 0.38 },
+              { transform: 'scale(1.11)', offset: 0.56 },
+              { transform: 'scale(0.98)', offset: 0.78 },
+              { transform: 'scale(1)', offset: 1 },
+            ]
+        : useFilters
+          ? [
+              { transform: 'scale(1)', filter: 'drop-shadow(0 0 0 rgba(0,0,0,0))', offset: 0 },
+              { transform: 'scale(1.18)', filter: 'drop-shadow(0 12px 10px rgba(0,0,0,0.34))', offset: 0.48 },
+              { transform: 'scale(1)', filter: 'drop-shadow(0 0 0 rgba(0,0,0,0))', offset: 1 },
+            ]
+          : [
+              { transform: 'scale(1)', offset: 0 },
+              { transform: 'scale(1.18)', offset: 0.48 },
+              { transform: 'scale(1)', offset: 1 },
+            ];
+    } else if (moveFeel === 'dynamic') {
+      innerKeyframes = useFilters
         ? [
-            { transform: 'scale(1)', filter: 'drop-shadow(0 0 0 rgba(0,0,0,0))', offset: 0 },
-            { transform: 'scale(1.46)', filter: 'drop-shadow(0 14px 12px rgba(0,0,0,0.34))', offset: 0.22 },
-            { transform: 'scale(0.88)', filter: 'drop-shadow(0 2px 3px rgba(0,0,0,0.2))', offset: 0.38 },
-            { transform: 'scale(1.12)', filter: 'drop-shadow(0 4px 5px rgba(0,0,0,0.12))', offset: 0.56 },
-            { transform: 'scale(0.98)', filter: 'drop-shadow(0 1px 2px rgba(0,0,0,0.06))', offset: 0.78 },
-            { transform: 'scale(1)', filter: 'drop-shadow(0 0 0 rgba(0,0,0,0))', offset: 1 },
+            { transform: 'rotate(0deg) scale(1)', filter: 'drop-shadow(0 0 0 rgba(0,0,0,0))', offset: 0 },
+            { transform: `rotate(${dirSign * 7.25}deg) scale(1.1)`, filter: 'drop-shadow(0 6px 8px rgba(0,0,0,0.28))', offset: 0.5 },
+            { transform: 'rotate(0deg) scale(1)', filter: 'drop-shadow(0 0 0 rgba(0,0,0,0))', offset: 1 },
           ]
         : [
-            { transform: 'scale(1)', filter: 'drop-shadow(0 0 0 rgba(0,0,0,0))', offset: 0 },
-            { transform: 'scale(1.18)', filter: 'drop-shadow(0 12px 10px rgba(0,0,0,0.34))', offset: 0.48 },
-            { transform: 'scale(1)', filter: 'drop-shadow(0 0 0 rgba(0,0,0,0))', offset: 1 },
+            { transform: 'rotate(0deg) scale(1)', offset: 0 },
+            { transform: `rotate(${dirSign * 7.25}deg) scale(1.1)`, offset: 0.5 },
+            { transform: 'rotate(0deg) scale(1)', offset: 1 },
           ];
-    } else if (moveFeel === 'dynamic') {
-      innerKeyframes = [
-        { transform: 'rotate(0deg) scale(1)', filter: 'drop-shadow(0 0 0 rgba(0,0,0,0))', offset: 0 },
-        { transform: `rotate(${dirSign * 7.25}deg) scale(1.1)`, filter: 'drop-shadow(0 6px 8px rgba(0,0,0,0.28))', offset: 0.5 },
-        { transform: 'rotate(0deg) scale(1)', filter: 'drop-shadow(0 0 0 rgba(0,0,0,0))', offset: 1 },
-      ];
     } else {
-      innerKeyframes = [
-        { transform: 'scale(1)', filter: 'drop-shadow(0 0 0 rgba(34,211,238,0))', offset: 0 },
-        { transform: 'scale(1.1)', filter: 'drop-shadow(0 0 10px rgba(34,211,238,0.55))', offset: 0.5 },
-        { transform: 'scale(1)', filter: 'drop-shadow(0 0 0 rgba(34,211,238,0))', offset: 1 },
-      ];
+      innerKeyframes = useFilters
+        ? [
+            { transform: 'scale(1)', filter: 'drop-shadow(0 0 0 rgba(34,211,238,0))', offset: 0 },
+            { transform: 'scale(1.1)', filter: 'drop-shadow(0 0 10px rgba(34,211,238,0.55))', offset: 0.5 },
+            { transform: 'scale(1)', filter: 'drop-shadow(0 0 0 rgba(34,211,238,0))', offset: 1 },
+          ]
+        : [
+            { transform: 'scale(1)', offset: 0 },
+            { transform: 'scale(1.1)', offset: 0.5 },
+            { transform: 'scale(1)', offset: 1 },
+          ];
     }
 
     const innerAnim = innerEl.animate(innerKeyframes, {
@@ -2055,23 +2123,30 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
       const curScale = 1 + (LIFT_SCALE - 1) * s.z;
       const sx = curScale * (1 - s.squash * 0.55);
       const sy = curScale * (1 + s.squash);
-      const ty = -7 * s.z + s.liftOffset * s.z;
-
-      const sinT = Math.sin(s.theta);
-      const shX = -sinT * 18 * s.z;
-      const shY = 3 + 13 * s.z + Math.max(0, s.liftOffset * 0.35) + Math.abs(sinT) * 4;
-      const shBlur = 4 + 12 * s.z + Math.abs(sinT) * 5;
-      const shAlpha = Math.max(0.16, Math.min(0.34, 0.32 - Math.abs(sinT) * 0.06)) * s.z;
+      // Lift slightly higher on touch so your thumb doesn't obscure the dragged piece.
+      const baseLift = s.isTouch ? -14 : -7;
+      const ty = baseLift * s.z + s.liftOffset * s.z;
 
       innerEl.style.transform = `translate3d(0px, ${ty.toFixed(2)}px, 0px) rotate(${tiltDeg.toFixed(2)}deg) scale(${sx.toFixed(4)}, ${sy.toFixed(4)})`;
-      innerEl.style.filter = `drop-shadow(${shX.toFixed(1)}px ${shY.toFixed(1)}px ${shBlur.toFixed(1)}px rgba(10, 8, 5, ${shAlpha.toFixed(3)}))`;
+      // Skip per-frame drop-shadow blur rasterization on mobile/touch GPUs to keep 60/120fps locked.
+      if (!s.isTouch && !isCoarsePointerRef.current) {
+        const sinT = Math.sin(s.theta);
+        const shX = -sinT * 18 * s.z;
+        const shY = 3 + 13 * s.z + Math.max(0, s.liftOffset * 0.35) + Math.abs(sinT) * 4;
+        const shBlur = 4 + 12 * s.z + Math.abs(sinT) * 5;
+        const shAlpha = Math.max(0.16, Math.min(0.34, 0.32 - Math.abs(sinT) * 0.06)) * s.z;
+        innerEl.style.filter = `drop-shadow(${shX.toFixed(1)}px ${shY.toFixed(1)}px ${shBlur.toFixed(1)}px rgba(10, 8, 5, ${shAlpha.toFixed(3)}))`;
+      } else if (innerEl.style.filter) {
+        innerEl.style.filter = '';
+      }
 
       s.raf = requestAnimationFrame(tickSway);
     };
 
-    const startLoop = (x: number, y: number) => {
+    const startLoop = (x: number, y: number, isTouch: boolean) => {
       const s = swayStateRef.current;
       s.active = true;
+      s.isTouch = isTouch;
       s.pointerX = x;
       s.pointerY = y;
       s.pendingDx = 0;
@@ -2114,7 +2189,7 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
         const hasCg = Boolean(apiRef.current?.state.draggable.current?.started);
         const hasPeek = Boolean(peekDragRef.current && !peekDragRef.current.snapping);
         if (hasCg || hasPeek) {
-          startLoop(e.clientX, e.clientY);
+          startLoop(e.clientX, e.clientY, e.pointerType === 'touch');
         }
       });
     };
@@ -2133,7 +2208,7 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
         const hasCg = Boolean(apiRef.current?.state.draggable.current?.started);
         const hasPeek = Boolean(peekDragRef.current && !peekDragRef.current.snapping);
         if (hasCg || hasPeek) {
-          startLoop(e.clientX, e.clientY);
+          startLoop(e.clientX, e.clientY, e.pointerType === 'touch');
         }
         return;
       }
@@ -2292,19 +2367,19 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
   }, [peekDrag, reducedMotion, clearPeekDrag, expressiveActive, bounceOn, resolvedPreset.moveFeel, triggerLandingSettle]);
 
   useEffect(() => {
-    if (!interactive) setDropHoverSquare(null);
-  }, [interactive]);
+    if (!interactive) setDropHoverImperative(null);
+  }, [interactive, setDropHoverImperative]);
 
   // Clear the target tint if the pointer is released outside the board.
   useEffect(() => {
-    const clear = () => setDropHoverSquare(null);
+    const clear = () => setDropHoverImperative(null);
     window.addEventListener('pointerup', clear);
     window.addEventListener('pointercancel', clear);
     return () => {
       window.removeEventListener('pointerup', clear);
       window.removeEventListener('pointercancel', clear);
     };
-  }, []);
+  }, [setDropHoverImperative]);
 
   // Escape clears temporary annotations or an active right-click draft.
   const highlightCount = Object.keys(annotations.highlights).length;
@@ -2477,7 +2552,7 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
       dests?.get(orig)?.includes(square)
     );
     const next = isLegalTarget ? square : null;
-    setDropHoverSquare((prev) => (prev === next ? prev : next));
+    setDropHoverImperative(next);
   };
 
   const finishAnnotationDrag = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -2579,13 +2654,13 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
       onPointerMove={handlePointerMove}
       onPointerUp={(e) => {
         finishAnnotationDrag(e);
-        setDropHoverSquare(null);
+        setDropHoverImperative(null);
       }}
       onPointerCancel={(e) => {
         cancelAnnotationDrag(e);
-        setDropHoverSquare(null);
+        setDropHoverImperative(null);
       }}
-      onPointerLeave={() => setDropHoverSquare(null)}
+      onPointerLeave={() => setDropHoverImperative(null)}
       onContextMenu={(e) => e.preventDefault()}
       className={`pb-board-wrap pb-board-shell relative aspect-square w-full h-full select-none touch-none${
         boardShaking ? ' pb-board-shake' : ''
@@ -2633,8 +2708,9 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
                       resolvedPreset.trailMode === 'cyan'
                         ? `linear-gradient(to right, rgba(34,211,238,0) 0%, rgba(34,211,238,${Math.min(0.75, 0.34 * trailMultiplier).toFixed(3)}) 52%, rgba(34,211,238,${Math.min(0.95, 0.88 * trailMultiplier).toFixed(3)}) 100%)`
                         : `linear-gradient(to right, rgba(${trailRgb},0) 0%, rgba(${trailRgb},${Math.min(0.45, 0.18 * trailMultiplier).toFixed(3)}) 48%, rgba(${trailRgb},${Math.min(0.88, 0.56 * trailMultiplier).toFixed(3)}) 100%)`,
-                    filter:
-                      resolvedPreset.trailMode === 'cyan'
+                    filter: isCoarsePointerRef.current
+                      ? undefined
+                      : resolvedPreset.trailMode === 'cyan'
                         ? 'drop-shadow(0 0 8px rgba(34,211,238,0.55))'
                         : 'drop-shadow(0 0 6px rgba(0,0,0,0.22))',
                     ['--pb-trail-rot' as string]: `${moveVfx.angleRad}rad`,
@@ -2784,7 +2860,7 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
                       opacity: 0,
                       transformOrigin: '50% 50%',
                       filter:
-                        flightOverlay.moveFeel === 'arcade'
+                        !isCoarsePointerRef.current && flightOverlay.moveFeel === 'arcade'
                           ? 'drop-shadow(0 0 6px rgba(34,211,238,0.55))'
                           : undefined,
                     }}
@@ -2905,7 +2981,10 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
                 style={{
                   transformOrigin: '50% 18%',
                   transform: peekDrag.snapping ? 'scale(1)' : 'scale(1.12)',
-                  filter: peekDrag.snapping ? 'none' : 'drop-shadow(0 8px 14px rgba(0,0,0,0.38))',
+                  filter:
+                    peekDrag.snapping || isCoarsePointerRef.current
+                      ? 'none'
+                      : 'drop-shadow(0 8px 14px rgba(0,0,0,0.38))',
                 }}
                 className="h-full w-full will-change-transform"
               >

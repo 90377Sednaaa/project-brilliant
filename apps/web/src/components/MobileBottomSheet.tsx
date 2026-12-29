@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
+import { triggerHaptic } from '@/lib/haptics';
 import { useMobileBack } from '@/lib/mobile-back';
 import { CloseIcon } from './NavIcons';
 
@@ -50,8 +51,17 @@ export function MobileBottomSheet({
     engaged: boolean;
   } | null>(null);
   const dragYRef = useRef(0);
+  const snapBackTimerRef = useRef<number | null>(null);
+
+  const clearSnapBackTimer = () => {
+    if (snapBackTimerRef.current !== null) {
+      window.clearTimeout(snapBackTimerRef.current);
+      snapBackTimerRef.current = null;
+    }
+  };
 
   const applyDragTransform = (y: number, sheetHeight?: number) => {
+    clearSnapBackTimer();
     dragYRef.current = y;
     const sheet = sheetRef.current;
     if (sheet) {
@@ -70,6 +80,7 @@ export function MobileBottomSheet({
   };
 
   const resetDragTransform = () => {
+    clearSnapBackTimer();
     dragYRef.current = 0;
     const sheet = sheetRef.current;
     if (sheet) {
@@ -83,6 +94,28 @@ export function MobileBottomSheet({
       backdrop.style.opacity = '';
     }
   };
+
+  const snapBackFromDrag = () => {
+    clearSnapBackTimer();
+    dragYRef.current = 0;
+    const sheet = sheetRef.current;
+    const backdrop = backdropRef.current;
+    if (sheet) {
+      sheet.style.transition = 'transform 260ms var(--m3-ease-emphasized-decel)';
+      sheet.style.transform = 'translate3d(0, 0, 0)';
+    }
+    if (backdrop) {
+      backdrop.style.transition = 'opacity 220ms ease-out';
+      backdrop.style.opacity = '1';
+    }
+    setPhase('open');
+    snapBackTimerRef.current = window.setTimeout(() => {
+      snapBackTimerRef.current = null;
+      resetDragTransform();
+    }, 270);
+  };
+
+  useEffect(() => () => clearSnapBackTimer(), []);
 
   // Open / close lifecycle driven by the `open` prop
   useEffect(() => {
@@ -117,23 +150,35 @@ export function MobileBottomSheet({
 
   const mounted = phase !== 'closed';
 
-  // Lock page scroll while sheet is mounted (hardened for iOS Safari rubber-band bleed)
+  // Lock page scroll while sheet is mounted. On the 100dvh mobile app shell
+  // (where window.scrollY === 0 and the viewport doesn't overflow), avoid mutating
+  // `body.style.position = 'fixed'` so opening a sheet never triggers a full-page reflow.
   useEffect(() => {
     if (!mounted) return;
     const scrollY = window.scrollY;
     const { body, documentElement: docEl } = document;
+    const isFixedViewportShell = scrollY === 0 && docEl.scrollHeight <= window.innerHeight + 2;
     const prevBodyOverflow = body.style.overflow;
-    const prevBodyPosition = body.style.position;
-    const prevBodyTop = body.style.top;
-    const prevBodyLeft = body.style.left;
-    const prevBodyRight = body.style.right;
-    const prevBodyWidth = body.style.width;
     const prevDocOverflow = docEl.style.overflow;
     const prevDocOverscroll = docEl.style.overscrollBehavior;
 
     docEl.style.overflow = 'hidden';
     docEl.style.overscrollBehavior = 'none';
     body.style.overflow = 'hidden';
+
+    if (isFixedViewportShell) {
+      return () => {
+        docEl.style.overflow = prevDocOverflow;
+        docEl.style.overscrollBehavior = prevDocOverscroll;
+        body.style.overflow = prevBodyOverflow;
+      };
+    }
+
+    const prevBodyPosition = body.style.position;
+    const prevBodyTop = body.style.top;
+    const prevBodyLeft = body.style.left;
+    const prevBodyRight = body.style.right;
+    const prevBodyWidth = body.style.width;
     body.style.position = 'fixed';
     body.style.top = `-${scrollY}px`;
     body.style.left = '0';
@@ -197,6 +242,8 @@ export function MobileBottomSheet({
   if (!mounted) return null;
 
   const beginDismissFromDrag = () => {
+    clearSnapBackTimer();
+    triggerHaptic('light');
     setPhase('dismissing');
     onClose();
   };
@@ -251,8 +298,7 @@ export function MobileBottomSheet({
     if (dragYRef.current > threshold || drag.velocity > 0.45) {
       beginDismissFromDrag();
     } else {
-      resetDragTransform();
-      setPhase('open');
+      snapBackFromDrag();
     }
   };
 
@@ -310,8 +356,7 @@ export function MobileBottomSheet({
     if (dragYRef.current > threshold || drag.velocity > 0.45) {
       beginDismissFromDrag();
     } else {
-      resetDragTransform();
-      setPhase('open');
+      snapBackFromDrag();
     }
   };
 
@@ -338,21 +383,16 @@ export function MobileBottomSheet({
     sheetAnimClass = 'pb-sheet-enter';
   } else if (isDragging) {
     sheetStyle = {
-      transform: `translateY(${dragYRef.current}px)`,
+      transform: `translate3d(0, ${dragYRef.current}px, 0)`,
       transition: 'none',
     };
   } else if (isDismissing) {
     sheetStyle = {
-      transform: 'translateY(100%)',
-      transition: 'transform 210ms var(--m3-ease-emphasized-accel)',
+      transform: 'translate3d(0, 100%, 0)',
+      transition: 'transform 200ms var(--m3-ease-emphasized-accel)',
     };
   } else if (isClosing) {
     sheetAnimClass = 'pb-sheet-exit';
-  } else {
-    sheetStyle = {
-      transform: 'translateY(0)',
-      transition: 'transform 280ms var(--m3-ease-emphasized-decel)',
-    };
   }
 
   return (

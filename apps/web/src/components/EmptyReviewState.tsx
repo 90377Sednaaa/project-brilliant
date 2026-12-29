@@ -1,8 +1,10 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect, useState } from 'react';
+import { Capacitor } from '@capacitor/core';
 import { Download, Sparkles, Upload } from 'lucide-react';
 import { RELEASES_PAGE_URL, REPO_URL } from '@/lib/app-update';
+import { triggerHaptic } from '@/lib/haptics';
 import { BrilliantLogo } from './BrilliantLogo';
 import { HistoryIcon, PlayGlyphIcon } from './NavIcons';
 
@@ -27,6 +29,12 @@ export function EmptyReviewState({
   onOpenHistory,
   onLoadSample,
 }: EmptyReviewStateProps) {
+  const [isNative, setIsNative] = useState(false);
+
+  useEffect(() => {
+    setIsNative(Capacitor.isNativePlatform());
+  }, []);
+
   return (
     <div
       data-empty-review="true"
@@ -87,7 +95,10 @@ export function EmptyReviewState({
           <div className={`w-full ${compact ? 'mt-3 space-y-2 sm:mt-4 sm:space-y-2.5' : 'mt-6 space-y-3'}`}>
             <button
               type="button"
-              onClick={onImportGame}
+              onClick={() => {
+                triggerHaptic('light');
+                onImportGame();
+              }}
               className="pb-btn-primary inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-[12px] px-5 py-3 text-[15.5px] font-black tracking-[-0.01em]"
             >
               <Upload size={18} strokeWidth={2.4} />
@@ -98,7 +109,10 @@ export function EmptyReviewState({
             <div className="grid grid-cols-2 gap-2.5">
               <button
                 type="button"
-                onClick={onPlayBots}
+                onClick={() => {
+                  triggerHaptic('light');
+                  onPlayBots();
+                }}
                 className="pb-btn-secondary inline-flex min-h-[44px] items-center justify-center gap-2 rounded-[10px] px-3 py-2.5 text-[13.5px] font-bold"
               >
                 <PlayGlyphIcon size={18} />
@@ -107,7 +121,10 @@ export function EmptyReviewState({
 
               <button
                 type="button"
-                onClick={onOpenHistory}
+                onClick={() => {
+                  triggerHaptic('light');
+                  onOpenHistory();
+                }}
                 className="pb-btn-secondary inline-flex min-h-[44px] items-center justify-center gap-2 rounded-[10px] px-3 py-2.5 text-[13.5px] font-bold"
               >
                 <HistoryIcon size={18} />
@@ -122,7 +139,10 @@ export function EmptyReviewState({
           <div className={`flex w-full flex-wrap items-center justify-center gap-x-1 gap-y-1 border-t border-white/8 sm:gap-x-3 ${compact ? 'mt-3 pt-2.5 sm:mt-4 sm:pt-3' : 'mt-5 pt-4'}`}>
             <button
               type="button"
-              onClick={onLoadSample}
+              onClick={() => {
+                triggerHaptic('light');
+                onLoadSample();
+              }}
               aria-label="Try sample game"
               className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-[8px] px-2 py-1.5 text-[12px] font-bold text-ink-muted transition-colors hover:bg-white/[0.05] hover:text-ink sm:px-2.5 sm:text-[12.5px]"
             >
@@ -130,16 +150,20 @@ export function EmptyReviewState({
               <span className="sm:hidden">Sample</span>
               <span className="hidden sm:inline">Try sample game</span>
             </button>
-            <span aria-hidden="true" className="hidden h-3.5 w-px bg-white/10 sm:inline-block" />
-            <a
-              href={RELEASES_PAGE_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-[8px] px-2 py-1.5 text-[12px] font-bold text-[#a9d874] transition-colors hover:bg-[#2a3324] sm:px-2.5 sm:text-[12.5px]"
-            >
-              <Download size={14} />
-              <span>Android APK</span>
-            </a>
+            {!isNative && (
+              <>
+                <span aria-hidden="true" className="hidden h-3.5 w-px bg-white/10 sm:inline-block" />
+                <a
+                  href={RELEASES_PAGE_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-[8px] px-2 py-1.5 text-[12px] font-bold text-[#a9d874] transition-colors hover:bg-[#2a3324] sm:px-2.5 sm:text-[12.5px]"
+                >
+                  <Download size={14} />
+                  <span>Android APK</span>
+                </a>
+              </>
+            )}
             <span aria-hidden="true" className="hidden h-3.5 w-px bg-white/10 sm:inline-block" />
             <a
               href={REPO_URL}

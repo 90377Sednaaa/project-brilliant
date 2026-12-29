@@ -42,6 +42,9 @@ public class MainActivity extends BridgeActivity {
         webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
         webView.setVerticalScrollBarEnabled(false);
         webView.setHorizontalScrollBarEnabled(false);
+        webView.setHorizontalFadingEdgeEnabled(false);
+        webView.setVerticalFadingEdgeEnabled(false);
+        webView.setHapticFeedbackEnabled(true);
         webView.setLayerType(View.LAYER_TYPE_HARDWARE, null);
         // WebView is hosted in Capacitor's CoordinatorLayout; no nested scrolling needed.
         webView.setNestedScrollingEnabled(false);
@@ -54,6 +57,7 @@ public class MainActivity extends BridgeActivity {
         WebSettings settings = webView.getSettings();
         settings.setDomStorageEnabled(true);
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
+        settings.setMediaPlaybackRequiresUserGesture(false);
         // The app is a fixed, app-like board UI: disable pinch zoom and popup windows.
         settings.setSupportZoom(false);
         settings.setBuiltInZoomControls(false);

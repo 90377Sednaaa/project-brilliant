@@ -1,13 +1,16 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect, useState } from 'react';
+import { Capacitor } from '@capacitor/core';
 import { ChevronRight, Download, ExternalLink, GraduationCap, History, Palette, Settings, Upload } from 'lucide-react';
 import { RELEASES_PAGE_URL, REPO_URL } from '@/lib/app-update';
+import { triggerHaptic } from '@/lib/haptics';
 
 export type MoreDestination = 'lessons' | 'import' | 'history' | 'themes' | 'settings';
 
 interface MobileMorePageProps {
   onNavigate: (destination: MoreDestination) => void;
+  onPreload?: (destination: MoreDestination) => void;
 }
 
 const GROUPS: Array<{
@@ -71,7 +74,13 @@ const GROUPS: Array<{
  * the More tab. Hosts the secondary destinations (Import, History, Themes, Settings)
  * in grouped list rows so each one opens as its own pushed page with back navigation.
  */
-export function MobileMorePage({ onNavigate }: MobileMorePageProps) {
+export function MobileMorePage({ onNavigate, onPreload }: MobileMorePageProps) {
+  const [isNative, setIsNative] = useState(false);
+
+  useEffect(() => {
+    setIsNative(Capacitor.isNativePlatform());
+  }, []);
+
   return (
     <div className="px-4 py-3">
       <p className="mb-3 truncate px-2 text-[12.5px] font-medium text-ink-muted">
@@ -88,8 +97,12 @@ export function MobileMorePage({ onNavigate }: MobileMorePageProps) {
               <button
                 key={item.id}
                 type="button"
-                onClick={() => onNavigate(item.id)}
-                className={`flex min-h-[64px] w-full items-center gap-3.5 px-4 py-3 text-left transition-colors [-webkit-tap-highlight-color:transparent] active:bg-white/[0.06] ${
+                onPointerDown={() => onPreload?.(item.id)}
+                onClick={() => {
+                  triggerHaptic('light');
+                  onNavigate(item.id);
+                }}
+                className={`pb-m3-state flex min-h-[64px] w-full items-center gap-3.5 px-4 py-3 text-left transition-colors [-webkit-tap-highlight-color:transparent] active:bg-white/[0.06] ${
                   idx > 0 ? 'border-t border-white/[0.05]' : ''
                 }`}
               >
@@ -113,33 +126,37 @@ export function MobileMorePage({ onNavigate }: MobileMorePageProps) {
 
       <div className="mb-4 last:mb-0">
         <h2 className="px-2 pb-2 text-[13px] font-bold tracking-[-0.01em] text-ink-muted">
-          Links
+          {isNative ? 'About' : 'Links'}
         </h2>
         <div className="overflow-hidden rounded-[16px] border border-white/[0.06] bg-[#2c2a27]">
-          <a
-            href={RELEASES_PAGE_URL}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="flex min-h-[64px] w-full items-center gap-3.5 px-4 py-3 text-left transition-colors [-webkit-tap-highlight-color:transparent] active:bg-white/[0.06]"
-          >
-            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[11px] bg-[#2a3324] text-[#a9d874]">
-              <Download size={19} strokeWidth={2.2} />
-            </span>
-            <span className="min-w-0 flex-1">
-              <span className="block truncate text-[15px] font-bold leading-tight text-ink">
-                Download Android APK
+          {!isNative && (
+            <a
+              href={RELEASES_PAGE_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="pb-m3-state flex min-h-[64px] w-full items-center gap-3.5 px-4 py-3 text-left transition-colors [-webkit-tap-highlight-color:transparent] active:bg-white/[0.06]"
+            >
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[11px] bg-[#2a3324] text-[#a9d874]">
+                <Download size={19} strokeWidth={2.2} />
               </span>
-              <span className="mt-0.5 block truncate text-[12px] font-medium leading-tight text-ink-muted">
-                Latest release from GitHub
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-[15px] font-bold leading-tight text-ink">
+                  Download Android APK
+                </span>
+                <span className="mt-0.5 block truncate text-[12px] font-medium leading-tight text-ink-muted">
+                  Latest release from GitHub
+                </span>
               </span>
-            </span>
-            <ExternalLink size={16} className="shrink-0 text-ink-dim" aria-hidden="true" />
-          </a>
+              <ExternalLink size={16} className="shrink-0 text-ink-dim" aria-hidden="true" />
+            </a>
+          )}
           <a
             href={REPO_URL}
             target="_blank"
             rel="noopener noreferrer"
-            className="flex min-h-[64px] w-full items-center gap-3.5 border-t border-white/[0.05] px-4 py-3 text-left transition-colors [-webkit-tap-highlight-color:transparent] active:bg-white/[0.06]"
+            className={`pb-m3-state flex min-h-[64px] w-full items-center gap-3.5 px-4 py-3 text-left transition-colors [-webkit-tap-highlight-color:transparent] active:bg-white/[0.06] ${
+              !isNative ? 'border-t border-white/[0.05]' : ''
+            }`}
           >
             <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[11px] bg-white/[0.06] text-ink-muted">
               <svg width="19" height="19" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
@@ -158,6 +175,10 @@ export function MobileMorePage({ onNavigate }: MobileMorePageProps) {
           </a>
         </div>
       </div>
+
+      <p className="pt-1 pb-2 text-center font-mono text-[11px] font-medium text-ink-dim">
+        Project Brilliant · Offline Stockfish 19
+      </p>
     </div>
   );
 }

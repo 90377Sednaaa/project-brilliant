@@ -34,7 +34,7 @@ export function MobileAppHeader({
 }: MobileAppHeaderProps) {
   const TitleTag = titleAs === 'div' ? 'div' : 'h1';
   return (
-    <header className="shrink-0 select-none border-b border-white/8 bg-[#22211f] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] pt-[env(safe-area-inset-top)] [contain:layout_style] md:hidden">
+    <header className="shrink-0 select-none border-b border-white/8 bg-[#22211f] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] pt-[env(safe-area-inset-top)] [contain:layout_style_paint] md:hidden">
       <div className="flex h-[52px] items-center justify-between gap-2 pl-3 pr-1.5">
         <div className="flex min-w-0 flex-1 items-center gap-2.5">
           {onBack ? (

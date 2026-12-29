@@ -16,6 +16,7 @@ import {
   type PieceSetId,
 } from '@project-brilliant/chess-core';
 import { Check, ChevronDown, Crown, SlidersHorizontal } from 'lucide-react';
+import { triggerHaptic } from '@/lib/haptics';
 import type { PlayMode } from '@/lib/storage';
 import { BotAvatar } from './BotAvatar';
 import { BotStars } from './BotStars';
@@ -265,7 +266,10 @@ export function BotPickerPanel({
               <button
                 key={item.id}
                 type="button"
-                onClick={() => onChangePlayMode(item.id)}
+                onClick={() => {
+                  triggerHaptic('light');
+                  onChangePlayMode(item.id);
+                }}
                 aria-pressed={playMode === item.id}
                 className={`min-h-[44px] rounded-[7px] px-1.5 text-[11.5px] font-bold transition-colors ${
                   playMode === item.id ? 'bg-[#3b3833] text-ink' : 'text-ink-muted active:bg-white/[0.04]'
@@ -302,7 +306,10 @@ export function BotPickerPanel({
                   aria-selected={active}
                   aria-controls={`bot-tier-panel-${tier.id}`}
                   aria-label={`${tier.label} (${summary.earned}/${summary.max} stars, ELO ${tier.eloRange})`}
-                  onClick={() => setActiveTier(tier.id)}
+                  onClick={() => {
+                    triggerHaptic('light');
+                    setActiveTier(tier.id);
+                  }}
                   className={`flex min-h-[44px] items-center justify-center rounded-[8px] px-1 text-[11px] font-extrabold leading-none transition-colors ${
                     active
                       ? 'bg-[#3b3833] text-ink'
@@ -334,7 +341,10 @@ export function BotPickerPanel({
                 <button
                   key={bot.id}
                   type="button"
-                  onClick={() => onSelectBot(bot.id)}
+                  onClick={() => {
+                    triggerHaptic('light');
+                    onSelectBot(bot.id);
+                  }}
                   aria-pressed={selected}
                   aria-label={`${bot.name}, rating ${bot.rating}${beaten ? `, ${stars} of 3 stars` : ''}`}
                   title={`${bot.name} (${bot.rating}) — ${bot.tagline}`}
@@ -375,7 +385,7 @@ export function BotPickerPanel({
         </div>
 
         {/* Compact pinned footer: selected-bot summary (+ expandable bio/banter), options, Play / Resume */}
-        <div className="shrink-0 space-y-1.5 border-t border-white/8 bg-[#22211f] px-3 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
+        <div className="shrink-0 space-y-1.5 border-t border-white/8 bg-[#22211f] px-3 pt-1.5 pb-[max(0.5rem,var(--pb-safe-bottom,env(safe-area-inset-bottom)))] [contain:layout_style]">
           {detailsOpen && (
             <div className="space-y-1.5 rounded-[10px] border border-white/8 bg-[#282624] p-2">
               <p className="text-[12px] leading-snug text-ink-muted">{selectedBot.bio}</p>
@@ -892,7 +902,10 @@ export function BotPickerPanel({
                   type="button"
                   aria-expanded={expanded}
                   aria-controls={`bot-tier-panel-${tier.id}`}
-                  onClick={() => setActiveTier(tier.id)}
+                  onClick={() => {
+                    triggerHaptic('light');
+                    setActiveTier(tier.id);
+                  }}
                   className={`flex w-full items-center justify-between gap-2.5 px-2.5 text-left transition-[height,padding] duration-[360ms] ease-[cubic-bezier(0.16,1,0.3,1)] ${
                     expanded ? 'h-[36px] pt-1' : 'h-[44px]'
                   }`}
@@ -946,7 +959,10 @@ export function BotPickerPanel({
                           <button
                             key={bot.id}
                             type="button"
-                            onClick={() => onSelectBot(bot.id)}
+                            onClick={() => {
+                    triggerHaptic('light');
+                    onSelectBot(bot.id);
+                  }}
                             aria-pressed={selected}
                             aria-label={`${bot.name}, rating ${bot.rating}${beaten ? `, ${stars} of 3 stars` : ''}`}
                             title={`${bot.name} (${bot.rating}) — ${bot.tagline}`}

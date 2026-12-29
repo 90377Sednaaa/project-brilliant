@@ -93,35 +93,77 @@ import { MobileTabBar, type MobileTabId } from './MobileTabBar';
 import { MoveList } from './MoveList';
 import { WorkspaceLoadingScreen } from './WorkspaceLoadingScreen';
 
-const HistoryPage = dynamic(() => import('./HistoryPage').then((m) => m.HistoryPage), {
+const loadHistoryPage = () => import('./HistoryPage').then((m) => m.HistoryPage);
+const loadImportHub = () => import('./ImportHub').then((m) => m.ImportHub);
+const loadLessonsWorkspace = () => import('./LessonsWorkspace').then((m) => m.LessonsWorkspace);
+const loadLocalPlayWorkspace = () => import('./LocalPlayWorkspace').then((m) => m.LocalPlayWorkspace);
+const loadOpeningExplorerWorkspace = () =>
+  import('./OpeningExplorerWorkspace').then((m) => m.OpeningExplorerWorkspace);
+const loadPuzzleWorkspace = () => import('./PuzzleWorkspace').then((m) => m.PuzzleWorkspace);
+const loadSettingsPanel = () => import('./SettingsPanel').then((m) => m.SettingsPanel);
+const loadThemeCustomizer = () => import('./ThemeCustomizer').then((m) => m.ThemeCustomizer);
+
+const preloadedViews = new Set<string>();
+function preloadViewChunk(target: string): void {
+  if (preloadedViews.has(target)) return;
+  preloadedViews.add(target);
+  switch (target) {
+    case 'play':
+      void loadLocalPlayWorkspace();
+      break;
+    case 'puzzles':
+      void loadPuzzleWorkspace();
+      break;
+    case 'openings':
+      void loadOpeningExplorerWorkspace();
+      break;
+    case 'import':
+      void loadImportHub();
+      break;
+    case 'history':
+      void loadHistoryPage();
+      break;
+    case 'lessons':
+      void loadLessonsWorkspace();
+      break;
+    case 'themes':
+      void loadThemeCustomizer();
+      break;
+    case 'settings':
+      void loadSettingsPanel();
+      break;
+  }
+}
+
+const HistoryPage = dynamic(loadHistoryPage, {
   ssr: false,
   loading: () => <WorkspaceLoadingScreen />,
 });
-const ImportHub = dynamic(() => import('./ImportHub').then((m) => m.ImportHub), {
+const ImportHub = dynamic(loadImportHub, {
   ssr: false,
   loading: () => <WorkspaceLoadingScreen />,
 });
-const LessonsWorkspace = dynamic(() => import('./LessonsWorkspace').then((m) => m.LessonsWorkspace), {
+const LessonsWorkspace = dynamic(loadLessonsWorkspace, {
   ssr: false,
   loading: () => <WorkspaceLoadingScreen />,
 });
-const LocalPlayWorkspace = dynamic(() => import('./LocalPlayWorkspace').then((m) => m.LocalPlayWorkspace), {
+const LocalPlayWorkspace = dynamic(loadLocalPlayWorkspace, {
   ssr: false,
   loading: () => <WorkspaceLoadingScreen />,
 });
-const OpeningExplorerWorkspace = dynamic(
-  () => import('./OpeningExplorerWorkspace').then((m) => m.OpeningExplorerWorkspace),
-  { ssr: false, loading: () => <WorkspaceLoadingScreen /> }
-);
-const PuzzleWorkspace = dynamic(() => import('./PuzzleWorkspace').then((m) => m.PuzzleWorkspace), {
+const OpeningExplorerWorkspace = dynamic(loadOpeningExplorerWorkspace, {
   ssr: false,
   loading: () => <WorkspaceLoadingScreen />,
 });
-const SettingsPanel = dynamic(() => import('./SettingsPanel').then((m) => m.SettingsPanel), {
+const PuzzleWorkspace = dynamic(loadPuzzleWorkspace, {
   ssr: false,
   loading: () => <WorkspaceLoadingScreen />,
 });
-const ThemeCustomizer = dynamic(() => import('./ThemeCustomizer').then((m) => m.ThemeCustomizer), {
+const SettingsPanel = dynamic(loadSettingsPanel, {
+  ssr: false,
+  loading: () => <WorkspaceLoadingScreen />,
+});
+const ThemeCustomizer = dynamic(loadThemeCustomizer, {
   ssr: false,
   loading: () => <WorkspaceLoadingScreen />,
 });
@@ -456,6 +498,50 @@ export function BrilliantApp() {
       if (patch.soundPackId) audioEngine.setPack(patch.soundPackId);
       return next;
     });
+  }, []);
+
+  // Idle-prefetch primary tab chunks so switching tabs on mobile/Android feels instant
+  // without flashing the WorkspaceLoadingScreen. Skipped when Save-Data is enabled on web.
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const conn = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
+    if (!Capacitor.isNativePlatform() && conn?.saveData) return;
+
+    const queue = ['play', 'puzzles', 'openings', 'import', 'history'];
+    let idx = 0;
+    let cancelled = false;
+    let timerId: number | null = null;
+    let idleId: number | null = null;
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+
+    const runNext = () => {
+      if (cancelled || idx >= queue.length) return;
+      preloadViewChunk(queue[idx++]!);
+      if (idx < queue.length) {
+        if (typeof win.requestIdleCallback === 'function') {
+          idleId = win.requestIdleCallback(runNext, { timeout: 1200 });
+        } else {
+          timerId = window.setTimeout(runNext, 280);
+        }
+      }
+    };
+
+    timerId = window.setTimeout(() => {
+      if (typeof win.requestIdleCallback === 'function') {
+        idleId = win.requestIdleCallback(runNext, { timeout: 1500 });
+      } else {
+        runNext();
+      }
+    }, Capacitor.isNativePlatform() ? 500 : 1200);
+
+    return () => {
+      cancelled = true;
+      if (timerId !== null) window.clearTimeout(timerId);
+      if (idleId !== null) win.cancelIdleCallback?.(idleId);
+    };
   }, []);
 
   // Pre-load the active downloadable neural voice in its worker (from browser cache) when idle.
@@ -3643,7 +3729,7 @@ export function BrilliantApp() {
 
         {view === 'more' && (
           <div key="mobile-more-page" className="pb-view-enter md:hidden">
-            <MobileMorePage onNavigate={openMorePage} />
+            <MobileMorePage onNavigate={openMorePage} onPreload={preloadViewChunk} />
           </div>
         )}
 
@@ -3988,6 +4074,7 @@ export function BrilliantApp() {
         <MobileTabBar
           activeTab={activeMobileTab}
           onSelect={(tab) => navigateTo(tab)}
+          onPreload={preloadViewChunk}
         />
       )}
     </div>

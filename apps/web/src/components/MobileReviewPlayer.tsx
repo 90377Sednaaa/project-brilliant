@@ -333,11 +333,15 @@ export function MobileReviewPlayer({
         longPressFiredRef.current = false;
         return;
       }
-      if (canStep) onStep();
+      if (canStep) {
+        triggerHaptic('light');
+        onStep();
+      }
     },
   });
 
   // Keep the active move centered in the horizontal strip.
+  // Use instant scrolling while Smart Next auto-plays so rapid steps don't fight smooth-scroll inertia.
   useEffect(() => {
     const container = stripRef.current;
     if (!container) return;
@@ -347,11 +351,11 @@ export function MobileReviewPlayer({
     const maxScroll = Math.max(0, container.scrollWidth - container.clientWidth);
     const target = Math.max(0, Math.min(maxScroll, left));
     if (typeof container.scrollTo === 'function') {
-      container.scrollTo({ left: target, behavior: 'smooth' });
+      container.scrollTo({ left: target, behavior: isSmartNextPlaying ? 'auto' : 'smooth' });
     } else {
       container.scrollLeft = target;
     }
-  }, [currentPly]);
+  }, [currentPly, isSmartNextPlaying]);
 
   // Close the skills sheet if review data goes away or analysis restarts.
   useEffect(() => {
@@ -648,7 +652,7 @@ export function MobileReviewPlayer({
               <CoachSpeechBubble
                 aria-live="polite"
                 compact={coachH <= 84}
-                className="mb-1 flex max-h-[min(100%,124px)] min-h-0 min-w-0 flex-1 flex-col justify-center self-stretch overflow-y-auto"
+                className="mb-1.5 flex max-h-[min(100%,116px)] min-h-[60px] min-w-0 flex-1 flex-col justify-center self-end overflow-y-auto"
               >
                 <div key={reviewing ? 'rev' : inVariation ? `var-${variationMovesSan?.length ?? 0}` : `${currentPly}-${retryState}`} className="pb-bubble-swap min-h-0">
                   {bubbleBody}
@@ -663,7 +667,10 @@ export function MobileReviewPlayer({
               {onFlip && (
                 <button
                   type="button"
-                  onClick={onFlip}
+                  onClick={() => {
+                    triggerHaptic('light');
+                    onFlip();
+                  }}
                   aria-label="Flip board"
                   title="Flip board"
                   className="pb-press relative flex h-7 w-7 shrink-0 items-center justify-center rounded-[7px] text-[#a5a3a1] transition-colors before:absolute before:-inset-2 before:content-[''] hover:bg-white/[0.06] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#a3dd63]"
@@ -720,12 +727,15 @@ export function MobileReviewPlayer({
       {/* 3. Chess.com-native Horizontal Move Filmstrip (48px — 44px tap targets) */}
       <nav
         aria-label="Move history"
-        className="flex h-12 w-full shrink-0 items-center border-t border-white/[0.06] bg-[#262421] px-1"
+        className="flex h-12 w-full shrink-0 items-center border-t border-white/[0.06] bg-[#262421] px-1 [contain:layout_style]"
       >
         {onToggleAutoPlay && (
           <button
             type="button"
-            onClick={onToggleAutoPlay}
+            onClick={() => {
+              triggerHaptic('light');
+              onToggleAutoPlay();
+            }}
             disabled={reviewing || moves.length === 0}
             aria-label={isPlayingAuto ? 'Pause replay' : 'Auto-play replay'}
             aria-pressed={isPlayingAuto}
@@ -754,7 +764,7 @@ export function MobileReviewPlayer({
           ref={stripRef}
           role="list"
           aria-label="Moves"
-          className="pb-strip-fade pb-no-scrollbar relative flex h-full min-w-0 flex-1 items-center gap-0.5 overflow-x-auto px-3.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          className="pb-strip-fade pb-no-scrollbar relative flex h-full min-w-0 flex-1 touch-pan-x items-center gap-0.5 overflow-x-auto px-3.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         >
           <div role="listitem" className="shrink-0">
             <button
@@ -844,13 +854,16 @@ export function MobileReviewPlayer({
 
       {/* 4. Bottom 4/5-Slot Action Dock (62px + safe-area-inset-bottom) */}
       <div
-        className={`grid h-[calc(62px+var(--pb-safe-bottom,env(safe-area-inset-bottom)))] shrink-0 items-center gap-1 border-t border-white/8 bg-[#1f1e1c] px-2 pb-[calc(4px+var(--pb-safe-bottom,env(safe-area-inset-bottom)))] ${
+        className={`grid h-[calc(62px+var(--pb-safe-bottom,env(safe-area-inset-bottom)))] shrink-0 items-center gap-1 border-t border-white/8 bg-[#1f1e1c] px-2 pb-[calc(4px+var(--pb-safe-bottom,env(safe-area-inset-bottom)))] [contain:layout_style_paint] ${
           onOpenMore ? 'grid-cols-[1fr_1fr_1fr_1fr_1.9fr]' : 'grid-cols-[1fr_1fr_1fr_1.85fr]'
         }`}
       >
         <button
           type="button"
-          onClick={onExplain}
+          onClick={() => {
+            triggerHaptic('light');
+            onExplain();
+          }}
           disabled={!currentAnalyzed || reviewing}
           aria-label="Explain this move"
           aria-pressed={isSpeaking || coachExpanded}
@@ -862,7 +875,10 @@ export function MobileReviewPlayer({
 
         <button
           type="button"
-          onClick={onBest}
+          onClick={() => {
+            triggerHaptic('light');
+            onBest();
+          }}
           disabled={!currentAnalyzed || reviewing}
           aria-label="Show the best move"
           aria-pressed={bestHintOn}
@@ -874,7 +890,10 @@ export function MobileReviewPlayer({
 
         <button
           type="button"
-          onClick={() => setSkillsOpen(true)}
+          onClick={() => {
+            triggerHaptic('light');
+            setSkillsOpen(true);
+          }}
           disabled={!review || reviewing}
           aria-label={review && !reviewing ? 'Open Game Review summary' : 'Open review skills'}
           className={`${SMALL_ACTION_BASE} ${
@@ -888,7 +907,10 @@ export function MobileReviewPlayer({
         {onOpenMore && (
           <button
             type="button"
-            onClick={onOpenMore}
+            onClick={() => {
+              triggerHaptic('light');
+              onOpenMore();
+            }}
             aria-label="More review options"
             className={`${SMALL_ACTION_BASE} ${SMALL_ACTION_IDLE}`}
           >
@@ -899,7 +921,10 @@ export function MobileReviewPlayer({
 
         <button
           type="button"
-          onClick={primaryOnClick}
+          onClick={() => {
+            triggerHaptic('light');
+            primaryOnClick();
+          }}
           className={`${primaryCtaClasses} relative -mt-[2px] flex h-[46px] min-w-0 select-none items-center justify-center gap-1 rounded-[10px] px-1.5 whitespace-nowrap transition-[transform,background-color,box-shadow] duration-[85ms] [-webkit-tap-highlight-color:transparent] ${
             primaryLabel === 'Next' || primaryLabel === 'Resume' ? 'text-[13.5px]' : 'text-[12px]'
           } font-extrabold leading-none`}
