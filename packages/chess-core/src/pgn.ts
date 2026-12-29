@@ -334,6 +334,101 @@ export function applyMoveToFen(
   };
 }
 
+/**
+ * Applies a legal move to a FEN and returns a full `ParsedMove` (normalized castling
+ * coordinates, captured piece including en passant, material snapshot, check/mate flags)
+ * suitable for `classifyMove` / `classifyVariationMove` in What-If scenarios.
+ */
+export function buildParsedMoveFromFen(
+  fenBefore: string,
+  rawFrom: string,
+  rawTo: string,
+  promotion?: PromotionPiece,
+  ply = 1
+): ParsedMove | null {
+  const setupRes = parseFen(fenBefore);
+  if (!setupRes.isOk) return null;
+  const posRes = Chess.fromSetup(setupRes.value);
+  if (!posRes.isOk) return null;
+  const pos = posRes.value;
+
+  const fromClean = rawFrom.trim().toLowerCase();
+  const toClean = rawTo.trim().toLowerCase();
+  const candidates = [`${fromClean}${toClean}${promotion ?? ''}`];
+  if (fromClean === 'e1' && toClean === 'g1') candidates.push('e1h1');
+  if (fromClean === 'e1' && toClean === 'c1') candidates.push('e1a1');
+  if (fromClean === 'e8' && toClean === 'g8') candidates.push('e8h8');
+  if (fromClean === 'e8' && toClean === 'c8') candidates.push('e8a8');
+
+  let legalMove;
+  for (const c of candidates) {
+    const parsed = parseUci(c);
+    if (parsed && pos.isLegal(parsed)) {
+      legalMove = parsed;
+      break;
+    }
+  }
+  if (!legalMove) return null;
+
+  const color: Color = pos.turn;
+  const moveNumber = pos.fullmoves;
+  const fromSq = 'from' in legalMove ? legalMove.from : undefined;
+  const toSq = 'to' in legalMove ? legalMove.to : undefined;
+  const capturedRole = toSq !== undefined ? pos.board.getRole(toSq) : undefined;
+  const isEnPassant =
+    fromSq !== undefined &&
+    toSq !== undefined &&
+    pos.board.getRole(fromSq) === 'pawn' &&
+    fromSq % 8 !== toSq % 8 &&
+    capturedRole === undefined;
+  const isCapture = Boolean(capturedRole) || isEnPassant;
+  const capturedPiece = isEnPassant
+    ? 'pawn'
+    : capturedRole && capturedRole !== 'king'
+      ? capturedRole
+      : undefined;
+
+  const movingRole = fromSq !== undefined ? pos.board.getRole(fromSq) : undefined;
+  const isCastle =
+    movingRole === 'king' &&
+    fromSq !== undefined &&
+    toSq !== undefined &&
+    (Math.abs((toSq % 8) - (fromSq % 8)) > 1 || Boolean(pos.board.get(toSq)?.color === color));
+
+  let { from, to, promotion: parsedPromo } = uciToFromToPromo(makeUci(legalMove));
+  if (isCastle && from === 'e1' && to === 'h1') to = 'g1';
+  else if (isCastle && from === 'e1' && to === 'a1') to = 'c1';
+  else if (isCastle && from === 'e8' && to === 'h8') to = 'g8';
+  else if (isCastle && from === 'e8' && to === 'a8') to = 'c8';
+
+  const finalPromo = promotion ?? parsedPromo;
+  const san = makeSanAndPlay(pos, legalMove);
+  const fenAfter = makeFen(pos.toSetup());
+  const mat = computeMaterialSnapshot(pos);
+
+  return {
+    ply,
+    moveNumber,
+    color,
+    san,
+    uci: `${from}${to}${finalPromo ?? ''}`,
+    from,
+    to,
+    promotion: finalPromo,
+    fenBefore,
+    fenAfter,
+    isCapture,
+    isCheck: pos.isCheck(),
+    isCheckmate: pos.isCheckmate(),
+    isCastle,
+    isPromotion: Boolean(finalPromo),
+    capturedPiece,
+    materialDiff: mat.materialDiff,
+    capturedByWhite: mat.capturedByWhite,
+    capturedByBlack: mat.capturedByBlack,
+  };
+}
+
 export function getStartingFen(): string {
   return makeFen(defaultPosition('chess').toSetup());
 }

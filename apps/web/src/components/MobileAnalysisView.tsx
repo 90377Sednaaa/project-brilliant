@@ -9,6 +9,7 @@ import {
   type EngineScore,
   type GameReviewSummary,
   type ImportedGame,
+  type MoveClassification,
   type ParsedMove,
 } from '@project-brilliant/chess-core';
 import { Check, Compass, Copy, GitBranch, List, Loader2, RotateCcw } from 'lucide-react';
@@ -47,6 +48,7 @@ export interface MobileAnalysisViewProps {
   isLiveEvalLoading?: boolean;
   liveLine?: EngineLine;
   inVariation?: boolean;
+  variationClassification?: MoveClassification;
   variationMovesSan?: string[];
   onExitVariation?: () => void;
   board: React.ReactNode;
@@ -92,6 +94,7 @@ export function MobileAnalysisView({
   isLiveEvalLoading = false,
   liveLine,
   inVariation = false,
+  variationClassification,
   variationMovesSan,
   onExitVariation,
   board,
@@ -359,7 +362,11 @@ export function MobileAnalysisView({
         {inVariation ? (
           <div className="flex w-full min-w-0 items-center justify-between gap-2">
             <div className="flex min-w-0 items-center gap-1.5">
-              <GitBranch size={12} className="shrink-0 text-[#27c6bb]" />
+              {variationClassification ? (
+                <ClassificationBadge classification={variationClassification} sizePx={15} />
+              ) : (
+                <GitBranch size={12} className="shrink-0 text-[#27c6bb]" />
+              )}
               <span className="truncate font-mono text-[11px] font-bold text-[#d9f0ba]">
                 {variationMovesSan && variationMovesSan.length > 0
                   ? variationMovesSan.join(' ')

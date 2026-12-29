@@ -8,21 +8,30 @@ import {
   CLASSIFICATION_META,
   SAMPLE_GAME_PGN,
   applyMoveToFen,
+  buildParsedMoveFromFen,
+  classifyVariationMove,
   computeMaterialFromFen,
   evalToWinProbability,
   formatScore,
   getCheckColorForFen,
   getLegalDests,
+  getNextReviewStopPly,
+  getPrevReviewStopPly,
+  getReviewStopPlies,
+  inspectPositionForReview,
+  normalizeFenPositionKey,
   parsePgnGame,
   uciLineToSan,
   winProbForColor,
   type AnalyzedMove,
   type Color,
+  type EngineEvalResult,
   type EngineLine,
   type EngineScore,
   type GameReviewSummary,
   type ImportedGame,
   type MoveClassification,
+  type ParsedMove,
   type PromotionPiece,
 } from '@project-brilliant/chess-core';
 import {
@@ -194,6 +203,7 @@ interface PendingPromotion {
 }
 
 interface VariationMove {
+  parsed: ParsedMove;
   fenBefore: string;
   fenAfter: string;
   from: string;
@@ -201,12 +211,27 @@ interface VariationMove {
   san: string;
   uci: string;
   color: Color;
+  moveNumber: number;
   isCapture: boolean;
   isCheck: boolean;
   isCheckmate: boolean;
   isCastle: boolean;
   isPromotion: boolean;
-  isEngineBest?: boolean;
+  /** True classification computed via `classifyVariationMove` once MultiPV before/after evals resolve. */
+  classification?: MoveClassification;
+  isDubiousBook?: boolean;
+  evalAfterScore?: EngineScore;
+  bestReplyLine?: EngineLine;
+  bestMoveSan?: string;
+  bestLineSan?: string[];
+}
+
+function hasAdequateEvalForClassify(ev: EngineEvalResult | undefined, fen: string): boolean {
+  if (!ev || ev.lines.length === 0) return false;
+  const insp = inspectPositionForReview(fen);
+  if (insp.isTerminal) return true;
+  if (ev.depth < 10) return false;
+  return ev.lines.length >= 2 || insp.legalMoveCount <= 1;
 }
 
 interface VariationState {
@@ -263,6 +288,8 @@ export function BrilliantApp() {
   const [currentPly, setCurrentPly] = useState<number>(0);
   const [orientation, setOrientation] = useState<Color>('white');
   const [isPlayingAuto, setIsPlayingAuto] = useState(false);
+  /** Target stop ply when Chess.com-style "Next" is auto-playing through routine moves. */
+  const [smartNextTargetPly, setSmartNextTargetPly] = useState<number | null>(null);
 
   const [reviewing, setReviewing] = useState(false);
   /** True once Stockfish finished; the board keeps playing through the moves before resetting. */
@@ -278,6 +305,8 @@ export function BrilliantApp() {
   const [bestHintOn, setBestHintOn] = useState(false);
   const [isCompact, setIsCompact] = useState(false);
   const reducedMotion = usePrefersReducedMotion();
+  const animCfg = resolvePieceAnimationPreset(prefs);
+  const moveAnimMs = animCfg.enabled ? animCfg.preset.durationMs : 0;
 
   const [retryState, setRetryState] = useState<'idle' | 'active' | 'success' | 'wrong'>('idle');
   const [retrySolved, setRetrySolved] = useState<RetrySolvedMove | null>(null);
@@ -368,10 +397,26 @@ export function BrilliantApp() {
   const abortRef = useRef<AbortController | null>(null);
   const liveEngineRef = useRef<StockfishWasmEngine | null>(null);
   const liveAbortRef = useRef<AbortController | null>(null);
+  const evalCacheRef = useRef<Map<string, EngineEvalResult>>(new Map());
   const retryAbortRef = useRef<AbortController | null>(null);
   const retrySeqRef = useRef(0);
   const prefsRef = useRef(prefs);
   prefsRef.current = prefs;
+
+  const storeEvalCache = useCallback((ev: EngineEvalResult) => {
+    const key = normalizeFenPositionKey(ev.fen);
+    const existing = evalCacheRef.current.get(key);
+    if (existing) {
+      if (existing.lines.length > ev.lines.length && existing.depth >= ev.depth) return;
+      if (existing.lines.length === ev.lines.length && existing.depth > ev.depth) return;
+    }
+    evalCacheRef.current.set(key, ev);
+    while (evalCacheRef.current.size > 400) {
+      const oldest = evalCacheRef.current.keys().next().value;
+      if (oldest === undefined) break;
+      evalCacheRef.current.delete(oldest);
+    }
+  }, []);
 
   const cancelRetryCheck = useCallback(() => {
     retrySeqRef.current += 1;
@@ -439,7 +484,7 @@ export function BrilliantApp() {
   // Background pre-fetch upcoming Game Review opening chunks for neural/cloud TTS so stepping
   // and Explain start playback promptly without clogging the single-threaded WASM worker.
   useEffect(() => {
-    if (!review || reviewing || !prefs.ttsEnabled) return;
+    if (!review || reviewing || !prefs.ttsEnabled || smartNextTargetPly !== null || isPlayingAuto) return;
     if (prefs.ttsTier !== 'kokoro' && prefs.ttsTier !== 'piper' && prefs.ttsTier !== 'byok') return;
     const currentMove = review.moves.find((m) => m.ply === currentPly);
     const nextMove = review.moves.find((m) => m.ply === currentPly + 1);
@@ -460,7 +505,7 @@ export function BrilliantApp() {
       for (const job of jobs) ttsRef.current?.prefetch(tier, job.text, voiceId, job.maxChunks);
     }, 220);
     return () => window.clearTimeout(timer);
-  }, [review, reviewing, currentPly, prefs.ttsEnabled, prefs.ttsTier, prefs.ttsVoiceId]);
+  }, [review, reviewing, currentPly, prefs.ttsEnabled, prefs.ttsTier, prefs.ttsVoiceId, smartNextTargetPly, isPlayingAuto]);
 
   const speakSeqRef = useRef(0);
 
@@ -528,6 +573,7 @@ export function BrilliantApp() {
   const navigateTo = useCallback(
     (next: ViewId) => {
       setIsPlayingAuto(false);
+      setSmartNextTargetPly(null);
       stopSpeak();
       setPendingPromotion(null);
       setDesktopSummaryOpen(false);
@@ -548,6 +594,7 @@ export function BrilliantApp() {
         }
       }
       setIsPlayingAuto(false);
+      setSmartNextTargetPly(null);
       stopSpeak();
       setPendingPromotion(null);
       setDesktopSummaryOpen(false);
@@ -593,6 +640,7 @@ export function BrilliantApp() {
     }
     const syncFromHistory = () => {
       setIsPlayingAuto(false);
+      setSmartNextTargetPly(null);
       setPendingPromotion(null);
       setDesktopSummaryOpen(false);
       setShortcutsOpen(false);
@@ -699,6 +747,12 @@ export function BrilliantApp() {
 
   const inVariation = variation !== null && variation.index > 0;
   const currentVarMove = inVariation ? variation.moves[variation.index - 1] : undefined;
+  const variationEvaluating = Boolean(
+    inVariation &&
+      currentVarMove &&
+      !currentVarMove.isCheckmate &&
+      !currentVarMove.classification
+  );
   /** Retry keeps the pre-mistake position and mover pinned through active + wrong + checking. */
   const isRetryActive = retryState === 'active' || retryState === 'wrong';
   const retrySolvedMove = retryState === 'success' ? retrySolved : null;
@@ -733,6 +787,7 @@ export function BrilliantApp() {
       if (currentVarMove?.isCheckmate) {
         return { type: 'mate', value: currentVarMove.color === 'white' ? 1 : -1 };
       }
+      if (currentVarMove?.evalAfterScore) return currentVarMove.evalAfterScore;
       if (variationEval) return variationEval;
       return { type: 'cp', value: 0 };
     }
@@ -763,12 +818,27 @@ export function BrilliantApp() {
 
   const hasEval = useMemo(() => {
     if (retrySolvedMove) return Boolean(currentAnalyzed || retrySolvedMove.isCheckmate);
-    if (inVariation) return Boolean(variationEval || currentVarMove?.isCheckmate);
+    if (inVariation) {
+      return Boolean(currentVarMove?.evalAfterScore || variationEval || currentVarMove?.isCheckmate);
+    }
     return Boolean(review || reviewing || liveEvalByPly.has(currentPly) || currentMove?.isCheckmate);
   }, [retrySolvedMove, currentAnalyzed, inVariation, variationEval, currentVarMove, review, reviewing, liveEvalByPly, currentPly, currentMove]);
 
+  const buildVariationFenHistory = useCallback(
+    (basePly: number, varMoves: VariationMove[], upToIndex: number): string[] => {
+      if (!game) return [];
+      return [
+        game.initialFen,
+        ...game.moves.slice(0, basePly).map((m) => m.fenAfter),
+        ...varMoves.slice(0, upToIndex).map((m) => m.fenAfter),
+      ];
+    },
+    [game]
+  );
+
   // Real-time evaluation: whenever the viewed position changes (either in an unreviewed game
-  // OR while exploring a "what-if" variation), stream Stockfish lines into the Eval Bar live.
+  // OR while exploring a "what-if" variation), stream Stockfish lines into the Eval Bar live
+  // and classify What-If moves using the full MultiPV-2 `classifyVariationMove` pipeline.
   useEffect(() => {
     if (!game || view !== 'review' || reviewing) {
       setLiveEvalLoading(false);
@@ -776,7 +846,13 @@ export function BrilliantApp() {
     }
 
     if (inVariation) {
-      if (currentVarMove?.isCheckmate) {
+      if (!currentVarMove || currentVarMove.isCheckmate) {
+        setLiveEvalLoading(false);
+        return;
+      }
+      if (currentVarMove.classification && currentVarMove.evalAfterScore) {
+        setVariationEval(currentVarMove.evalAfterScore);
+        setVariationLine(currentVarMove.bestReplyLine ?? null);
         setLiveEvalLoading(false);
         return;
       }
@@ -798,6 +874,26 @@ export function BrilliantApp() {
     liveAbortRef.current = ctrl;
     setLiveEvalLoading(true);
     const forVariation = inVariation;
+    const varSnap = forVariation && variation && currentVarMove
+      ? {
+          basePly: variation.basePly,
+          index: variation.index,
+          move: currentVarMove,
+          prevMove:
+            variation.index >= 2
+              ? variation.moves[variation.index - 2]?.parsed
+              : variation.basePly > 0
+                ? game.moves[variation.basePly - 1]
+                : undefined,
+          prevClass:
+            variation.index >= 2
+              ? variation.moves[variation.index - 2]?.classification
+              : variation.basePly > 0
+                ? analyzedByPly.get(variation.basePly)?.classification
+                : undefined,
+          fenHistory: buildVariationFenHistory(variation.basePly, variation.moves, variation.index),
+        }
+      : null;
 
     // Debounce slightly so rapid arrow-key/tap stepping doesn't thrash the engine worker
     const timer = window.setTimeout(() => {
@@ -807,14 +903,128 @@ export function BrilliantApp() {
           if (!liveEngineRef.current) {
             liveEngineRef.current = acquireStockfishWorker();
           }
+
+          if (varSnap) {
+            const { move: targetVarMove } = varSnap;
+
+            // 1. Ensure we have an adequate MultiPV-2 evaluation of `fenBefore`
+            const beforeKey = normalizeFenPositionKey(targetVarMove.fenBefore);
+            let evalBeforeRes = evalCacheRef.current.get(beforeKey);
+            if (!hasAdequateEvalForClassify(evalBeforeRes, targetVarMove.fenBefore)) {
+              const beforeInsp = inspectPositionForReview(targetVarMove.fenBefore);
+              if (beforeInsp.isDraw) {
+                evalBeforeRes = {
+                  fen: targetVarMove.fenBefore,
+                  depth: 14,
+                  lines: [{ multipv: 1, depth: 14, score: { type: 'cp', value: 0 }, pv: [] }],
+                };
+              } else {
+                evalBeforeRes = await liveEngineRef.current.analyze({
+                  fen: targetVarMove.fenBefore,
+                  depth: 14,
+                  multiPv: beforeInsp.legalMoveCount <= 1 ? 1 : 2,
+                  signal: ctrl.signal,
+                });
+              }
+              if (ctrl.signal.aborted) return;
+              storeEvalCache(evalBeforeRes);
+            }
+
+            // 2. Ensure we have an evaluation of `fenAfter` (handling terminal draws without stalling)
+            const afterKey = normalizeFenPositionKey(targetVarMove.fenAfter);
+            const afterInsp = inspectPositionForReview(targetVarMove.fenAfter);
+            let evalAfterRes = evalCacheRef.current.get(afterKey);
+
+            if (afterInsp.isDraw) {
+              evalAfterRes = {
+                fen: targetVarMove.fenAfter,
+                depth: 14,
+                lines: [{ multipv: 1, depth: 14, score: { type: 'cp', value: 0 }, pv: [] }],
+              };
+              storeEvalCache(evalAfterRes);
+              setVariationEval({ type: 'cp', value: 0 });
+              setVariationLine(null);
+            } else if (!hasAdequateEvalForClassify(evalAfterRes, targetVarMove.fenAfter) || (evalAfterRes?.depth ?? 0) < 14) {
+              let lastProgressEmit = 0;
+              evalAfterRes = await liveEngineRef.current.analyze({
+                fen: targetVarMove.fenAfter,
+                depth: 14,
+                multiPv: afterInsp.legalMoveCount <= 1 ? 1 : 2,
+                signal: ctrl.signal,
+                onProgress: (line) => {
+                  if (ctrl.signal.aborted || line.multipv !== 1) return;
+                  if (line.depth < 6 && line.score.type !== 'mate') return;
+                  const now = performance.now();
+                  if (now - lastProgressEmit < 90) return;
+                  lastProgressEmit = now;
+                  const enriched: EngineLine =
+                    line.pv.length > 0
+                      ? { ...line, pvSan: uciLineToSan(targetVarMove.fenAfter, line.pv, 6) }
+                      : line;
+                  setVariationEval(enriched.score);
+                  setVariationLine(enriched);
+                },
+              });
+              if (ctrl.signal.aborted) return;
+              storeEvalCache(evalAfterRes);
+            }
+
+            if (ctrl.signal.aborted || !evalBeforeRes || !evalAfterRes) return;
+
+            const prevWasErr =
+              varSnap.prevClass === 'blunder' ||
+              varSnap.prevClass === 'mistake' ||
+              varSnap.prevClass === 'miss';
+            const cls = classifyVariationMove({
+              move: targetVarMove.parsed,
+              prevMove: varSnap.prevMove,
+              fenHistory: varSnap.fenHistory,
+              evalBefore: evalBeforeRes,
+              evalAfter: evalAfterRes,
+              prevMoveWasBlunderOrMistake: prevWasErr,
+              playerRating:
+                targetVarMove.color === 'white' ? game.white.rating : game.black.rating,
+            });
+
+            const topAfter = evalAfterRes.lines[0];
+            const enrichedReply: EngineLine | undefined =
+              topAfter && topAfter.pv.length > 0
+                ? { ...topAfter, pvSan: uciLineToSan(targetVarMove.fenAfter, topAfter.pv, 6) }
+                : topAfter;
+
+            setVariationEval(cls.evalAfter);
+            setVariationLine(enrichedReply ?? null);
+            setVariation((prev) => {
+              if (!prev || prev.basePly !== varSnap.basePly) return prev;
+              const idx = varSnap.index - 1;
+              const existing = prev.moves[idx];
+              if (!existing || existing.fenAfter !== targetVarMove.fenAfter || existing.uci !== targetVarMove.uci) {
+                return prev;
+              }
+              const nextMoves = prev.moves.slice();
+              nextMoves[idx] = {
+                ...existing,
+                classification: cls.classification,
+                isDubiousBook: cls.isDubiousBook,
+                evalAfterScore: cls.evalAfter,
+                bestReplyLine: enrichedReply,
+                bestMoveSan: cls.bestMoveSan,
+                bestLineSan: cls.bestLineSan,
+              };
+              return { ...prev, moves: nextMoves };
+            });
+            setLiveEvalLoading(false);
+            return;
+          }
+
           let lastProgressEmit = 0;
           const res = await liveEngineRef.current.analyze({
             fen: activeFen,
             depth: 14,
-            multiPv: 1,
+            multiPv: 2,
             signal: ctrl.signal,
             onProgress: (line) => {
-              if (ctrl.signal.aborted) return;
+              if (ctrl.signal.aborted || line.multipv !== 1) return;
               if (line.depth < 6 && line.score.type !== 'mate') return;
               const now = performance.now();
               if (now - lastProgressEmit < 90) return;
@@ -823,34 +1033,6 @@ export function BrilliantApp() {
                 line.pv.length > 0
                   ? { ...line, pvSan: uciLineToSan(activeFen, line.pv, 6) }
                   : line;
-              if (forVariation) {
-                setVariationEval(enriched.score);
-                setVariationLine(enriched);
-              } else {
-                setLiveEvalByPly((prev) => {
-                  const next = new Map(prev);
-                  next.set(currentPly, enriched.score);
-                  return next;
-                });
-                setLiveLineByPly((prev) => {
-                  const next = new Map(prev);
-                  next.set(currentPly, enriched);
-                  return next;
-                });
-              }
-            },
-          });
-          if (ctrl.signal.aborted) return;
-          const top = res.lines[0];
-          if (top) {
-            const enriched: EngineLine =
-              top.pv.length > 0
-                ? { ...top, pvSan: uciLineToSan(activeFen, top.pv, 6) }
-                : top;
-            if (forVariation) {
-              setVariationEval(enriched.score);
-              setVariationLine(enriched);
-            } else {
               setLiveEvalByPly((prev) => {
                 const next = new Map(prev);
                 next.set(currentPly, enriched.score);
@@ -861,7 +1043,26 @@ export function BrilliantApp() {
                 next.set(currentPly, enriched);
                 return next;
               });
-            }
+            },
+          });
+          if (ctrl.signal.aborted) return;
+          storeEvalCache(res);
+          const top = res.lines[0];
+          if (top) {
+            const enriched: EngineLine =
+              top.pv.length > 0
+                ? { ...top, pvSan: uciLineToSan(activeFen, top.pv, 6) }
+                : top;
+            setLiveEvalByPly((prev) => {
+              const next = new Map(prev);
+              next.set(currentPly, enriched.score);
+              return next;
+            });
+            setLiveLineByPly((prev) => {
+              const next = new Map(prev);
+              next.set(currentPly, enriched);
+              return next;
+            });
           }
           setLiveEvalLoading(false);
         } catch (err) {
@@ -870,7 +1071,7 @@ export function BrilliantApp() {
           setLiveEvalLoading(false);
         }
       })();
-    }, 110);
+    }, forVariation ? 60 : 110);
 
     return () => {
       window.clearTimeout(timer);
@@ -878,12 +1079,28 @@ export function BrilliantApp() {
     };
     // liveLineByPly intentionally omitted so streaming updates don't cancel the in-flight search
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [game, view, currentPly, activeFen, reviewing, review, currentMove?.isCheckmate, inVariation, currentVarMove?.isCheckmate]);
+  }, [
+    game,
+    view,
+    currentPly,
+    activeFen,
+    reviewing,
+    review,
+    currentMove?.isCheckmate,
+    inVariation,
+    currentVarMove?.isCheckmate,
+    currentVarMove?.classification,
+    variation?.basePly,
+    variation?.index,
+  ]);
 
   const goToPly = useCallback(
-    (ply: number, playAudio = true) => {
+    (ply: number, playAudio = true, opts?: { speak?: boolean; keepSmartNext?: boolean }) => {
       const moves = game?.moves ?? [];
       const clamped = Math.max(0, Math.min(moves.length, ply));
+      if (!opts?.keepSmartNext) {
+        setSmartNextTargetPly(null);
+      }
       if (clamped === currentPly && !variation) return;
       cancelRetryCheck();
       setRetryState('idle');
@@ -901,23 +1118,25 @@ export function BrilliantApp() {
           isPromotion: mv.isPromotion,
         });
       }
-      if (prefsRef.current.ttsEnabled && prefsRef.current.ttsAutoRead && review) {
+      const shouldSpeak = opts?.speak ?? true;
+      if (shouldSpeak && prefsRef.current.ttsEnabled && prefsRef.current.ttsAutoRead && review) {
         const a = review.moves.find((m) => m.ply === clamped);
         if (a) speakText(a.coach.spokenText);
       }
     },
-    [game, currentPly, variation, exitVariation, review, speakText]
+    [game, currentPly, variation, exitVariation, review, speakText, cancelRetryCheck]
   );
 
   const stepPrev = useCallback(() => {
     setIsPlayingAuto(false);
+    setSmartNextTargetPly(null);
     if (variation && variation.index > 0) {
       if (variation.index > 1) {
         const prevIdx = variation.index - 1;
-        setVariation({ ...variation, index: prevIdx });
-        setVariationEval(null);
-        setVariationLine(null);
         const mv = variation.moves[prevIdx - 1];
+        setVariation({ ...variation, index: prevIdx });
+        setVariationEval(mv?.evalAfterScore ?? null);
+        setVariationLine(mv?.bestReplyLine ?? null);
         if (mv) {
           audioEngine.playMove({
             isCapture: mv.isCapture,
@@ -937,13 +1156,14 @@ export function BrilliantApp() {
 
   const stepNext = useCallback(() => {
     setIsPlayingAuto(false);
+    setSmartNextTargetPly(null);
     if (variation && variation.index > 0) {
       if (variation.index < variation.moves.length) {
         const nextIdx = variation.index + 1;
-        setVariation({ ...variation, index: nextIdx });
-        setVariationEval(null);
-        setVariationLine(null);
         const mv = variation.moves[nextIdx - 1];
+        setVariation({ ...variation, index: nextIdx });
+        setVariationEval(mv?.evalAfterScore ?? null);
+        setVariationLine(mv?.bestReplyLine ?? null);
         if (mv) {
           audioEngine.playMove({
             isCapture: mv.isCapture,
@@ -958,6 +1178,62 @@ export function BrilliantApp() {
     }
     goToPly(currentPly + 1, true);
   }, [variation, goToPly, currentPly]);
+
+  // Chess.com-style Smart Next: auto-plays routine moves and stops at either side's
+  // mistakes, inaccuracies, misses, blunders, great/brilliant moves, end of opening, or final move.
+  const handleSmartNext = useCallback(() => {
+    if (!game || reviewing) return;
+    setIsPlayingAuto(false);
+
+    // Clicking Next again while auto-playing snaps directly to the upcoming stop.
+    if (smartNextTargetPly !== null) {
+      const target = smartNextTargetPly;
+      setSmartNextTargetPly(null);
+      goToPly(target, true, { speak: true });
+      return;
+    }
+
+    if (!review || !guidedKeyMoments) {
+      goToPly(currentPly + 1, true);
+      return;
+    }
+
+    const target = getNextReviewStopPly(review, currentPly);
+    if (target === null) {
+      goToPly(game.moves.length, true);
+      return;
+    }
+
+    if (reducedMotion || target <= currentPly + 1) {
+      goToPly(target, true, { speak: true });
+      return;
+    }
+
+    // Move 1 ply immediately for snappy tactile feedback, then auto-play to `target`.
+    setSmartNextTargetPly(target);
+    goToPly(currentPly + 1, true, { speak: false, keepSmartNext: true });
+  }, [game, reviewing, smartNextTargetPly, review, guidedKeyMoments, currentPly, reducedMotion, goToPly]);
+
+  const smartNextStepMs = Math.max(360, moveAnimMs + 140);
+
+  useEffect(() => {
+    if (smartNextTargetPly === null || !game || reviewing || inVariation) return;
+    if (currentPly >= smartNextTargetPly || currentPly >= game.moves.length) {
+      setSmartNextTargetPly(null);
+      return;
+    }
+    const nextPly = Math.min(smartNextTargetPly, currentPly + 1);
+    const isArrival = nextPly >= smartNextTargetPly;
+    const timer = window.setTimeout(() => {
+      if (isArrival) {
+        setSmartNextTargetPly(null);
+        goToPly(nextPly, true, { speak: true });
+      } else {
+        goToPly(nextPly, true, { speak: false, keepSmartNext: true });
+      }
+    }, smartNextStepMs);
+    return () => window.clearTimeout(timer);
+  }, [smartNextTargetPly, currentPly, game, reviewing, inVariation, smartNextStepMs, goToPly]);
 
   // Auto-play stepping
   useEffect(() => {
@@ -988,6 +1264,9 @@ export function BrilliantApp() {
         } else if (pendingPromotion) {
           e.preventDefault();
           cancelPromotion();
+        } else if (smartNextTargetPly !== null) {
+          e.preventDefault();
+          setSmartNextTargetPly(null);
         } else if (!reviewing && inVariation) {
           e.preventDefault();
           exitVariation();
@@ -1010,6 +1289,7 @@ export function BrilliantApp() {
       if (e.key === ' ') {
         if (e.repeat) return;
         e.preventDefault();
+        setSmartNextTargetPly(null);
         if (currentPly < game.moves.length) setIsPlayingAuto((p) => !p);
       } else if (e.key === 'ArrowLeft') {
         e.preventDefault();
@@ -1029,7 +1309,7 @@ export function BrilliantApp() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [view, game, currentPly, goToPly, stepPrev, stepNext, inVariation, exitVariation, pendingPromotion, cancelPromotion, reviewing, shortcutsOpen]);
+  }, [view, game, currentPly, goToPly, stepPrev, stepNext, inVariation, exitVariation, pendingPromotion, cancelPromotion, reviewing, shortcutsOpen, smartNextTargetPly]);
 
   // Phone-only compact shell (<768px). Tablets (768-1023) use the desktop review
   // shell so Analysis/variations, flip/import actions and headings stay reachable.
@@ -1117,6 +1397,8 @@ export function BrilliantApp() {
       abortRef.current = ctrl;
 
       setReviewError(null);
+      setIsPlayingAuto(false);
+      setSmartNextTargetPly(null);
       exitVariation();
       preReviewPlyRef.current = currentPlyRef.current;
       setReviewing(true);
@@ -1144,6 +1426,9 @@ export function BrilliantApp() {
           prefsRef.current.depthPreset,
           (prog) => {
             setProgress(prog);
+            if (prog.partialEval) {
+              storeEvalCache(prog.partialEval);
+            }
             if (prog.partialEval?.lines[0]) {
               const score = prog.partialEval.lines[0].score;
               setLiveEvalByPly((prev) => {
@@ -1196,6 +1481,7 @@ export function BrilliantApp() {
       cancelRetryCheck();
       stopSpeak();
       setIsPlayingAuto(false);
+      setSmartNextTargetPly(null);
       setMobileReviewMoreOpen(false);
       setReviewError(null);
       setMobileSubMode('game-review');
@@ -1228,6 +1514,8 @@ export function BrilliantApp() {
     (rec: StoredGameRecord) => {
       abortRef.current?.abort();
       cancelRetryCheck();
+      setIsPlayingAuto(false);
+      setSmartNextTargetPly(null);
       setMobileReviewMoreOpen(false);
       setReviewError(null);
       setMobileSubMode('game-review');
@@ -1355,68 +1643,112 @@ export function BrilliantApp() {
       return;
     }
 
-    // If not in a variation and the move matches the actual next game move, step forward cleanly.
+    // Otherwise, allow the user to freely play any legal move as an interactive variation!
+    const fenBefore = activeFen;
+    const moveColor: Color = fenBefore.split(' ')[1] === 'b' ? 'black' : 'white';
+    const nextPly = inVariation && variation
+      ? variation.basePly + variation.index + 1
+      : currentPly + 1;
+    const parsed = buildParsedMoveFromFen(fenBefore, orig, dest, promotion, nextPly);
+    if (!parsed && !promotion) {
+      const promoProbe = buildParsedMoveFromFen(fenBefore, orig, dest, 'q', nextPly);
+      if (promoProbe) {
+        setPendingPromotion({ orig, dest, color: moveColor });
+        return;
+      }
+    }
+    if (!parsed) {
+      setBoardSyncNonce((n) => n + 1);
+      return;
+    }
+
+    // If not in a variation and the normalized move matches the actual next game move, step forward cleanly.
     if (!inVariation) {
       const nextGameMove = game?.moves[currentPly];
-      if (nextGameMove && nextGameMove.from === orig && nextGameMove.to === dest) {
-        if (!promotion || !nextGameMove.promotion || promotion === nextGameMove.promotion) {
+      if (nextGameMove && nextGameMove.from === parsed.from && nextGameMove.to === parsed.to) {
+        if (!parsed.promotion || !nextGameMove.promotion || parsed.promotion === nextGameMove.promotion) {
           goToPly(currentPly + 1, true);
           return;
         }
       }
     }
 
-    // Otherwise, allow the user to freely play any legal move as an interactive variation!
-    const fenBefore = activeFen;
-    const moveColor: Color = fenBefore.split(' ')[1] === 'b' ? 'black' : 'white';
-    const res = applyMoveToFen(fenBefore, orig, dest, promotion);
-    if (!res && !promotion) {
-      const promoProbe = applyMoveToFen(fenBefore, orig, dest, 'q');
-      if (promoProbe) {
-        setPendingPromotion({ orig, dest, color: moveColor });
-        return;
-      }
-    }
-    if (!res) {
-      setBoardSyncNonce((n) => n + 1);
-      return;
-    }
-
-    const playedPrefix = `${orig}${dest}`;
-    const expectedBestUci = inVariation
-      ? variationLine?.pv[0]
-      : analyzedByPly.get(currentPly + 1)?.bestMoveUci ?? liveLineByPly.get(currentPly)?.pv[0];
-    const isEngineBest = Boolean(expectedBestUci && expectedBestUci.slice(0, 4) === playedPrefix);
-
+    const basePly = inVariation && variation ? variation.basePly : currentPly;
+    const priorVarMoves = inVariation && variation ? variation.moves.slice(0, variation.index) : [];
     const nextVarMove: VariationMove = {
-      fenBefore,
-      fenAfter: res.fen,
-      from: orig,
-      to: dest,
-      san: res.san,
-      uci: res.uci,
-      color: moveColor,
-      isCapture: res.isCapture,
-      isCheck: res.isCheck,
-      isCheckmate: res.isCheckmate,
-      isCastle: res.san.startsWith('O-O'),
-      isPromotion: Boolean(promotion) || res.san.includes('='),
-      isEngineBest,
+      parsed,
+      fenBefore: parsed.fenBefore,
+      fenAfter: parsed.fenAfter,
+      from: parsed.from,
+      to: parsed.to,
+      san: parsed.san,
+      uci: parsed.uci,
+      color: parsed.color,
+      moveNumber: parsed.moveNumber,
+      isCapture: parsed.isCapture,
+      isCheck: parsed.isCheck,
+      isCheckmate: parsed.isCheckmate,
+      isCastle: parsed.isCastle,
+      isPromotion: parsed.isPromotion,
     };
 
+    // Instant classification when checkmate OR when both before & after evals are already cached.
+    if (parsed.isCheckmate) {
+      nextVarMove.classification = 'best';
+      nextVarMove.evalAfterScore = { type: 'mate', value: parsed.color === 'white' ? 1 : -1 };
+    } else {
+      const cachedBefore = evalCacheRef.current.get(normalizeFenPositionKey(parsed.fenBefore));
+      const afterInsp = inspectPositionForReview(parsed.fenAfter);
+      const cachedAfter = afterInsp.isDraw
+        ? {
+            fen: parsed.fenAfter,
+            depth: 14,
+            lines: [{ multipv: 1, depth: 14, score: { type: 'cp' as const, value: 0 }, pv: [] }],
+          }
+        : evalCacheRef.current.get(normalizeFenPositionKey(parsed.fenAfter));
+      if (
+        hasAdequateEvalForClassify(cachedBefore, parsed.fenBefore) &&
+        cachedAfter &&
+        (afterInsp.isDraw || (hasAdequateEvalForClassify(cachedAfter, parsed.fenAfter) && cachedAfter.depth >= 14))
+      ) {
+        const prevVarMove = priorVarMoves[priorVarMoves.length - 1];
+        const prevMove = prevVarMove?.parsed ?? (basePly > 0 ? game?.moves[basePly - 1] : undefined);
+        const prevClass = prevVarMove?.classification ?? (basePly > 0 ? analyzedByPly.get(basePly)?.classification : undefined);
+        const prevWasErr = prevClass === 'blunder' || prevClass === 'mistake' || prevClass === 'miss';
+        const fenHistory = buildVariationFenHistory(basePly, [...priorVarMoves, nextVarMove], priorVarMoves.length + 1);
+        const cls = classifyVariationMove({
+          move: parsed,
+          prevMove,
+          fenHistory,
+          evalBefore: cachedBefore!,
+          evalAfter: cachedAfter,
+          prevMoveWasBlunderOrMistake: prevWasErr,
+          playerRating: parsed.color === 'white' ? game?.white.rating : game?.black.rating,
+        });
+        const topAfter = cachedAfter.lines[0];
+        nextVarMove.classification = cls.classification;
+        nextVarMove.isDubiousBook = cls.isDubiousBook;
+        nextVarMove.evalAfterScore = cls.evalAfter;
+        nextVarMove.bestReplyLine =
+          topAfter && topAfter.pv.length > 0
+            ? { ...topAfter, pvSan: uciLineToSan(parsed.fenAfter, topAfter.pv, 6) }
+            : topAfter;
+        nextVarMove.bestMoveSan = cls.bestMoveSan;
+        nextVarMove.bestLineSan = cls.bestLineSan;
+      }
+    }
+
     setIsPlayingAuto(false);
+    setSmartNextTargetPly(null);
     cancelRetryCheck();
     setRetryState('idle');
     setRetrySolved(null);
-    setVariationEval(null);
-    setVariationLine(null);
-    setVariation((prev) => {
-      if (prev && prev.index > 0) {
-        const prefix = prev.moves.slice(0, prev.index);
-        const moves = [...prefix, nextVarMove];
-        return { basePly: prev.basePly, moves, index: moves.length };
-      }
-      return { basePly: currentPly, moves: [nextVarMove], index: 1 };
+    setVariationEval(nextVarMove.evalAfterScore ?? null);
+    setVariationLine(nextVarMove.bestReplyLine ?? null);
+    setVariation({
+      basePly,
+      moves: [...priorVarMoves, nextVarMove],
+      index: priorVarMoves.length + 1,
     });
 
     audioEngine.playMove({
@@ -1434,7 +1766,7 @@ export function BrilliantApp() {
 
     if (inVariation) {
       if (!prefs.showBestMoveArrow) return [];
-      const topUci = variationLine?.pv[0];
+      const topUci = currentVarMove?.bestReplyLine?.pv[0] ?? variationLine?.pv[0];
       if (!topUci || topUci.length < 4) return [];
       return [
         {
@@ -1480,7 +1812,7 @@ export function BrilliantApp() {
         brush: 'best',
       },
     ];
-  }, [isRetryActive, retrySolvedMove, retryChecking, inVariation, variationLine, prefs.showBestMoveArrow, currentAnalyzed, bestHintOn]);
+  }, [isRetryActive, retrySolvedMove, retryChecking, inVariation, currentVarMove, variationLine, prefs.showBestMoveArrow, currentAnalyzed, bestHintOn]);
 
   const lastMovePair: [string, string] | undefined =
     isRetryActive
@@ -1499,8 +1831,8 @@ export function BrilliantApp() {
       : retrySolvedMove
         ? { square: retrySolvedMove.to, classification: retrySolvedMove.isBest ? ('best' as const) : ('excellent' as const) }
         : inVariation
-          ? currentVarMove?.isEngineBest
-            ? { square: currentVarMove.to, classification: 'best' as const }
+          ? currentVarMove?.classification
+            ? { square: currentVarMove.to, classification: currentVarMove.classification }
             : undefined
           : currentAnalyzed
             ? { square: currentAnalyzed.to, classification: currentAnalyzed.classification }
@@ -1603,14 +1935,20 @@ export function BrilliantApp() {
   }, [review]);
 
   const keyMoments = useMemo(() => (review ? getKeyMoments(review) : []), [review]);
-  const nextKeyPly = guidedKeyMoments
-    ? keyMoments.find((m) => m.ply > currentPly)?.ply ?? null
-    : null;
-  const prevKeyPly = guidedKeyMoments
-    ? [...keyMoments].reverse().find((m) => m.ply < currentPly)?.ply ?? null
-    : null;
-  const currentKeyIndex = keyMoments.findIndex((m) => m.ply === currentPly);
-  const activeKeyMoment = currentKeyIndex >= 0 ? keyMoments[currentKeyIndex] : undefined;
+  const reviewStopPlies = useMemo(() => (review ? getReviewStopPlies(review) : []), [review]);
+  const nextReviewStopPly = useMemo(
+    () => (review ? getNextReviewStopPly(review, currentPly) : null),
+    [review, currentPly]
+  );
+  const prevReviewStopPly = useMemo(
+    () => (review ? getPrevReviewStopPly(review, currentPly) : null),
+    [review, currentPly]
+  );
+  const currentStopIndex = reviewStopPlies.indexOf(currentPly);
+  const activeStopMove = currentStopIndex >= 0 ? analyzedByPly.get(currentPly) : undefined;
+  const nextStopMove = nextReviewStopPly !== null ? analyzedByPly.get(nextReviewStopPly) : undefined;
+  const playingTargetMove =
+    smartNextTargetPly !== null ? analyzedByPly.get(smartNextTargetPly) : undefined;
 
   useEffect(() => {
     if (!desktopSummaryOpen) return;
@@ -1830,9 +2168,6 @@ export function BrilliantApp() {
     }
     return [];
   }, [game, reviewing, inVariation, isRetryActive, retrySolvedMove, currentPly, gameMoves.length, boardFen]);
-
-  const animCfg = resolvePieceAnimationPreset(prefs);
-  const moveAnimMs = animCfg.enabled ? animCfg.preset.durationMs : 0;
 
   // Shared board stage — during Game Review analysis it plays through the moves, then
   // snaps back to the starting position once analysis reaches 100%.
@@ -2558,6 +2893,8 @@ export function BrilliantApp() {
             retrySolvedSan={retrySolved?.san}
             retrySolvedIsBest={retrySolved?.isBest}
             inVariation={inVariation}
+            variationMove={currentVarMove}
+            variationEvaluating={variationEvaluating}
             variationMovesSan={variationMovesSan}
             variationLine={variationLine ?? undefined}
             onExitVariation={exitVariation}
@@ -2632,11 +2969,14 @@ export function BrilliantApp() {
             onFirst={() => goToPly(0, false)}
             onPrev={stepPrev}
             onNext={stepNext}
+            onSmartNext={handleSmartNext}
+            isSmartNextPlaying={smartNextTargetPly !== null}
             onLast={() => goToPly(game.moves.length, true)}
             onSelectPly={(ply) => goToPly(ply, true)}
             onExplain={handleExplain}
             onBest={() => setBestHintOn((v) => !v)}
             onStartRetry={() => {
+              setSmartNextTargetPly(null);
               cancelRetryCheck();
               setPendingPromotion(null);
               setRetrySolved(null);
@@ -2651,7 +2991,10 @@ export function BrilliantApp() {
             }}
             onFlip={() => setOrientation((o) => (o === 'white' ? 'black' : 'white'))}
             isPlayingAuto={isPlayingAuto}
-            onToggleAutoPlay={() => setIsPlayingAuto((p) => !p)}
+            onToggleAutoPlay={() => {
+              setSmartNextTargetPly(null);
+              setIsPlayingAuto((p) => !p);
+            }}
             onOpenMore={() => setMobileReviewMoreOpen(true)}
             onStartReview={() => void startGameReview()}
             onCancelReview={cancelReview}
@@ -2676,6 +3019,7 @@ export function BrilliantApp() {
             isLiveEvalLoading={liveEvalLoading}
             liveLine={inVariation ? (variationLine ?? undefined) : liveLineByPly.get(currentPly)}
             inVariation={inVariation}
+            variationClassification={currentVarMove?.classification}
             variationMovesSan={variationMovesSan}
             onExitVariation={exitVariation}
             board={boardStageNode}
@@ -2841,12 +3185,13 @@ export function BrilliantApp() {
                         aria-label="Review actions"
                         className="absolute right-0 top-[calc(100%+6px)] z-30 w-56 rounded-[10px] border border-white/12 bg-[#2b2926] p-1 shadow-[0_12px_28px_rgba(0,0,0,0.45)]"
                       >
-                        {review && !reviewing && keyMoments.length > 0 && (
+                        {review && !reviewing && reviewStopPlies.length > 0 && (
                           <button
                             type="button"
                             role="menuitemcheckbox"
                             aria-checked={guidedKeyMoments}
                             onClick={() => {
+                              setSmartNextTargetPly(null);
                               setGuidedKeyMoments((v) => !v);
                               setReviewMoreOpen(false);
                             }}
@@ -2854,7 +3199,7 @@ export function BrilliantApp() {
                           >
                             <span className="flex items-center gap-2">
                               <Crosshair size={14} className={guidedKeyMoments ? 'text-[#a3d46d]' : 'text-ink-muted'} aria-hidden="true" />
-                              <span>Guided Key Moments</span>
+                              <span>Auto-stop at key moves</span>
                             </span>
                             <span className="font-mono text-[11px] font-bold uppercase text-ink-dim">
                               {guidedKeyMoments ? 'On' : 'Off'}
@@ -2952,7 +3297,7 @@ export function BrilliantApp() {
                   analyzed={currentAnalyzed}
                   coachGender={coachGender}
                   byokCoach={prefs.byokCoach}
-                  aiCoachAutoExplain={prefs.aiCoachAutoExplain}
+                  aiCoachAutoExplain={prefs.aiCoachAutoExplain && smartNextTargetPly === null && !isPlayingAuto}
                   retryState={retryState}
                   reviewing={reviewing}
                   hasReview={Boolean(review)}
@@ -2962,12 +3307,15 @@ export function BrilliantApp() {
                   retrySolvedSan={retrySolved?.san}
                   retrySolvedIsBest={retrySolved?.isBest}
                   inVariation={inVariation}
+                  variationMove={currentVarMove}
+                  variationEvaluating={variationEvaluating}
                   variationMovesSan={variationMovesSan}
                   variationLine={variationLine ?? undefined}
                   variationScoreLabel={hasEval ? formatScore(currentScore) : undefined}
                   onExitVariation={exitVariation}
                   onExplain={handleExplain}
                   onStartRetry={() => {
+                    setSmartNextTargetPly(null);
                     cancelRetryCheck();
                     setPendingPromotion(null);
                     setRetrySolved(null);
@@ -3049,14 +3397,24 @@ export function BrilliantApp() {
                   ) : currentPly < game.moves.length ? (
                     <button
                       type="button"
-                      onClick={() => {
-                        setIsPlayingAuto(false);
-                        goToPly(currentPly + 1, true);
-                      }}
+                      onClick={handleSmartNext}
+                      title={
+                        smartNextTargetPly !== null
+                          ? 'Click again to jump straight to the next key move'
+                          : guidedKeyMoments
+                            ? 'Auto-play to the next mistake or key move'
+                            : 'Next move'
+                      }
                       className="pb-btn-primary inline-flex h-[46px] w-full items-center justify-center gap-2 rounded-[10px] px-4 text-[16px] font-extrabold tracking-[-0.015em]"
                     >
                       <span>Next</span>
-                      <NextIcon size={23} />
+                      {smartNextTargetPly !== null ? (
+                        <span className="inline-flex animate-pulse">
+                          <NextIcon size={23} />
+                        </span>
+                      ) : (
+                        <NextIcon size={23} />
+                      )}
                     </button>
                   ) : (
                     <div className="flex h-full gap-2">
@@ -3117,7 +3475,10 @@ export function BrilliantApp() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => setIsPlayingAuto((p) => !p)}
+                    onClick={() => {
+                      setSmartNextTargetPly(null);
+                      setIsPlayingAuto((p) => !p);
+                    }}
                     disabled={reviewing || inVariation || currentPly >= game.moves.length}
                     aria-label={isPlayingAuto ? 'Pause replay' : 'Auto-play replay'}
                     title={isPlayingAuto ? 'Pause replay (Space)' : 'Auto-play replay (Space)'}
@@ -3150,43 +3511,54 @@ export function BrilliantApp() {
                   </button>
                 </div>
 
-                {/* Row 3: Optional Guided Key Moments bar placed below controls so toggling never shifts Row 1/2 */}
-                {review && !reviewing && guidedKeyMoments && keyMoments.length > 0 && (
+                {/* Row 3: Optional Guided Review Stops bar placed below controls so toggling never shifts Row 1/2 */}
+                {review && !reviewing && guidedKeyMoments && reviewStopPlies.length > 0 && (
                   <div
                     role="group"
-                    aria-label="Guided Key Moments"
+                    aria-label="Guided Review Stops"
                     className="flex items-center justify-between gap-2 rounded-[9px] border border-[#7fbf45]/30 bg-[#252e1e] px-3 py-1.5"
                   >
                     <div className="flex min-w-0 items-center gap-2">
-                      <Crosshair size={14} className="shrink-0 text-[#a9d874]" />
+                      <Crosshair
+                        size={14}
+                        className={`shrink-0 text-[#a9d874] ${smartNextTargetPly !== null ? 'animate-pulse' : ''}`}
+                      />
                       <div className="min-w-0">
                         <div className="text-[11.5px] font-extrabold leading-tight text-[#d9f0ba]">
-                          {activeKeyMoment
-                            ? `Key moment ${currentKeyIndex + 1} of ${keyMoments.length}`
-                            : `${keyMoments.length} key moments`}
+                          {playingTargetMove
+                            ? 'Playing to key move…'
+                            : activeStopMove
+                              ? `Key move ${currentStopIndex + 1} of ${reviewStopPlies.length}`
+                              : `${reviewStopPlies.length} key moves`}
                         </div>
                         <p className="truncate text-[11px] text-ink-dim">
-                          {activeKeyMoment
-                            ? `${activeKeyMoment.san} · ${CLASSIFICATION_META[activeKeyMoment.classification].label}`
-                            : 'Step through the moves that decided this game'}
+                          {playingTargetMove
+                            ? `Stopping at ${playingTargetMove.moveNumber}${playingTargetMove.color === 'black' ? '…' : '.'} ${playingTargetMove.san} · ${CLASSIFICATION_META[playingTargetMove.classification].label}`
+                            : activeStopMove
+                              ? `${activeStopMove.san} · ${CLASSIFICATION_META[activeStopMove.classification].label}`
+                              : nextStopMove
+                                ? `Next stop: ${nextStopMove.moveNumber}${nextStopMove.color === 'black' ? '…' : '.'} ${nextStopMove.san} · ${CLASSIFICATION_META[nextStopMove.classification].label}`
+                                : 'Auto-stops at mistakes & key choices'}
                         </p>
                       </div>
                     </div>
                     <div className="flex shrink-0 items-center gap-1.5">
                       <button
                         type="button"
-                        onClick={() => { if (prevKeyPly !== null) goToPly(prevKeyPly, true); }}
-                        disabled={prevKeyPly === null}
-                        aria-label="Previous key moment"
+                        onClick={() => {
+                          if (prevReviewStopPly !== null) goToPly(prevReviewStopPly, true);
+                        }}
+                        disabled={prevReviewStopPly === null}
+                        aria-label="Previous key move"
                         className="pb-btn-secondary flex h-8 w-8 items-center justify-center rounded-[7px] disabled:opacity-40"
                       >
                         <PrevIcon size={17} />
                       </button>
                       <button
                         type="button"
-                        onClick={() => { if (nextKeyPly !== null) goToPly(nextKeyPly, true); }}
-                        disabled={nextKeyPly === null}
-                        aria-label="Next key moment"
+                        onClick={handleSmartNext}
+                        disabled={nextReviewStopPly === null && smartNextTargetPly === null}
+                        aria-label="Play to next key move"
                         className="pb-btn-secondary flex h-8 w-8 items-center justify-center rounded-[7px] disabled:opacity-40"
                       >
                         <NextIcon size={17} />
@@ -3496,6 +3868,7 @@ export function BrilliantApp() {
               type="button"
               disabled={reviewing || inVariation || currentPly >= game.moves.length}
               onClick={() => {
+                setSmartNextTargetPly(null);
                 setIsPlayingAuto((p) => !p);
                 setMobileReviewMoreOpen(false);
               }}
@@ -3506,6 +3879,35 @@ export function BrilliantApp() {
               </span>
               <span>{isPlayingAuto ? 'Pause auto-play' : 'Auto-play replay'}</span>
             </button>
+
+            {review && !reviewing && reviewStopPlies.length > 0 && (
+              <button
+                type="button"
+                role="switch"
+                aria-checked={guidedKeyMoments}
+                onClick={() => {
+                  setSmartNextTargetPly(null);
+                  setGuidedKeyMoments((v) => !v);
+                }}
+                className="flex min-h-[52px] w-full items-center justify-between gap-3 rounded-[12px] px-3 text-left text-[14.5px] font-bold text-ink active:bg-white/[0.06]"
+              >
+                <span className="flex items-center gap-3.5">
+                  <Crosshair
+                    size={20}
+                    className={`shrink-0 ${guidedKeyMoments ? 'text-[#7fbf45]' : 'text-ink-muted'}`}
+                    aria-hidden="true"
+                  />
+                  <span>Auto-stop at key moves</span>
+                </span>
+                <span
+                  className={`rounded-full px-2.5 py-0.5 font-mono text-[11px] font-bold uppercase ${
+                    guidedKeyMoments ? 'bg-[#2a3324] text-[#a9d874]' : 'bg-white/[0.07] text-ink-dim'
+                  }`}
+                >
+                  {guidedKeyMoments ? 'On' : 'Off'}
+                </span>
+              </button>
+            )}
 
             <button
               type="button"

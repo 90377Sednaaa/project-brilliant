@@ -172,3 +172,33 @@ export function getKeyMoments(review: GameReviewSummary): AnalyzedMove[] {
 export function isRetryableClassification(c: AnalyzedMove['classification']): boolean {
   return c === 'inaccuracy' || c === 'mistake' || c === 'miss' || c === 'blunder';
 }
+
+export function formatClassificationHeadline(
+  san: string,
+  classification: MoveClassification
+): string {
+  switch (classification) {
+    case 'brilliant':
+      return `${san} is brilliant`;
+    case 'great':
+      return `${san} is a great move`;
+    case 'best':
+      return `${san} is the best move`;
+    case 'excellent':
+      return `${san} is excellent`;
+    case 'good':
+      return `${san} is good`;
+    case 'book':
+      return `${san} is a book move`;
+    case 'inaccuracy':
+      return `${san} is an inaccuracy`;
+    case 'mistake':
+      return `${san} is a mistake`;
+    case 'miss':
+      return `${san} is a miss`;
+    case 'blunder':
+      return `${san} is a blunder`;
+    default:
+      return `${san} was played`;
+  }
+}

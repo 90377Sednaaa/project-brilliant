@@ -4,6 +4,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   CLASSIFICATION_META,
   type AnalyzedMove,
+  type Color,
   type EngineLine,
   type GameReviewSummary,
   type ImportedGame,
@@ -11,6 +12,7 @@ import {
   type ParsedMove,
 } from '@project-brilliant/chess-core';
 import { GitBranch, Loader2, MoreHorizontal } from 'lucide-react';
+import { formatClassificationHeadline, isRetryableClassification } from '@/lib/review-insights';
 import { ClassificationBadge } from './ClassificationBadge';
 import { CoachAvatar, type CoachGender } from './CoachAvatar';
 import { CoachSpeechBubble } from './CoachSpeechBubble';
@@ -43,6 +45,16 @@ export interface MobileReviewPlayerProps {
   retrySolvedSan?: string;
   retrySolvedIsBest?: boolean;
   inVariation?: boolean;
+  variationMove?: {
+    san: string;
+    color: Color;
+    moveNumber: number;
+    classification?: MoveClassification;
+    isDubiousBook?: boolean;
+    bestMoveSan?: string;
+    bestLineSan?: string[];
+  };
+  variationEvaluating?: boolean;
   variationMovesSan?: string[];
   variationLine?: EngineLine;
   onExitVariation?: () => void;
@@ -65,6 +77,8 @@ export interface MobileReviewPlayerProps {
   onFirst: () => void;
   onPrev: () => void;
   onNext: () => void;
+  onSmartNext?: () => void;
+  isSmartNextPlaying?: boolean;
   onLast: () => void;
   onSelectPly: (ply: number) => void;
   onExplain: () => void;
@@ -77,33 +91,6 @@ export interface MobileReviewPlayerProps {
   onOpenMore?: () => void;
   onStartReview: () => void;
   onCancelReview: () => void;
-}
-
-function formatMoveHeadline(san: string, classification: MoveClassification): string {
-  switch (classification) {
-    case 'brilliant':
-      return `${san} is brilliant`;
-    case 'great':
-      return `${san} is a great move`;
-    case 'best':
-      return `${san} is the best move`;
-    case 'excellent':
-      return `${san} is excellent`;
-    case 'good':
-      return `${san} is good`;
-    case 'book':
-      return `${san} is a book move`;
-    case 'inaccuracy':
-      return `${san} is an inaccuracy`;
-    case 'mistake':
-      return `${san} is a mistake`;
-    case 'miss':
-      return `${san} is a miss`;
-    case 'blunder':
-      return `${san} is a blunder`;
-    default:
-      return `${san} was played`;
-  }
 }
 
 /** Inline currentColor Lightbulb icon for Explain dock button. */
@@ -169,6 +156,8 @@ export function MobileReviewPlayer({
   retrySolvedSan,
   retrySolvedIsBest = true,
   inVariation = false,
+  variationMove,
+  variationEvaluating = false,
   variationMovesSan,
   variationLine,
   onExitVariation,
@@ -188,6 +177,8 @@ export function MobileReviewPlayer({
   onFirst,
   onPrev,
   onNext,
+  onSmartNext,
+  isSmartNextPlaying = false,
   onLast,
   onSelectPly,
   onExplain,
@@ -446,27 +437,56 @@ export function MobileReviewPlayer({
   } else if (inVariation) {
     const branchMoves = variationMovesSan ?? [];
     const replyLine = variationLine?.pvSan ?? [];
+    const varClass = variationMove?.classification;
+    const showBetterMove = Boolean(
+      varClass &&
+        isRetryableClassification(varClass) &&
+        variationMove?.bestMoveSan &&
+        variationMove.bestMoveSan !== variationMove.san
+    );
+    const headline =
+      variationMove && varClass
+        ? formatClassificationHeadline(variationMove.san, varClass)
+        : variationMove && variationEvaluating
+          ? `Evaluating ${variationMove.san}…`
+          : 'Exploring What-If';
     bubbleBody = (
       <div className="min-w-0">
         <div className="flex items-center justify-between gap-1.5">
           <div className="flex min-w-0 items-center gap-1.5">
-            <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#dff3f1] text-[#0f5f5a]">
-              <GitBranch size={11} />
-            </span>
+            {varClass ? (
+              <ClassificationBadge classification={varClass} size="xs" animate />
+            ) : variationEvaluating ? (
+              <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#dff3f1] text-[#0f5f5a]">
+                <Loader2 size={11} className="animate-spin" />
+              </span>
+            ) : (
+              <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#dff3f1] text-[#0f5f5a]">
+                <GitBranch size={11} />
+              </span>
+            )}
             <span className="truncate text-[12.5px] font-extrabold text-[#1f1e1c]">
-              Exploring What-If
+              {headline}
             </span>
           </div>
           <div className="flex shrink-0 items-center gap-1">
+            <span className="shrink-0 rounded-[4px] bg-[#dff3f1] px-1 py-[2px] font-mono text-[9.5px] font-extrabold uppercase tracking-[0.04em] text-[#0f5f5a]">
+              What-If
+            </span>
             {evalChip}
           </div>
         </div>
-        {branchMoves.length > 0 && (
+        {showBetterMove && variationMove?.bestMoveSan ? (
+          <p className="mt-0.5 truncate text-[11px] font-semibold text-[#3a3833]">
+            Best was <span className="font-mono font-bold text-[#1f1e1c]">{variationMove.bestMoveSan}</span>
+            {replyLine.length > 0 ? ` · Reply ${replyLine.slice(0, 3).join(' ')}` : ''}
+          </p>
+        ) : branchMoves.length > 0 ? (
           <p className="mt-0.5 truncate font-mono text-[11px] font-semibold text-[#3a3833]">
             {branchMoves.join(' ')}
           </p>
-        )}
-        {replyLine.length > 0 && (
+        ) : null}
+        {!showBetterMove && replyLine.length > 0 && (
           <p className="mt-0.5 truncate font-mono text-[11px] font-semibold text-[#4c4842]">
             Best · {replyLine.slice(0, 4).join(' ')}
           </p>
@@ -494,7 +514,7 @@ export function MobileReviewPlayer({
           <div className="flex min-w-0 items-center gap-1.5">
             <ClassificationBadge classification={currentAnalyzed.classification} size="xs" />
             <span className="truncate text-[12.5px] font-extrabold text-[#1f1e1c]">
-              {formatMoveHeadline(currentMove.san, currentAnalyzed.classification)}
+              {formatClassificationHeadline(currentMove.san, currentAnalyzed.classification)}
             </span>
           </div>
           <div className="flex shrink-0 items-center gap-1">
@@ -565,7 +585,7 @@ export function MobileReviewPlayer({
     primaryOnClick = () => setSkillsOpen(true);
   } else {
     primaryLabel = 'Next';
-    primaryOnClick = onNext;
+    primaryOnClick = onSmartNext ?? onNext;
   }
 
   const primaryCtaClasses =
@@ -895,7 +915,9 @@ export function MobileReviewPlayer({
               {(primaryLabel === 'Next' || primaryLabel === 'Resume') && (
                 inVariation || retryState === 'active' || retryState === 'wrong'
                   ? <RematchIcon size={17} />
-                  : <NextIcon size={17} />
+                  : isSmartNextPlaying
+                    ? <span className="inline-flex animate-pulse"><NextIcon size={17} /></span>
+                    : <NextIcon size={17} />
               )}
             </>
           )}

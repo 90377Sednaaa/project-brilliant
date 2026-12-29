@@ -15,7 +15,7 @@ import {
   winProbForColor,
 } from './engine.js';
 import { getBookPliesByFens, matchOpeningByFens } from './openings.js';
-import { uciLineToSan } from './pgn.js';
+import { computeMaterialFromFen, uciLineToSan } from './pgn.js';
 import { CLASSIFICATION_ORDER } from './themes.js';
 import type {
   AnalyzedMove,
@@ -1391,4 +1391,173 @@ export function buildGameReview(
 
   summary.gameNarrative = buildGameNarrative(summary, game);
   return summary;
+}
+
+/**
+ * Move classifications that trigger an automatic stop during Chess.com-style
+ * Game Review "Next" auto-play.
+ */
+export const REVIEW_STOP_CLASSIFICATIONS: ReadonlySet<MoveClassification> = new Set([
+  'brilliant',
+  'great',
+  'inaccuracy',
+  'mistake',
+  'miss',
+  'blunder',
+]);
+
+/**
+ * Returns the sorted plies where Chess.com-style Game Review "Next" auto-play
+ * should stop: either side's mistakes/blunders/misses/inaccuracies/great/brilliant
+ * moves, dubious book moves, key moments, the last opening book move, and the final move.
+ */
+export function getReviewStopPlies(review: GameReviewSummary): number[] {
+  if (review.moves.length === 0) return [];
+
+  let lastBookPly = 0;
+  const stops = new Set<number>();
+
+  for (const m of review.moves) {
+    if (m.classification === 'book') {
+      lastBookPly = Math.max(lastBookPly, m.ply);
+    }
+    if (
+      REVIEW_STOP_CLASSIFICATIONS.has(m.classification) ||
+      m.isKeyMoment ||
+      m.isDubiousBook
+    ) {
+      stops.add(m.ply);
+    }
+  }
+
+  if (lastBookPly > 0) {
+    stops.add(lastBookPly);
+  }
+
+  const finalMove = review.moves[review.moves.length - 1];
+  if (finalMove) {
+    stops.add(finalMove.ply);
+  }
+
+  return Array.from(stops).sort((a, b) => a - b);
+}
+
+/** Returns the next Chess.com-style review stop strictly after `currentPly`, or `null`. */
+export function getNextReviewStopPly(review: GameReviewSummary, currentPly: number): number | null {
+  const stops = getReviewStopPlies(review);
+  for (const ply of stops) {
+    if (ply > currentPly) return ply;
+  }
+  return null;
+}
+
+/** Returns the previous Chess.com-style review stop strictly before `currentPly`, or `null`. */
+export function getPrevReviewStopPly(review: GameReviewSummary, currentPly: number): number | null {
+  const stops = getReviewStopPlies(review);
+  for (let i = stops.length - 1; i >= 0; i--) {
+    const ply = stops[i]!;
+    if (ply < currentPly) return ply;
+  }
+  return null;
+}
+
+export interface ClassifyVariationMoveInput {
+  move: ParsedMove;
+  prevMove?: ParsedMove;
+  /** Optional FEN chain from starting position through `move.fenAfter` to recognize opening book moves. */
+  fenHistory?: string[];
+  evalBefore: EngineEvalResult;
+  evalAfter: EngineEvalResult;
+  prevMoveWasBlunderOrMistake?: boolean;
+  playerRating?: number;
+}
+
+export interface VariationClassificationResult {
+  classification: MoveClassification;
+  isDubiousBook?: boolean;
+  evalBefore: EngineScore;
+  evalAfter: EngineScore;
+  winProbBefore: number;
+  winProbAfter: number;
+  winProbLoss: number;
+  bestMoveUci?: string;
+  bestMoveSan?: string;
+  bestLineSan: string[];
+  secondBestGap?: number;
+  moveAccuracy: number;
+}
+
+/**
+ * Classifies an interactive "What-If" variation move using the same full engine
+ * pipeline as Game Review (`classifyMove`), including book recognition, stalemate/draw
+ * handling, checkmate, mate transitions, SEE sacrifices (`Brilliant`), and MultiPV-2 `Great`.
+ */
+export function classifyVariationMove(
+  input: ClassifyVariationMoveInput
+): VariationClassificationResult {
+  const {
+    move,
+    prevMove,
+    fenHistory,
+    evalBefore,
+    evalAfter,
+    prevMoveWasBlunderOrMistake = false,
+    playerRating,
+  } = input;
+
+  const line1 = evalBefore.lines[0];
+  const afterLine = evalAfter.lines[0];
+
+  let effectiveAfterScore: EngineScore;
+  if (move.isCheckmate) {
+    effectiveAfterScore = { type: 'mate', value: move.color === 'white' ? 1 : -1 };
+  } else if (afterLine?.score) {
+    effectiveAfterScore = afterLine.score;
+  } else if (inspectPositionForReview(move.fenAfter).isDraw) {
+    effectiveAfterScore = { type: 'cp', value: 0 };
+  } else {
+    effectiveAfterScore = line1?.score ?? { type: 'cp', value: 0 };
+  }
+
+  let isBook = false;
+  if (fenHistory && fenHistory.length >= 2) {
+    const bookPlies = getBookPliesByFens(fenHistory);
+    isBook = bookPlies >= fenHistory.length - 1;
+  }
+
+  const prevMaterialDiff =
+    prevMove?.materialDiff ?? computeMaterialFromFen(move.fenBefore)?.materialDiff ?? 0;
+
+  const cls = classifyMove({
+    move,
+    prevMove,
+    evalBefore,
+    evalAfterScore: effectiveAfterScore,
+    evalAfterWdl: move.isCheckmate ? undefined : afterLine?.wdl,
+    prevMaterialDiff,
+    isBook,
+    prevMoveWasBlunderOrMistake,
+    brilliantOptions: {
+      ratingAware: true,
+      playerRating,
+    },
+  });
+
+  const bestLineSan = line1?.pv ? uciLineToSan(move.fenBefore, line1.pv, 6) : [];
+  const bestMoveSan = bestLineSan[0];
+
+  return {
+    classification: cls.classification,
+    isDubiousBook: cls.isDubiousBook,
+    evalBefore: line1?.score ?? { type: 'cp', value: 0 },
+    evalAfter: effectiveAfterScore,
+    winProbBefore: cls.winProbBefore,
+    winProbAfter: cls.winProbAfter,
+    winProbLoss: cls.winProbLoss,
+    bestMoveUci: cls.bestMoveUci,
+    bestMoveSan,
+    bestLineSan,
+    secondBestGap: cls.secondBestGap,
+    moveAccuracy: cls.moveAccuracy,
+  };
 }

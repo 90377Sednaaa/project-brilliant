@@ -7,11 +7,14 @@ import {
   resolveByokCoachModel,
   validateCoachResponseSan,
   type AnalyzedMove,
+  type Color,
   type EngineLine,
   type ImportedGame,
+  type MoveClassification,
   type ParsedMove,
 } from '@project-brilliant/chess-core';
 import { GitBranch, Loader2, RotateCcw, Send, Sparkles, Square, Volume2 } from 'lucide-react';
+import { formatClassificationHeadline, isRetryableClassification } from '@/lib/review-insights';
 import { ClassificationBadge } from './ClassificationBadge';
 import { CoachAvatar, type CoachGender } from './CoachAvatar';
 import { RedoIcon } from './NavIcons';
@@ -33,6 +36,16 @@ interface CoachCardProps {
   retrySolvedSan?: string;
   retrySolvedIsBest?: boolean;
   inVariation?: boolean;
+  variationMove?: {
+    san: string;
+    color: Color;
+    moveNumber: number;
+    classification?: MoveClassification;
+    isDubiousBook?: boolean;
+    bestMoveSan?: string;
+    bestLineSan?: string[];
+  };
+  variationEvaluating?: boolean;
   variationMovesSan?: string[];
   variationLine?: EngineLine;
   variationScoreLabel?: string;
@@ -188,6 +201,8 @@ export const CoachCard = React.memo(function CoachCard({
   retrySolvedSan,
   retrySolvedIsBest = true,
   inVariation = false,
+  variationMove,
+  variationEvaluating = false,
   variationMovesSan,
   variationLine,
   variationScoreLabel,
@@ -363,6 +378,21 @@ export const CoachCard = React.memo(function CoachCard({
   if (inVariation) {
     const branchMoves = variationMovesSan ?? [];
     const replyLine = variationLine?.pvSan ?? [];
+    const varClass = variationMove?.classification;
+    const varMeta = varClass ? CLASSIFICATION_META[varClass] : null;
+    const showBetterMove = Boolean(
+      varClass &&
+        isRetryableClassification(varClass) &&
+        variationMove?.bestMoveSan &&
+        variationMove.bestMoveSan !== variationMove.san
+    );
+    const headline =
+      variationMove && varClass
+        ? formatClassificationHeadline(variationMove.san, varClass)
+        : variationMove && variationEvaluating
+          ? `Evaluating ${variationMove.san}…`
+          : 'Exploring What-If';
+
     return (
       <div className="pb-fade-slide-in flex items-start gap-3">
         <CoachAvatar gender={coachGender} size={76} className="shrink-0 pt-0.5" />
@@ -372,15 +402,41 @@ export const CoachCard = React.memo(function CoachCard({
             className="absolute -left-[6px] top-7 h-3.5 w-3.5 rotate-45 rounded-[2px] border-b border-l border-[#d5cfc4] bg-[#e7e3da]"
           />
           <div className="relative mb-1 flex min-w-0 flex-wrap items-center gap-1.5">
-            <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#dff3f1] text-[#0f5f5a]">
-              <GitBranch size={12} />
-            </span>
+            {varClass && varMeta ? (
+              <>
+                <ClassificationBadge classification={varClass} size="xs" animate />
+                <span
+                  className="shrink-0 rounded-[4px] px-1.5 py-[1px] font-mono text-[11px] font-extrabold uppercase tracking-[0.06em]"
+                  style={{ backgroundColor: varMeta.color, color: chipInk(varMeta.color) }}
+                >
+                  {varMeta.label}
+                </span>
+              </>
+            ) : variationEvaluating ? (
+              <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#dff3f1] text-[#0f5f5a]">
+                <Loader2 size={12} className="animate-spin" />
+              </span>
+            ) : (
+              <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#dff3f1] text-[#0f5f5a]">
+                <GitBranch size={12} />
+              </span>
+            )}
+            {variationMove && (
+              <span className="shrink-0 font-mono text-[11.5px] font-bold tabular-nums text-[#262421]">
+                {variationMove.moveNumber}.{variationMove.color === 'black' ? '..' : ''} {variationMove.san}
+              </span>
+            )}
             <span
-              className="shrink-0 rounded-[4px] px-1.5 py-[1px] font-mono text-[11px] font-extrabold uppercase tracking-[0.06em]"
+              className="shrink-0 rounded-[4px] px-1.5 py-[1px] font-mono text-[10.5px] font-extrabold uppercase tracking-[0.06em]"
               style={{ backgroundColor: '#1baca6', color: chipInk('#1baca6') }}
             >
               What-If
             </span>
+            {variationMove?.isDubiousBook && (
+              <span className="pb-chip-pop shrink-0 rounded-[4px] bg-[#fef3c7] px-1.5 py-[1px] text-[10.5px] font-bold uppercase tracking-[0.05em] text-[#92400e]">
+                Dubious
+              </span>
+            )}
             {variationScoreLabel && (
               <span className="shrink-0 rounded-[4px] bg-[#efede8] px-1.5 py-[1px] font-mono text-[11px] font-extrabold tabular-nums text-[#262421]">
                 {variationScoreLabel}
@@ -388,11 +444,16 @@ export const CoachCard = React.memo(function CoachCard({
             )}
           </div>
           <h3 className="relative text-[14.5px] font-extrabold leading-snug tracking-[-0.015em] text-[#1c1b19]">
-            Exploring What-If
+            {headline}
           </h3>
+          {showBetterMove && variationMove?.bestMoveSan && (
+            <p className="relative mt-0.5 text-[12.5px] font-semibold text-[#4a463f]">
+              Best was <span className="font-mono font-bold text-[#1c1b19]">{variationMove.bestMoveSan}</span>
+            </p>
+          )}
           {branchMoves.length > 0 && (
-            <p className="relative mt-0.5 truncate font-mono text-[12px] font-semibold text-[#4a463f]">
-              {branchMoves.join(' ')}
+            <p className="relative mt-0.5 truncate font-mono text-[11.5px] font-semibold text-[#5a554c]">
+              Line · {branchMoves.join(' ')}
             </p>
           )}
           {replyLine.length > 0 && (

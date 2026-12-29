@@ -58,6 +58,11 @@ import {
   wdlToWinProbability,
   parseTimeControl,
   applyMoveToFen,
+  buildParsedMoveFromFen,
+  classifyVariationMove,
+  getReviewStopPlies,
+  getNextReviewStopPly,
+  getPrevReviewStopPly,
   PUZZLE_CATALOG,
   LESSON_CATALOG,
   LESSON_TRACKS,
@@ -1550,3 +1555,312 @@ function makeCoachRequest(): AiCoachRequest {
     question: 'Q'.repeat(400),
   } as unknown as AiCoachRequest;
 }
+
+describe('Game Review auto-play stop plies', () => {
+  const makeReview = (
+    specs: Array<{
+      ply: number;
+      color?: 'white' | 'black';
+      classification:
+        | 'brilliant'
+        | 'great'
+        | 'best'
+        | 'excellent'
+        | 'good'
+        | 'book'
+        | 'inaccuracy'
+        | 'mistake'
+        | 'miss'
+        | 'blunder';
+      isKeyMoment?: boolean;
+      isDubiousBook?: boolean;
+    }>
+  ) =>
+    ({
+      gameId: 'test-stops',
+      depthPreset: 'balanced',
+      targetDepth: 18,
+      engineLabel: 'Stockfish',
+      reviewedAt: '2026-12-29T00:00:00.000Z',
+      opening: null,
+      whiteAccuracy: 80,
+      blackAccuracy: 80,
+      whiteCounts: {
+        brilliant: 0,
+        great: 0,
+        best: 0,
+        excellent: 0,
+        good: 0,
+        book: 0,
+        inaccuracy: 0,
+        mistake: 0,
+        miss: 0,
+        blunder: 0,
+      },
+      blackCounts: {
+        brilliant: 0,
+        great: 0,
+        best: 0,
+        excellent: 0,
+        good: 0,
+        book: 0,
+        inaccuracy: 0,
+        mistake: 0,
+        miss: 0,
+        blunder: 0,
+      },
+      keyMomentPlies: specs.filter((s) => s.isKeyMoment).map((s) => s.ply),
+      evalSeries: [],
+      moves: specs.map((s) => ({
+        ply: s.ply,
+        moveNumber: Math.ceil(s.ply / 2),
+        color: s.color ?? (s.ply % 2 === 1 ? 'white' : 'black'),
+        san: 'Nf3',
+        uci: 'g1f3',
+        from: 'g1',
+        to: 'f3',
+        classification: s.classification,
+        isDubiousBook: s.isDubiousBook,
+        evalBefore: { type: 'cp', value: 0 },
+        evalAfter: { type: 'cp', value: 0 },
+        winProbBefore: 50,
+        winProbAfter: 50,
+        winProbLoss: 0,
+        bestLineSan: [],
+        moveAccuracy: 90,
+        isKeyMoment: Boolean(s.isKeyMoment),
+        coach: { headline: '', explanation: '', bestLineSan: [], spokenText: '' },
+      })),
+    }) as ReturnType<typeof buildGameReview>;
+
+  it('returns empty stops for an empty review', () => {
+    const rev = makeReview([]);
+    expect(getReviewStopPlies(rev)).toEqual([]);
+    expect(getNextReviewStopPly(rev, 0)).toBeNull();
+    expect(getPrevReviewStopPly(rev, 0)).toBeNull();
+  });
+
+  it('stops on both players notable moves, last book move, dubious book, key moments, and final move', () => {
+    const rev = makeReview([
+      { ply: 1, classification: 'book' },
+      { ply: 2, classification: 'book' },
+      { ply: 3, classification: 'book', isDubiousBook: true },
+      { ply: 4, classification: 'book' }, // last book move
+      { ply: 5, classification: 'best' },
+      { ply: 6, classification: 'excellent' },
+      { ply: 7, classification: 'good' },
+      { ply: 8, classification: 'inaccuracy' },
+      { ply: 9, classification: 'good' },
+      { ply: 10, classification: 'mistake' },
+      { ply: 11, classification: 'miss' },
+      { ply: 12, classification: 'best', isKeyMoment: true },
+      { ply: 13, classification: 'great' },
+      { ply: 14, classification: 'brilliant' },
+      { ply: 15, classification: 'blunder' },
+      { ply: 16, classification: 'good' }, // final move
+    ]);
+
+    expect(getReviewStopPlies(rev)).toEqual([3, 4, 8, 10, 11, 12, 13, 14, 15, 16]);
+    expect(getNextReviewStopPly(rev, 0)).toBe(3);
+    expect(getNextReviewStopPly(rev, 4)).toBe(8);
+    expect(getNextReviewStopPly(rev, 15)).toBe(16);
+    expect(getNextReviewStopPly(rev, 16)).toBeNull();
+    expect(getPrevReviewStopPly(rev, 16)).toBe(15);
+    expect(getPrevReviewStopPly(rev, 8)).toBe(4);
+    expect(getPrevReviewStopPly(rev, 3)).toBeNull();
+  });
+
+  it('does not cap review stops at MAX_KEY_MOMENTS when a game has many errors', () => {
+    const specs = Array.from({ length: 12 }, (_, i) => ({
+      ply: i + 1,
+      classification: (i % 2 === 0 ? 'mistake' : 'blunder') as 'mistake' | 'blunder',
+    }));
+    const rev = makeReview(specs);
+    expect(getReviewStopPlies(rev)).toHaveLength(12);
+  });
+});
+
+describe('What-If move builder & full move classification', () => {
+  it('normalizes king-to-rook castling, captures, en passant, promotions, and checkmate in buildParsedMoveFromFen', () => {
+    // Castling via king-to-rook (Chessground rookCastle: true) normalizes destination to g1
+    const castleFen = 'r3k2r/pppppppp/8/8/8/8/PPPPPPPP/R3K2R w KQkq - 0 5';
+    const castle = buildParsedMoveFromFen(castleFen, 'e1', 'h1', undefined, 9);
+    expect(castle).not.toBeNull();
+    expect(castle?.isCastle).toBe(true);
+    expect(castle?.from).toBe('e1');
+    expect(castle?.to).toBe('g1');
+    expect(castle?.uci).toBe('e1g1');
+    expect(castle?.san).toBe('O-O');
+    expect(castle?.moveNumber).toBe(5);
+
+    // En passant capture sets capturedPiece = 'pawn'
+    const epFen = 'rnbqkbnr/ppp1p1pp/8/3pPp2/8/8/PPPP1PPP/RNBQKBNR w KQkq f6 0 3';
+    const ep = buildParsedMoveFromFen(epFen, 'e5', 'f6', undefined, 5);
+    expect(ep?.isCapture).toBe(true);
+    expect(ep?.capturedPiece).toBe('pawn');
+    expect(ep?.san).toBe('exf6');
+
+    // Promotion carries promotion piece in uci
+    const promoFen = '8/4P2k/8/8/8/8/8/4K3 w - - 0 40';
+    const promo = buildParsedMoveFromFen(promoFen, 'e7', 'e8', 'n', 79);
+    expect(promo?.isPromotion).toBe(true);
+    expect(promo?.promotion).toBe('n');
+    expect(promo?.uci).toBe('e7e8n');
+    expect(promo?.san).toBe('e8=N');
+
+    // Illegal move returns null
+    expect(buildParsedMoveFromFen(castleFen, 'e1', 'e4', undefined, 9)).toBeNull();
+  });
+
+  it('classifies What-If blunder, underpromotion, best, book, checkmate, stalemate, great, and miss accurately', () => {
+    // 1. Blunder: White drops queen advantage from +100 to -800
+    const startFen = 'rnbqkbnr/pppp1ppp/8/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq - 1 2';
+    const blunderMove = buildParsedMoveFromFen(startFen, 'd8', 'h4', undefined, 4)!;
+    const blunderRes = classifyVariationMove({
+      move: blunderMove,
+      evalBefore: {
+        fen: startFen,
+        depth: 14,
+        lines: [
+          { multipv: 1, depth: 14, score: { type: 'cp', value: 30 }, pv: ['b8c6', 'f1b5'] },
+          { multipv: 2, depth: 14, score: { type: 'cp', value: 45 }, pv: ['g8f6', 'f3e5'] },
+        ],
+      },
+      evalAfter: {
+        fen: blunderMove.fenAfter,
+        depth: 14,
+        lines: [{ multipv: 1, depth: 14, score: { type: 'cp', value: 780 }, pv: ['f3h4'] }],
+      },
+    });
+    expect(blunderRes.classification).toBe('blunder');
+    expect(blunderRes.bestMoveSan).toBe('Nc6');
+
+    // 2. Underpromotion (e7e8n) when e7e8q is best is NOT falsely marked 'best'
+    const promoFen = '8/4P2k/8/8/8/8/8/4K3 w - - 0 40';
+    const underPromo = buildParsedMoveFromFen(promoFen, 'e7', 'e8', 'n', 79)!;
+    const underPromoRes = classifyVariationMove({
+      move: underPromo,
+      evalBefore: {
+        fen: promoFen,
+        depth: 14,
+        lines: [
+          { multipv: 1, depth: 14, score: { type: 'cp', value: 900 }, pv: ['e7e8q'] },
+          { multipv: 2, depth: 14, score: { type: 'cp', value: 0 }, pv: ['e7e8n'] },
+        ],
+      },
+      evalAfter: {
+        fen: underPromo.fenAfter,
+        depth: 14,
+        lines: [{ multipv: 1, depth: 14, score: { type: 'cp', value: 0 }, pv: ['h7g6'] }],
+      },
+    });
+    expect(underPromoRes.classification).toBe('blunder');
+
+    // 3. Opening book What-If move (1. e4 c6 2. d4)
+    const initFen = getStartingFen();
+    const m1 = buildParsedMoveFromFen(initFen, 'e2', 'e4', undefined, 1)!;
+    const m2 = buildParsedMoveFromFen(m1.fenAfter, 'c7', 'c6', undefined, 2)!;
+    const m3 = buildParsedMoveFromFen(m2.fenAfter, 'd2', 'd4', undefined, 3)!;
+    const bookRes = classifyVariationMove({
+      move: m3,
+      prevMove: m2,
+      fenHistory: [initFen, m1.fenAfter, m2.fenAfter, m3.fenAfter],
+      evalBefore: {
+        fen: m2.fenAfter,
+        depth: 14,
+        lines: [
+          { multipv: 1, depth: 14, score: { type: 'cp', value: 30 }, pv: ['d2d4', 'd7d5'] },
+          { multipv: 2, depth: 14, score: { type: 'cp', value: 20 }, pv: ['b1c3', 'd7d5'] },
+        ],
+      },
+      evalAfter: {
+        fen: m3.fenAfter,
+        depth: 14,
+        lines: [{ multipv: 1, depth: 14, score: { type: 'cp', value: 30 }, pv: ['d7d5'] }],
+      },
+    });
+    expect(bookRes.classification).toBe('book');
+
+    // 4. Stalemate blunder with empty engine lines is scored as 0 cp -> blunder
+    // Ka8, Kc7, Qb5: Qb6?? is stalemate (a7, b7, b8 covered), while Qb7# is mate in 1.
+    const realStaleFen = 'k7/2K5/8/1Q6/8/8/8/8 w - - 0 60';
+    const realStaleMove = buildParsedMoveFromFen(realStaleFen, 'b5', 'b6', undefined, 119)!;
+    expect(inspectPositionForReview(realStaleMove.fenAfter).isDraw).toBe(true);
+    const staleRes = classifyVariationMove({
+      move: realStaleMove,
+      evalBefore: {
+        fen: realStaleFen,
+        depth: 14,
+        lines: [{ multipv: 1, depth: 14, score: { type: 'mate', value: 1 }, pv: ['b5b7'] }],
+      },
+      evalAfter: {
+        fen: realStaleMove.fenAfter,
+        depth: 14,
+        lines: [],
+      },
+    });
+    expect(staleRes.classification).toBe('blunder');
+    expect(staleRes.evalAfter).toEqual({ type: 'cp', value: 0 });
+
+    // 5. Checkmate in What-If -> best with winning mate score
+    const mateMove = buildParsedMoveFromFen(realStaleFen, 'b5', 'b7', undefined, 119)!;
+    expect(mateMove.isCheckmate).toBe(true);
+    const mateRes = classifyVariationMove({
+      move: mateMove,
+      evalBefore: {
+        fen: realStaleFen,
+        depth: 14,
+        lines: [{ multipv: 1, depth: 14, score: { type: 'mate', value: 1 }, pv: ['b5b7'] }],
+      },
+      evalAfter: {
+        fen: mateMove.fenAfter,
+        depth: 14,
+        lines: [],
+      },
+    });
+    expect(mateRes.classification).toBe('best');
+    expect(mateRes.evalAfter).toEqual({ type: 'mate', value: 1 });
+
+    // 6. Great (!) only-move find when MultiPV-2 has large secondBestGap
+    const greatFen = 'r1bqkb1r/pppp1ppp/2n2n2/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4';
+    const greatMove = buildParsedMoveFromFen(greatFen, 'f3', 'g5', undefined, 7)!;
+    const greatRes = classifyVariationMove({
+      move: greatMove,
+      evalBefore: {
+        fen: greatFen,
+        depth: 14,
+        lines: [
+          { multipv: 1, depth: 14, score: { type: 'cp', value: 250 }, pv: ['f3g5', 'd7d5'] },
+          { multipv: 2, depth: 14, score: { type: 'cp', value: -150 }, pv: ['d2d3', 'f8c5'] },
+        ],
+      },
+      evalAfter: {
+        fen: greatMove.fenAfter,
+        depth: 14,
+        lines: [{ multipv: 1, depth: 14, score: { type: 'cp', value: 250 }, pv: ['d7d5'] }],
+      },
+    });
+    expect(greatRes.classification).toBe('great');
+
+    // 7. Miss (x) when opponent blundered on previous move and mover fails to punish
+    const missMove = buildParsedMoveFromFen(greatFen, 'd2', 'd3', undefined, 7)!;
+    const missRes = classifyVariationMove({
+      move: missMove,
+      prevMoveWasBlunderOrMistake: true,
+      evalBefore: {
+        fen: greatFen,
+        depth: 14,
+        lines: [
+          { multipv: 1, depth: 14, score: { type: 'cp', value: 350 }, pv: ['f3g5', 'd7d5'] },
+          { multipv: 2, depth: 14, score: { type: 'cp', value: 10 }, pv: ['d2d3', 'f8c5'] },
+        ],
+      },
+      evalAfter: {
+        fen: missMove.fenAfter,
+        depth: 14,
+        lines: [{ multipv: 1, depth: 14, score: { type: 'cp', value: 10 }, pv: ['f8c5'] }],
+      },
+    });
+    expect(missRes.classification).toBe('miss');
+  });
+});
