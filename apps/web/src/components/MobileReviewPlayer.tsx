@@ -3,6 +3,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   CLASSIFICATION_META,
+  formatRetryPieceHint,
+  formatSanReadable,
   type AnalyzedMove,
   type Color,
   type EngineLine,
@@ -401,7 +403,7 @@ export function MobileReviewPlayer({
     ) : retryState === 'wrong' ? (
       <div className="mt-0.5 truncate rounded-[5px] bg-[#fae3e2] px-1.5 py-0.5 text-[11px] font-semibold leading-tight text-[#8f1d1d]">
         Not the top move — try again
-        {currentAnalyzed?.bestMoveSan ? ` (hint: ${currentAnalyzed.bestMoveSan[0]}…)` : ''}.
+        {currentAnalyzed?.bestMoveSan ? ` (hint: ${formatRetryPieceHint(currentAnalyzed.bestMoveSan)})` : ''}.
       </div>
     ) : retryChecking ? (
       <div className="mt-0.5 truncate rounded-[5px] bg-[#efede8] px-1.5 py-0.5 text-[11px] font-semibold leading-tight text-[#3a3833]">
@@ -410,8 +412,8 @@ export function MobileReviewPlayer({
     ) : retryState === 'success' ? (
       <div className="mt-0.5 truncate rounded-[5px] bg-[#e6f3d8] px-1.5 py-0.5 text-[11px] font-semibold leading-tight text-[#365314]">
         {retrySolvedIsBest === false
-          ? `Good move! ${retrySolvedSan ?? currentAnalyzed?.bestMoveSan} is just as strong.`
-          : `Nice find! ${retrySolvedSan ?? currentAnalyzed?.bestMoveSan} keeps you on track.`}
+          ? `Good move! ${formatSanReadable(retrySolvedSan ?? currentAnalyzed?.bestMoveSan ?? '') || (retrySolvedSan ?? currentAnalyzed?.bestMoveSan)} is just as strong.`
+          : `Nice find! ${formatSanReadable(retrySolvedSan ?? currentAnalyzed?.bestMoveSan ?? '') || (retrySolvedSan ?? currentAnalyzed?.bestMoveSan)} keeps you on track.`}
       </div>
     ) : null;
 
@@ -452,7 +454,7 @@ export function MobileReviewPlayer({
       variationMove && varClass
         ? formatClassificationHeadline(variationMove.san, varClass)
         : variationMove && variationEvaluating
-          ? `Evaluating ${variationMove.san}…`
+          ? `Evaluating ${formatSanReadable(variationMove.san) || variationMove.san}…`
           : 'Exploring What-If';
     bubbleBody = (
       <div className="min-w-0">
@@ -482,7 +484,7 @@ export function MobileReviewPlayer({
         </div>
         {showBetterMove && variationMove?.bestMoveSan ? (
           <p className="mt-0.5 truncate text-[11px] font-semibold text-[#3a3833]">
-            Best was <span className="font-mono font-bold text-[#1f1e1c]">{variationMove.bestMoveSan}</span>
+            Best was <span className="font-bold text-[#1f1e1c]">{formatSanReadable(variationMove.bestMoveSan) || variationMove.bestMoveSan}</span>
             {replyLine.length > 0 ? ` · Reply ${replyLine.slice(0, 3).join(' ')}` : ''}
           </p>
         ) : branchMoves.length > 0 ? (

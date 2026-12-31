@@ -4,6 +4,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   CLASSIFICATION_META,
   createByokCoachProvider,
+  formatRetryPieceHint,
+  formatSanReadable,
   resolveByokCoachModel,
   validateCoachResponseSan,
   type AnalyzedMove,
@@ -390,7 +392,7 @@ export const CoachCard = React.memo(function CoachCard({
       variationMove && varClass
         ? formatClassificationHeadline(variationMove.san, varClass)
         : variationMove && variationEvaluating
-          ? `Evaluating ${variationMove.san}…`
+          ? `Evaluating ${formatSanReadable(variationMove.san) || variationMove.san}…`
           : 'Exploring What-If';
 
     return (
@@ -448,7 +450,7 @@ export const CoachCard = React.memo(function CoachCard({
           </h3>
           {showBetterMove && variationMove?.bestMoveSan && (
             <p className="relative mt-0.5 text-[12.5px] font-semibold text-[#4a463f]">
-              Best was <span className="font-mono font-bold text-[#1c1b19]">{variationMove.bestMoveSan}</span>
+              Best was <span className="font-bold text-[#1c1b19]">{formatSanReadable(variationMove.bestMoveSan) || variationMove.bestMoveSan}</span>
             </p>
           )}
           {branchMoves.length > 0 && (
@@ -517,10 +519,12 @@ export const CoachCard = React.memo(function CoachCard({
     analyzed.classification === 'miss' ||
     analyzed.classification === 'blunder';
   const solvedSan = retrySolvedSan ?? analyzed.bestMoveSan ?? '';
+  const solvedName = formatSanReadable(solvedSan) || solvedSan;
+  const bestName = analyzed.bestMoveSan ? formatSanReadable(analyzed.bestMoveSan) || analyzed.bestMoveSan : 'the top choice';
   const solvedLabel =
     retrySolvedIsBest === false
-      ? `Good move! ${solvedSan} is just as strong as ${analyzed.bestMoveSan ?? 'the top choice'}.`
-      : `Nice find! ${solvedSan} keeps you right on track.`;
+      ? `Good move! ${solvedName} is just as strong as ${bestName}.`
+      : `Nice find! ${solvedName} keeps you right on track.`;
 
   return (
     <div key={move.ply} className="pb-fade-slide-in flex items-start gap-3">
@@ -593,7 +597,7 @@ export const CoachCard = React.memo(function CoachCard({
             <span>
               {retryState === 'wrong'
                 ? `Not the engine's top move — try another candidate${
-                    analyzed.bestMoveSan ? ` (hint: look for ${analyzed.bestMoveSan[0]}…)` : ''
+                    analyzed.bestMoveSan ? ` (hint: ${formatRetryPieceHint(analyzed.bestMoveSan)})` : ''
                   }.`
                 : `Play a stronger move for ${move.color} on the board.`}
             </span>

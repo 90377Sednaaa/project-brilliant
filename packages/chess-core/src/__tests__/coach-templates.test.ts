@@ -3,6 +3,9 @@ import {
   SPOKEN_COACH_CATALOG,
   buildCoachFeedback,
   buildParsedMoveFromFen,
+  formatRefutationReadable,
+  formatRetryPieceHint,
+  formatSanReadable,
   parsePgnGame,
   resolveSpokenCoachLine,
 } from '../index.js';
@@ -156,20 +159,20 @@ describe('Predetermined spoken coach catalog & dynamic templates', () => {
     expect(fbB.spokenKey).toBe('mistake:hanging_pawn');
     expect(fbA.spokenText).toBe(fbB.spokenText);
 
-    // Written explanations stay rich and move-specific
+    // Written explanations stay rich, move-specific, and use friendly piece names instead of raw SAN
     expect(fbA.headline).not.toBe(fbB.headline);
+    expect(fbA.headline).toContain('Knight to f3');
     expect(fbA.explanation).toContain('e4');
-    expect(fbA.explanation).toContain('Nc3');
-    expect(fbA.explanation).toContain('Nxe4');
+    expect(fbA.explanation).toContain('Knight to c3');
+    expect(fbA.explanation).toContain('Knight takes e4');
+    expect(fbB.headline).toContain('Pawn to a3');
     expect(fbB.explanation).toContain('d4');
-    expect(fbB.explanation).toContain('dxe5');
-    expect(fbB.explanation).toContain('Nxd4');
+    expect(fbB.explanation).toContain('Pawn takes e5');
+    expect(fbB.explanation).toContain('Knight takes d4');
 
-    // No unfilled placeholders and concise mobile-friendly headlines
+    // No unfilled placeholders
     expect(fbA.headline).not.toMatch(/\{.+\}/);
     expect(fbA.explanation).not.toMatch(/\{.+\}/);
-    expect(fbA.headline.length).toBeLessThanOrEqual(46);
-    expect(fbB.headline.length).toBeLessThanOrEqual(46);
   });
 
   it('does not duplicate bestMoveSan or primaryBest summary in miss explanations', () => {
@@ -180,8 +183,35 @@ describe('Predetermined spoken coach catalog & dynamic templates', () => {
       evalAfter: { type: 'cp', value: 10 },
       bestPvUci: ['e2e4'],
     });
-    const occurrences = fb.explanation.split('Qxe4').length - 1;
+    const occurrences = fb.explanation.split('Queen takes e4').length - 1;
     expect(occurrences).toBe(1);
+    expect(fb.explanation).not.toContain('Qxe4');
     expect(fb.explanation).not.toContain('was stronger here');
+  });
+
+  it('formats SAN moves, refutations, and retry hints with user-friendly piece names', () => {
+    expect(formatSanReadable('Bd7')).toBe('Bishop to d7');
+    expect(formatSanReadable('Kf8')).toBe('King to f8');
+    expect(formatSanReadable('Rfd1')).toBe('Rook to d1');
+    expect(formatSanReadable('Nxf7+')).toBe('Knight takes f7');
+    expect(formatSanReadable('Qxd2#')).toBe('Queen takes d2');
+    expect(formatSanReadable('e4')).toBe('Pawn to e4');
+    expect(formatSanReadable('exd5')).toBe('Pawn takes d5');
+    expect(formatSanReadable('O-O')).toBe('Castling kingside');
+    expect(formatSanReadable('O-O-O')).toBe('Castling queenside');
+    expect(formatSanReadable('e8=Q+')).toBe('Pawn promotes to Queen on e8');
+    expect(formatSanReadable('exd8=Q#')).toBe('Pawn takes d8 and promotes to Queen');
+
+    expect(formatRefutationReadable(['Nxe4'])).toBe('Knight takes e4');
+    expect(formatRefutationReadable(['Qxf7+', 'Kxf7', 'Bc4+'])).toBe(
+      'Queen takes f7, then King takes f7'
+    );
+
+    expect(formatRetryPieceHint('Bd7')).toBe('try moving a bishop');
+    expect(formatRetryPieceHint('Nf3')).toBe('try moving a knight');
+    expect(formatRetryPieceHint('Qxe4')).toBe('try moving your queen');
+    expect(formatRetryPieceHint('Kf8')).toBe('try moving your king');
+    expect(formatRetryPieceHint('O-O')).toBe('try castling');
+    expect(formatRetryPieceHint('e4')).toBe('try moving a pawn');
   });
 });

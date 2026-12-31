@@ -3,7 +3,11 @@ import { parseFen } from 'chessops/fen';
 import { parseSan } from 'chessops/san';
 import { formatScore } from './engine.js';
 import { detectMoveMotifs } from './motifs.js';
-import { renderWrittenCoachFeedback, resolveSpokenCoachLine } from './coach-templates.js';
+import {
+  formatSanReadable,
+  renderWrittenCoachFeedback,
+  resolveSpokenCoachLine,
+} from './coach-templates.js';
 import type {
   AiCoachProvider,
   AiCoachRequest,
@@ -174,7 +178,7 @@ export function buildGameNarrative(review: GameReviewSummary, game: ImportedGame
 
   const firstKey = moves.find((m) => m.ply === keyMomentPlies[0]);
   const keyText = firstKey
-    ? ` The game pivoted on ${firstKey.moveNumber}${firstKey.color === 'white' ? '.' : '...'} ${firstKey.san} (${firstKey.classification}).`
+    ? ` The game pivoted on move ${firstKey.moveNumber} with ${formatSanReadable(firstKey.san) || firstKey.san} (${firstKey.classification}).`
     : ' Both sides kept the balance without a decisive swing.';
 
   if (totalCritical === 0) {
@@ -199,6 +203,7 @@ export const COACH_SYSTEM_PROMPT = [
   'You are a concise, encouraging chess coach reviewing a game.',
   'Ground every claim strictly in the verified facts supplied by the user.',
   'Do NOT invent moves, pieces, squares, or threats not supported by the FENs, PV lines, or verified motifs.',
+  'Name pieces in plain English (for example, "Bishop to d7" or "Knight takes f3") instead of cryptic notation like "Bd7" or "Nxf3".',
   'Explain in 2-3 clear sentences why the played move earned its classification and what idea the player should notice.',
   'When the player asks a follow-up question, answer it directly and briefly using only those verified facts.',
 ].join(' ');

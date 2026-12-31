@@ -1,5 +1,6 @@
 import {
   aggregatePlayerAccuracy,
+  formatSanReadable,
   type AnalyzedMove,
   type Color,
   type GameReviewSummary,
@@ -177,28 +178,29 @@ export function formatClassificationHeadline(
   san: string,
   classification: MoveClassification
 ): string {
+  const moveLabel = formatSanReadable(san) || san;
   switch (classification) {
     case 'brilliant':
-      return `${san} is brilliant`;
+      return `${moveLabel} is brilliant`;
     case 'great':
-      return `${san} is a great move`;
+      return `${moveLabel} is a great move`;
     case 'best':
-      return `${san} is the best move`;
+      return `${moveLabel} is the best move`;
     case 'excellent':
-      return `${san} is excellent`;
+      return `${moveLabel} is excellent`;
     case 'good':
-      return `${san} is good`;
+      return `${moveLabel} is good`;
     case 'book':
-      return `${san} is a book move`;
+      return `${moveLabel} is a book move`;
     case 'inaccuracy':
-      return `${san} is an inaccuracy`;
+      return `${moveLabel} is an inaccuracy`;
     case 'mistake':
-      return `${san} is a mistake`;
+      return `${moveLabel} is a mistake`;
     case 'miss':
-      return `${san} is a miss`;
+      return `${moveLabel} is a miss`;
     case 'blunder':
-      return `${san} is a blunder`;
+      return `${moveLabel} is a blunder`;
     default:
-      return `${san} was played`;
+      return `${moveLabel} was played`;
   }
 }

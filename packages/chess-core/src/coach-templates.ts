@@ -428,6 +428,98 @@ export function resolveSpokenCoachLine(input: ResolveSpokenLineInput): ResolvedS
 }
 
 // ---------------------------------------------------------------------------
+// Human-friendly SAN move formatting (names pieces explicitly for learners)
+// ---------------------------------------------------------------------------
+
+const READABLE_PIECE_NAMES: Record<string, string> = {
+  K: 'King',
+  Q: 'Queen',
+  R: 'Rook',
+  B: 'Bishop',
+  N: 'Knight',
+};
+
+/**
+ * Formats an algebraic SAN move (e.g. `Bd7`, `Kf8`, `Nxf7+`, `Rfd1`, `exd5`, `O-O`, `e8=Q`)
+ * into friendly, piece-named English (`Bishop to d7`, `King to f8`, `Knight takes f7`,
+ * `Rook to d1`, `Pawn takes d5`, `Castling kingside`, `Pawn promotes to Queen on e8`).
+ */
+export function formatSanReadable(san: string): string {
+  const cleaned = san.trim().replace(/[+#!?]+$/g, '');
+  if (!cleaned) return '';
+
+  if (cleaned === 'O-O' || cleaned === '0-0') return 'Castling kingside';
+  if (cleaned === 'O-O-O' || cleaned === '0-0-0') return 'Castling queenside';
+
+  let core = cleaned;
+  let promoPiece: string | undefined;
+  const promoMatch = core.match(/=?([QRBN])$/i);
+  if (promoMatch && promoMatch[1]) {
+    promoPiece = READABLE_PIECE_NAMES[promoMatch[1].toUpperCase()];
+    core = core.slice(0, -promoMatch[0].length);
+  }
+
+  const isCapture = core.includes('x');
+  const firstChar = core[0] ?? '';
+  const pieceName = READABLE_PIECE_NAMES[firstChar];
+
+  // Destination square is always the final 2 chars of the move core (e.g. d7, f8, e4)
+  const destMatch = core.match(/([a-h][1-8])$/);
+  const dest = destMatch?.[1] ?? core.replace(/^.*x/, '');
+
+  if (promoPiece) {
+    if (isCapture) return `Pawn takes ${dest} and promotes to ${promoPiece}`;
+    return `Pawn promotes to ${promoPiece} on ${dest}`;
+  }
+
+  if (pieceName) {
+    return isCapture ? `${pieceName} takes ${dest}` : `${pieceName} to ${dest}`;
+  }
+
+  return isCapture ? `Pawn takes ${dest}` : `Pawn to ${dest}`;
+}
+
+/**
+ * Converts the opening 1–2 moves of a refutation PV into plain English
+ * (e.g. `['Qxf7+', 'Kxf7']` → `'Queen takes f7, then King takes f7'`).
+ */
+export function formatRefutationReadable(lineSan: string[]): string {
+  const moves = lineSan
+    .slice(0, 2)
+    .map((s) => formatSanReadable(s))
+    .filter(Boolean);
+  if (moves.length === 0) return '';
+  if (moves.length === 1) return moves[0]!;
+  return `${moves[0]}, then ${moves[1]}`;
+}
+
+/**
+ * Turns an engine best-move SAN into a friendly retry hint naming the piece type
+ * (e.g. `Bd7` → `'try moving a bishop'`, `O-O` → `'try castling'`).
+ */
+export function formatRetryPieceHint(san: string): string {
+  const cleaned = san.trim().replace(/[+#!?]+$/g, '');
+  if (!cleaned) return 'try another move';
+  if (cleaned === 'O-O' || cleaned === '0-0' || cleaned === 'O-O-O' || cleaned === '0-0-0') {
+    return 'try castling';
+  }
+  switch (cleaned[0]) {
+    case 'K':
+      return 'try moving your king';
+    case 'Q':
+      return 'try moving your queen';
+    case 'R':
+      return 'try moving a rook';
+    case 'B':
+      return 'try moving a bishop';
+    case 'N':
+      return 'try moving a knight';
+    default:
+      return 'try moving a pawn';
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Dynamic Written Template Filler (for CoachCard & MobileReviewPlayer UI)
 // ---------------------------------------------------------------------------
 
@@ -470,7 +562,7 @@ function describeMoveAction(move: ParsedMove): string {
       : `Captures the ${move.capturedPiece} on ${move.to}`;
   }
   if (move.isCheck) return `Gives check on ${move.to}`;
-  return `Plays ${move.san}`;
+  return `Plays ${formatSanReadable(move.san)}`;
 }
 
 function extractMateIn(summary: string | undefined): string {
@@ -597,18 +689,20 @@ export function renderWrittenCoachFeedback(input: RenderWrittenCoachInput): Rend
   const primaryPlayed = motifs.find((m) => m.source === 'played');
   const primary = selectPrimaryMotif(classification, motifs);
 
+  const moveLabel = formatSanReadable(move.san) || move.san;
+  const bestLabel = bestMoveSan ? formatSanReadable(bestMoveSan) || bestMoveSan : undefined;
   const refPreview =
     refutationLineSan && refutationLineSan.length > 0
-      ? refutationLineSan.slice(0, 3).join(' ')
+      ? formatRefutationReadable(refutationLineSan)
       : undefined;
 
   const slots: Record<string, string | undefined> = {
-    san: move.san,
+    san: moveLabel,
     piece: primary?.piece,
     targetPiece: primary?.targetPieces?.[0],
     targetSq: primary?.targetSqs?.[0],
     attackerSq: primary?.attackerSq,
-    bestMove: bestMoveSan,
+    bestMove: bestLabel,
     refPreview,
     eval: evalAfterStr,
     opening: openingName,
@@ -616,8 +710,8 @@ export function renderWrittenCoachFeedback(input: RenderWrittenCoachInput): Rend
   };
 
   const bestHint =
-    bestMoveSan && bestMoveSan !== move.san
-      ? `${bestMoveSan} was stronger here${primaryBest ? ` (${primaryBest.summary})` : ''}.`
+    bestMoveSan && bestMoveSan !== move.san && bestLabel
+      ? `${bestLabel} was stronger here${primaryBest ? ` (${primaryBest.summary})` : ''}.`
       : '';
   const evalPhrase = `Evaluation is now ${evalAfterStr}.`;
 
@@ -628,8 +722,8 @@ export function renderWrittenCoachFeedback(input: RenderWrittenCoachInput): Rend
   switch (classification) {
     case 'book':
       headline = isDubiousBook
-        ? `${move.san} is a dubious book move`
-        : `${move.san} is a book move`;
+        ? `${moveLabel} is a dubious book move`
+        : `${moveLabel} is a book move`;
       if (isDubiousBook) {
         explanation = [
           openingName
@@ -650,7 +744,7 @@ export function renderWrittenCoachFeedback(input: RenderWrittenCoachInput): Rend
       break;
 
     case 'brilliant':
-      headline = buildMotifHeadline(move.san, classification, primaryPlayed, slots) ?? `${move.san} is brilliant!`;
+      headline = buildMotifHeadline(moveLabel, classification, primaryPlayed, slots) ?? `${moveLabel} is brilliant!`;
       explanation = [
         'A bold sacrifice that keeps the initiative intact.',
         primaryPlayed ? `${capitalize(primaryPlayed.summary)}.` : `${describeMoveAction(move)}.`,
@@ -662,7 +756,7 @@ export function renderWrittenCoachFeedback(input: RenderWrittenCoachInput): Rend
       break;
 
     case 'great':
-      headline = buildMotifHeadline(move.san, classification, primaryPlayed, slots) ?? `${move.san} is a great find!`;
+      headline = buildMotifHeadline(moveLabel, classification, primaryPlayed, slots) ?? `${moveLabel} is a great find!`;
       explanation = [
         primaryPlayed
           ? `${capitalize(primaryPlayed.summary)} — the only move that holds or turns the game.`
@@ -676,18 +770,18 @@ export function renderWrittenCoachFeedback(input: RenderWrittenCoachInput): Rend
 
     case 'best':
       if (move.isCheckmate) {
-        headline = `${move.san} is checkmate!`;
-        explanation = `Game over! ${move.san} finishes the game with checkmate.`;
-      } else if (bestMoveSan && bestMoveSan !== move.san) {
-        headline = buildMotifHeadline(move.san, classification, primaryPlayed, slots) ?? `${move.san} is one of the best moves`;
+        headline = `${moveLabel} is checkmate!`;
+        explanation = `Game over! ${moveLabel} finishes the game with checkmate.`;
+      } else if (bestMoveSan && bestMoveSan !== move.san && bestLabel) {
+        headline = buildMotifHeadline(moveLabel, classification, primaryPlayed, slots) ?? `${moveLabel} is one of the best moves`;
         explanation = [
           primaryPlayed
-            ? `${capitalize(primaryPlayed.summary)} — equally strong alongside ${bestMoveSan}.`
-            : `${describeMoveAction(move)} — an equally strong top choice alongside ${bestMoveSan}.`,
+            ? `${capitalize(primaryPlayed.summary)} — equally strong alongside ${bestLabel}.`
+            : `${describeMoveAction(move)} — an equally strong top choice alongside ${bestLabel}.`,
           evalPhrase,
         ].join(' ');
       } else {
-        headline = buildMotifHeadline(move.san, classification, primaryPlayed, slots) ?? `${move.san} is the best move`;
+        headline = buildMotifHeadline(moveLabel, classification, primaryPlayed, slots) ?? `${moveLabel} is the best move`;
         explanation = [
           primaryPlayed
             ? `${capitalize(primaryPlayed.summary)}, matching the engine's top choice.`
@@ -705,7 +799,7 @@ export function renderWrittenCoachFeedback(input: RenderWrittenCoachInput): Rend
       break;
 
     case 'excellent':
-      headline = `${move.san} is excellent`;
+      headline = `${moveLabel} is excellent`;
       explanation = [
         primaryPlayed
           ? `${capitalize(primaryPlayed.summary)}.`
@@ -715,7 +809,7 @@ export function renderWrittenCoachFeedback(input: RenderWrittenCoachInput): Rend
       break;
 
     case 'good':
-      headline = `${move.san} is solid`;
+      headline = `${moveLabel} is solid`;
       explanation = [
         primaryPlayed
           ? `${capitalize(primaryPlayed.summary)}.`
@@ -735,12 +829,12 @@ export function renderWrittenCoachFeedback(input: RenderWrittenCoachInput): Rend
 
     case 'inaccuracy':
       headline =
-        buildMotifHeadline(move.san, classification, primary, slots) ?? `${move.san} is an inaccuracy`;
+        buildMotifHeadline(moveLabel, classification, primary, slots) ?? `${moveLabel} is an inaccuracy`;
       explanation = [
         primaryRef
           ? `${capitalize(primaryRef.summary)}${refPreview ? ` (${refPreview})` : ''}.`
           : primaryBest
-            ? `Passed up ${bestMoveSan ?? 'a sharper option'} (${primaryBest.summary}).`
+            ? `Passed up ${bestLabel ?? 'a sharper option'} (${primaryBest.summary}).`
             : 'Gives up a small slice of your advantage.',
         primaryRef || !primaryBest ? bestHint : '',
         evalPhrase,
@@ -752,12 +846,12 @@ export function renderWrittenCoachFeedback(input: RenderWrittenCoachInput): Rend
 
     case 'mistake':
       headline =
-        buildMotifHeadline(move.san, classification, primary, slots) ?? `${move.san} is a mistake`;
+        buildMotifHeadline(moveLabel, classification, primary, slots) ?? `${moveLabel} is a mistake`;
       explanation = [
         primaryRef
           ? `${capitalize(primaryRef.summary)}${refPreview ? ` (allows ${refPreview})` : ''}.`
           : primaryBest
-            ? `Overlooks ${bestMoveSan ?? 'a strong tactical reply'} (${primaryBest.summary}).`
+            ? `Overlooks ${bestLabel ?? 'a strong tactical reply'} (${primaryBest.summary}).`
             : refPreview
               ? `Allows ${refPreview}.`
               : 'There was a much cleaner continuation.',
@@ -772,12 +866,12 @@ export function renderWrittenCoachFeedback(input: RenderWrittenCoachInput): Rend
 
     case 'miss':
       headline =
-        buildMotifHeadline(move.san, classification, primary, slots) ?? `${move.san} is a miss`;
+        buildMotifHeadline(moveLabel, classification, primary, slots) ?? `${moveLabel} is a miss`;
       explanation = [
         primaryBest
-          ? `Missed ${bestMoveSan ?? 'a tactical chance'}: ${primaryBest.summary}.`
+          ? `Missed ${bestLabel ?? 'a tactical chance'}: ${primaryBest.summary}.`
           : prevWasBlunder
-            ? `Your opponent left a tactical opening, and ${move.san} lets them off the hook.`
+            ? `Your opponent left a tactical opening, and ${moveLabel} lets them off the hook.`
             : 'Misses a sharper tactical chance.',
         primaryBest ? '' : bestHint,
         clockNote,
@@ -790,12 +884,12 @@ export function renderWrittenCoachFeedback(input: RenderWrittenCoachInput): Rend
 
     case 'blunder':
       headline =
-        buildMotifHeadline(move.san, classification, primary, slots) ?? `${move.san} is a blunder`;
+        buildMotifHeadline(moveLabel, classification, primary, slots) ?? `${moveLabel} is a blunder`;
       explanation = [
         primaryRef
           ? `${capitalize(primaryRef.summary)}${refPreview ? ` (refutation: ${refPreview})` : ''}.`
           : primaryBest
-            ? `Misses ${bestMoveSan ?? 'the only saving line'} (${primaryBest.summary}).`
+            ? `Misses ${bestLabel ?? 'the only saving line'} (${primaryBest.summary}).`
             : refPreview
               ? `Allows the refutation ${refPreview}.`
               : 'Drops significant material or walks into a decisive tactic.',
