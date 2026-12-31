@@ -1,9 +1,19 @@
 import { attacks, between, ray } from 'chessops/attacks';
 import { Chess } from 'chessops/chess';
 import { parseFen } from 'chessops/fen';
+import { SquareSet } from 'chessops/squareSet';
 import { makeSquare, parseSquare, parseUci } from 'chessops/util';
 import type { Piece, Square } from 'chessops/types';
-import type { ArrowBrush, Color, EngineScore, MotifSource, ParsedMove, PieceRole, TacticalMotif } from './types.js';
+import type {
+  ArrowBrush,
+  Color,
+  EngineScore,
+  MotifSource,
+  MoveClassification,
+  ParsedMove,
+  PieceRole,
+  TacticalMotif,
+} from './types.js';
 
 const ROLE_VALUE: Record<PieceRole, number> = {
   pawn: 1,
@@ -14,10 +24,29 @@ const ROLE_VALUE: Record<PieceRole, number> = {
   king: 100,
 };
 
+const ROLE_CP: Record<PieceRole, number> = {
+  pawn: 100,
+  knight: 300,
+  bishop: 300,
+  rook: 500,
+  queen: 900,
+  king: 20_000,
+};
+
 const CENTER_SQUARES = new Set(['e4', 'd4', 'e5', 'd5']);
+
+const ERROR_CLASSIFICATIONS = new Set<MoveClassification>(['inaccuracy', 'mistake', 'blunder']);
+const POSITIVE_CLASSIFICATIONS = new Set<MoveClassification>([
+  'brilliant',
+  'great',
+  'best',
+  'excellent',
+  'good',
+]);
 
 export interface DetectMotifsInput {
   move: ParsedMove;
+  classification?: MoveClassification;
   evalBefore?: EngineScore;
   evalAfter?: EngineScore;
   bestPvUci?: string[];
@@ -38,6 +67,24 @@ function parsePos(fen: string): Chess | null {
   if (!setup.isOk) return null;
   const pos = Chess.fromSetup(setup.value);
   return pos.isOk ? pos.value : null;
+}
+
+function moverEvalDropCp(
+  evalBefore: EngineScore | undefined,
+  evalAfter: EngineScore | undefined,
+  mover: Color
+): number {
+  if (!evalBefore || !evalAfter) return 0;
+  const sign = mover === 'white' ? 1 : -1;
+  const beforeCp =
+    evalBefore.type === 'mate'
+      ? Math.sign(evalBefore.value * sign) * 10_000
+      : evalBefore.value * sign;
+  const afterCp =
+    evalAfter.type === 'mate'
+      ? Math.sign(evalAfter.value * sign) * 10_000
+      : evalAfter.value * sign;
+  return Math.max(0, beforeCp - afterCp);
 }
 
 function replayUciLine(
@@ -61,12 +108,102 @@ function replayUciLine(
   return lastMoveTo !== undefined ? { pos, lastMoveTo, lastMoveFrom } : null;
 }
 
+function legalAttackersTo(
+  pos: Chess,
+  targetSq: Square,
+  side: Color,
+  occupied: SquareSet
+): SquareSet {
+  const candidates = pos.kingAttackers(targetSq, side, occupied);
+  if (candidates.isEmpty()) return candidates;
+  const kingSq = pos.board.kingOf(side);
+  if (kingSq === undefined) return candidates;
+  const enemy = opposite(side);
+  let legal = SquareSet.empty();
+
+  for (const fromSq of candidates) {
+    const piece = pos.board.get(fromSq);
+    if (!piece || piece.color !== side) continue;
+    if (piece.role === 'king') {
+      const occAfter = occupied.without(fromSq).with(targetSq);
+      if (pos.kingAttackers(targetSq, enemy, occAfter).without(targetSq).isEmpty()) {
+        legal = legal.with(fromSq);
+      }
+      continue;
+    }
+    const occWithout = occupied.without(fromSq);
+    const pinCheck = pos.kingAttackers(kingSq, enemy, occWithout).without(targetSq);
+    if (pinCheck.isEmpty()) {
+      legal = legal.with(fromSq);
+    } else if (ray(fromSq, kingSq).has(targetSq)) {
+      const stillPinned = pos
+        .kingAttackers(kingSq, enemy, occWithout.with(targetSq))
+        .without(targetSq);
+      if (stillPinned.isEmpty()) legal = legal.with(fromSq);
+    }
+  }
+  return legal;
+}
+
+function leastValuableAttacker(
+  pos: Chess,
+  attackers: SquareSet
+): { sq: Square; role: PieceRole } | null {
+  let bestSq: Square | undefined;
+  let bestRole: PieceRole | undefined;
+  let bestVal = Infinity;
+  for (const sq of attackers) {
+    const role = pos.board.getRole(sq);
+    if (!role) continue;
+    const val = ROLE_CP[role];
+    if (val < bestVal) {
+      bestVal = val;
+      bestSq = sq;
+      bestRole = role;
+    }
+  }
+  return bestSq !== undefined && bestRole !== undefined ? { sq: bestSq, role: bestRole } : null;
+}
+
+/**
+ * Pin-aware Static Exchange Evaluation (SEE) returning net centipawn loss to the
+ * owner of the piece on `targetSq` if the opponent initiates capturing there.
+ */
+function staticExchangeLossCp(pos: Chess, targetSq: Square): number {
+  const target = pos.board.get(targetSq);
+  if (!target || target.role === 'king') return 0;
+
+  const owner = target.color;
+  const enemy = opposite(owner);
+  let occupied = pos.board.occupied;
+
+  const gain: number[] = [];
+  let onSquareValue = ROLE_CP[target.role];
+  let side: Color = enemy;
+
+  for (let depth = 0; depth < 32; depth++) {
+    const attackers = legalAttackersTo(pos, targetSq, side, occupied);
+    const lva = leastValuableAttacker(pos, attackers);
+    if (!lva) break;
+    gain.push(depth === 0 ? onSquareValue : onSquareValue - gain[depth - 1]!);
+    occupied = occupied.without(lva.sq);
+    onSquareValue = ROLE_CP[lva.role];
+    side = opposite(side);
+  }
+
+  if (gain.length === 0) return 0;
+  for (let d = gain.length - 1; d >= 1; d--) {
+    gain[d - 1] = -Math.max(-gain[d - 1]!, gain[d]!);
+  }
+  return Math.max(0, gain[0]!);
+}
+
 function isHangingOrLoose(pos: Chess, sq: Square, piece: Piece): { hanging: boolean; loose: boolean } {
   const enemy = opposite(piece.color);
   const occupied = pos.board.occupied;
-  const attackers = pos.kingAttackers(sq, enemy, occupied);
+  const attackers = legalAttackersTo(pos, sq, enemy, occupied);
   if (attackers.isEmpty()) return { hanging: false, loose: false };
-  const defenders = pos.kingAttackers(sq, piece.color, occupied);
+  const defenders = legalAttackersTo(pos, sq, piece.color, occupied);
   if (defenders.isEmpty()) return { hanging: true, loose: true };
 
   let minAttacker = 100;
@@ -223,22 +360,33 @@ function detectBackRank(pos: Chess, defenderColor: Color, source: MotifSource): 
   return null;
 }
 
-function detectHangingPieces(pos: Chess, targetColor: Color, source: MotifSource): TacticalMotif[] {
+function detectHangingPieces(
+  posBefore: Chess,
+  posAfter: Chess,
+  targetColor: Color,
+  toSq: Square,
+  source: MotifSource
+): TacticalMotif[] {
   const out: TacticalMotif[] = [];
   const brush = source === 'refutation' ? 'threat' : 'best';
-  for (const sq of pos.board[targetColor]) {
-    const piece = pos.board.get(sq);
+  for (const sq of posAfter.board[targetColor]) {
+    const piece = posAfter.board.get(sq);
     if (!piece || piece.role === 'king' || piece.role === 'pawn') continue;
-    const { hanging } = isHangingOrLoose(pos, sq, piece);
+    const { hanging } = isHangingOrLoose(posAfter, sq, piece);
     if (!hanging) continue;
-    const attackers = pos.kingAttackers(sq, opposite(targetColor), pos.board.occupied);
+    const attackers = legalAttackersTo(posAfter, sq, opposite(targetColor), posAfter.board.occupied);
     const firstAttacker = attackers.first();
     const targetSq = makeSquare(sq);
     const attackerSq = firstAttacker !== undefined ? makeSquare(firstAttacker) : undefined;
+    const wasAlreadyHanging =
+      sq !== toSq &&
+      posBefore.board.get(sq)?.role === piece.role &&
+      posBefore.board.get(sq)?.color === targetColor &&
+      isHangingOrLoose(posBefore, sq, piece).hanging;
     out.push({
       kind: 'hanging_piece',
       source,
-      priority: 65 + ROLE_VALUE[piece.role] * 2,
+      priority: (wasAlreadyHanging ? 62 : 68) + ROLE_VALUE[piece.role] * 2,
       attackerSq,
       targetSqs: [targetSq],
       piece: piece.role,
@@ -247,6 +395,494 @@ function detectHangingPieces(pos: Chess, targetColor: Color, source: MotifSource
     });
   }
   return out;
+}
+
+function detectHangingPawns(
+  posBefore: Chess,
+  posAfter: Chess,
+  move: ParsedMove,
+  evalBefore: EngineScore | undefined,
+  evalAfter: EngineScore | undefined,
+  refutationPvUci: string[] | undefined,
+  classification: MoveClassification | undefined
+): TacticalMotif[] {
+  if (classification === 'book' || classification === 'brilliant') return [];
+  const mover = move.color;
+  const enemy = opposite(mover);
+  const toSq = parseSquare(move.to);
+  const refFirst = refutationPvUci?.[0] ? parseUci(refutationPvUci[0]) : undefined;
+  const refTargetSq = refFirst && 'to' in refFirst ? refFirst.to : undefined;
+  const dropCp = moverEvalDropCp(evalBefore, evalAfter, mover);
+  const isErrorClass = classification ? ERROR_CLASSIFICATIONS.has(classification) : false;
+
+  const out: TacticalMotif[] = [];
+  for (const sq of posAfter.board[mover]) {
+    const piece = posAfter.board.get(sq);
+    if (!piece || piece.role !== 'pawn') continue;
+    const seeLossAfter = staticExchangeLossCp(posAfter, sq);
+    if (seeLossAfter < 100) continue;
+
+    const refCapturesThisPawn = refTargetSq === sq;
+    if (!refCapturesThisPawn && dropCp < 70 && !isErrorClass) continue;
+
+    // False-positive guard: skip pawns that were already hanging before the move
+    // unless this move moved the pawn itself or the refutation immediately takes it.
+    if (sq !== toSq && !refCapturesThisPawn) {
+      const beforePiece = posBefore.board.get(sq);
+      if (
+        beforePiece &&
+        beforePiece.color === mover &&
+        beforePiece.role === 'pawn' &&
+        staticExchangeLossCp(posBefore, sq) >= 100
+      ) {
+        continue;
+      }
+    }
+
+    // Extra guard for unpunished opening gambits / trades when refutation doesn't take it
+    if (!refCapturesThisPawn && dropCp < 70) continue;
+
+    const attackers = legalAttackersTo(posAfter, sq, enemy, posAfter.board.occupied);
+    const firstAttacker = attackers.first();
+    const pawnSq = makeSquare(sq);
+    const attackerSq = firstAttacker !== undefined ? makeSquare(firstAttacker) : undefined;
+    out.push({
+      kind: 'hanging_pawn',
+      source: 'refutation',
+      priority: refCapturesThisPawn ? 66 : 64,
+      attackerSq,
+      targetSqs: [pawnSq],
+      piece: 'pawn',
+      summary: `hangs the pawn on ${pawnSq}`,
+      arrows: attackerSq ? [{ orig: attackerSq, dest: pawnSq, brush: 'threat' }] : [],
+    });
+  }
+  return out;
+}
+
+function detectBadTrade(
+  posAfter: Chess,
+  move: ParsedMove,
+  evalBefore: EngineScore | undefined,
+  evalAfter: EngineScore | undefined,
+  refutationPvUci: string[] | undefined,
+  classification: MoveClassification | undefined
+): TacticalMotif | null {
+  if (classification === 'brilliant' || classification === 'book') return null;
+  if (!move.isCapture) return null;
+  const toSq = parseSquare(move.to);
+  if (toSq === undefined) return null;
+  const movedPiece = posAfter.board.get(toSq);
+  if (!movedPiece || movedPiece.color !== move.color) return null;
+
+  const capturedCp = move.capturedPiece ? ROLE_CP[move.capturedPiece] : 0;
+  const seeLoss = staticExchangeLossCp(posAfter, toSq);
+  const netLossCp = seeLoss - capturedCp;
+  if (netLossCp < 150) return null;
+
+  const refFirst = refutationPvUci?.[0] ? parseUci(refutationPvUci[0]) : undefined;
+  const refRecaptures = Boolean(refFirst && 'to' in refFirst && refFirst.to === toSq);
+  const dropCp = moverEvalDropCp(evalBefore, evalAfter, move.color);
+  if (!refRecaptures && dropCp < 150) return null;
+
+  const attackers = legalAttackersTo(posAfter, toSq, opposite(move.color), posAfter.board.occupied);
+  const firstAttacker = attackers.first();
+  const attackerSq = firstAttacker !== undefined ? makeSquare(firstAttacker) : undefined;
+  const targetPieces: PieceRole[] | undefined = move.capturedPiece ? [move.capturedPiece] : undefined;
+
+  return {
+    kind: 'bad_trade',
+    source: 'refutation',
+    priority: 76 + Math.min(12, Math.floor(netLossCp / 100)),
+    attackerSq,
+    targetSqs: [move.to],
+    piece: movedPiece.role,
+    targetPieces,
+    summary: move.capturedPiece
+      ? `loses the ${movedPiece.role} on ${move.to} in an unfavorable trade for a ${move.capturedPiece}`
+      : `loses the ${movedPiece.role} on ${move.to} in an unfavorable exchange`,
+    arrows: attackerSq ? [{ orig: attackerSq, dest: move.to, brush: 'threat' }] : [],
+  };
+}
+
+function detectMissedCapture(
+  posBefore: Chess,
+  move: ParsedMove,
+  bestPvUci: string[] | undefined
+): TacticalMotif | null {
+  const bestUci = bestPvUci?.[0];
+  if (!bestUci || bestUci.slice(0, 4) === move.uci.slice(0, 4)) return null;
+  const bestMv = parseUci(bestUci);
+  if (!bestMv || !('from' in bestMv) || !posBefore.isLegal(bestMv)) return null;
+
+  const target = posBefore.board.get(bestMv.to);
+  if (!target || target.color === move.color || target.role === 'king') return null;
+
+  const moverPiece = posBefore.board.get(bestMv.from);
+  if (!moverPiece) return null;
+
+  const posAfterBest = posBefore.clone();
+  posAfterBest.play(bestMv);
+  const seeLoss = staticExchangeLossCp(posAfterBest, bestMv.to);
+  const netGainCp = ROLE_CP[target.role] - seeLoss;
+  if (netGainCp < 100) return null;
+
+  const orig = makeSquare(bestMv.from);
+  const dest = makeSquare(bestMv.to);
+  return {
+    kind: 'missed_capture',
+    source: 'best',
+    priority: 78 + Math.min(10, Math.floor(netGainCp / 100)),
+    attackerSq: orig,
+    targetSqs: [dest],
+    piece: moverPiece.role,
+    targetPieces: [target.role],
+    summary: `could have won the ${target.role} on ${dest}`,
+    arrows: [{ orig, dest, brush: 'best' }],
+  };
+}
+
+function isPieceTrapped(pos: Chess, sq: Square): boolean {
+  const piece = pos.board.get(sq);
+  if (!piece || piece.role === 'king' || piece.role === 'pawn') return false;
+  const owner = piece.color;
+  const enemy = opposite(owner);
+
+  // Piece must currently be attacked or lose material if left alone
+  if (legalAttackersTo(pos, sq, enemy, pos.board.occupied).isEmpty()) return false;
+  if (staticExchangeLossCp(pos, sq) < ROLE_CP[piece.role] - 100) return false;
+
+  // Check if owner had the turn — can this piece escape to ANY square without losing >= its value?
+  const probe = pos.clone();
+  probe.turn = owner;
+  const dests = probe.dests(sq);
+  for (const toSq of dests) {
+    const captured = probe.board.get(toSq);
+    const capturedCp = captured ? ROLE_CP[captured.role] : 0;
+    const afterEscape = probe.clone();
+    afterEscape.play({ from: sq, to: toSq });
+    const lossAtDest = staticExchangeLossCp(afterEscape, toSq);
+    if (lossAtDest - capturedCp < ROLE_CP[piece.role] - 100) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function detectTrappedPieces(
+  pos: Chess,
+  targetColor: Color,
+  source: MotifSource
+): TacticalMotif[] {
+  const out: TacticalMotif[] = [];
+  const brush = source === 'refutation' ? 'threat' : 'best';
+  const enemy = opposite(targetColor);
+
+  for (const sq of pos.board[targetColor]) {
+    const piece = pos.board.get(sq);
+    if (!piece || piece.role === 'king' || piece.role === 'pawn') continue;
+    if (!isPieceTrapped(pos, sq)) continue;
+
+    const attackers = legalAttackersTo(pos, sq, enemy, pos.board.occupied);
+    const firstAttacker = attackers.first();
+    const targetSq = makeSquare(sq);
+    const attackerSq = firstAttacker !== undefined ? makeSquare(firstAttacker) : undefined;
+    out.push({
+      kind: 'trapped_piece',
+      source,
+      priority: 75 + ROLE_VALUE[piece.role],
+      attackerSq,
+      targetSqs: [targetSq],
+      piece: piece.role,
+      summary: `traps the ${piece.role} on ${targetSq} with no safe escape`,
+      arrows: attackerSq ? [{ orig: attackerSq, dest: targetSq, brush }] : [],
+    });
+  }
+  return out;
+}
+
+function detectOverloadedDefender(
+  pos: Chess,
+  defenderColor: Color,
+  source: MotifSource
+): TacticalMotif | null {
+  const enemy = opposite(defenderColor);
+  const soleDefenderTargets = new Map<Square, Square[]>();
+
+  for (const targetSq of pos.board[defenderColor]) {
+    const target = pos.board.get(targetSq);
+    if (!target || target.role === 'king' || target.role === 'pawn') continue;
+    const attackers = legalAttackersTo(pos, targetSq, enemy, pos.board.occupied);
+    if (attackers.isEmpty()) continue;
+    const defenders = legalAttackersTo(pos, targetSq, defenderColor, pos.board.occupied);
+    if (defenders.size() !== 1) continue;
+    const soleDef = defenders.first();
+    if (soleDef === undefined) continue;
+    const list = soleDefenderTargets.get(soleDef) ?? [];
+    list.push(targetSq);
+    soleDefenderTargets.set(soleDef, list);
+  }
+
+  for (const [defSq, targets] of soleDefenderTargets.entries()) {
+    if (targets.length < 2) continue;
+    const defPiece = pos.board.get(defSq);
+    if (!defPiece) continue;
+    const defName = makeSquare(defSq);
+    const tNames = targets.slice(0, 2).map((s) => makeSquare(s));
+    const tRoles = targets
+      .slice(0, 2)
+      .map((s) => pos.board.getRole(s))
+      .filter((r): r is PieceRole => Boolean(r));
+    const brush = source === 'refutation' ? 'threat' : 'best';
+    return {
+      kind: 'overloaded_defender',
+      source,
+      priority: 74,
+      attackerSq: defName,
+      targetSqs: tNames,
+      piece: defPiece.role,
+      targetPieces: tRoles,
+      summary: `overloads the ${defPiece.role} on ${defName}, which is the sole defender of ${tNames.join(' and ')}`,
+      arrows: tNames.map((dest) => ({ orig: defName, dest, brush })),
+    };
+  }
+  return null;
+}
+
+function detectDeflection(
+  posAfter: Chess,
+  moveToSq: Square,
+  moverColor: Color,
+  source: MotifSource
+): TacticalMotif | null {
+  const enemy = opposite(moverColor);
+  const movedPiece = posAfter.board.get(moveToSq);
+  if (!movedPiece || movedPiece.color !== moverColor) return null;
+
+  // Check if any enemy piece that can capture on `moveToSq` (or is attacked by `moveToSq`)
+  // is the sole defender of a higher-value enemy piece currently attacked by `moverColor`.
+  const potentialRecapturers = legalAttackersTo(posAfter, moveToSq, enemy, posAfter.board.occupied);
+  const brush = source === 'refutation' ? 'threat' : 'best';
+
+  for (const defSq of potentialRecapturers) {
+    const defPiece = posAfter.board.get(defSq);
+    if (!defPiece || defPiece.role === 'pawn') continue;
+    for (const guardedSq of posAfter.board[enemy]) {
+      if (guardedSq === defSq) continue;
+      const guarded = posAfter.board.get(guardedSq);
+      if (!guarded || guarded.role === 'king' || guarded.role === 'pawn') continue;
+      // Guarded piece must be attacked by moverColor
+      if (posAfter.kingAttackers(guardedSq, moverColor, posAfter.board.occupied).isEmpty()) continue;
+      const defenders = posAfter.kingAttackers(guardedSq, enemy, posAfter.board.occupied);
+      if (defenders.size() === 1 && defenders.has(defSq)) {
+        // Verify capturing on moveToSq actually pulls defPiece off defending guardedSq
+        const occAfterCapture = posAfter.board.occupied.without(defSq);
+        if (attacks(defPiece, moveToSq, occAfterCapture).has(guardedSq)) continue;
+        const orig = makeSquare(moveToSq);
+        const defName = makeSquare(defSq);
+        const guardedName = makeSquare(guardedSq);
+        return {
+          kind: 'deflection',
+          source,
+          priority: 77,
+          attackerSq: orig,
+          targetSqs: [defName, guardedName],
+          piece: movedPiece.role,
+          targetPieces: [defPiece.role, guarded.role],
+          summary: `deflects the ${defPiece.role} on ${defName} away from defending the ${guarded.role} on ${guardedName}`,
+          arrows: [
+            { orig, dest: defName, brush },
+            { orig: defName, dest: guardedName, brush },
+          ],
+        };
+      }
+    }
+  }
+  return null;
+}
+
+function detectAttackF2F7(
+  posAfter: Chess,
+  moverColor: Color,
+  moveToSq: Square,
+  ply: number,
+  source: MotifSource
+): TacticalMotif | null {
+  if (ply > 30) return null;
+  const enemy = opposite(moverColor);
+  const targetSqName = enemy === 'black' ? 'f7' : 'f2';
+  const targetSq = parseSquare(targetSqName);
+  if (targetSq === undefined) return null;
+
+  const enemyKingSq = posAfter.board.kingOf(enemy);
+  if (enemyKingSq === undefined) return null;
+  const homeRank = enemy === 'black' ? 7 : 0;
+  if (Math.floor(enemyKingSq / 8) !== homeRank) return null;
+  const kingFile = enemyKingSq % 8;
+  if (kingFile < 4 || kingFile > 6) return null; // e/f/g files
+
+  const movedPiece = posAfter.board.get(moveToSq);
+  if (!movedPiece || movedPiece.color !== moverColor) return null;
+  const directlyTargets =
+    moveToSq === targetSq || attacks(movedPiece, moveToSq, posAfter.board.occupied).has(targetSq);
+  if (!directlyTargets) return null;
+
+  const attackerSq = makeSquare(moveToSq);
+  const brush = source === 'refutation' ? 'threat' : 'best';
+  return {
+    kind: 'attack_f2_f7',
+    source,
+    priority: 72,
+    attackerSq,
+    targetSqs: [targetSqName],
+    piece: movedPiece.role,
+    summary: `targets the vulnerable ${targetSqName} square near the king`,
+    arrows: attackerSq !== targetSqName ? [{ orig: attackerSq, dest: targetSqName, brush }] : [],
+  };
+}
+
+function detectKingSafety(
+  posBefore: Chess,
+  posAfter: Chess,
+  move: ParsedMove,
+  evalBefore: EngineScore | undefined,
+  evalAfter: EngineScore | undefined,
+  refState: { pos: Chess; lastMoveTo?: Square } | null,
+  classification: MoveClassification | undefined
+): TacticalMotif | null {
+  if (classification && !ERROR_CLASSIFICATIONS.has(classification)) return null;
+  const mover = move.color;
+  const dropCp = moverEvalDropCp(evalBefore, evalAfter, mover);
+  if (dropCp < 80 && !classification) return null;
+
+  const kingSq = posAfter.board.kingOf(mover);
+  if (kingSq === undefined) return null;
+  const homeRank = mover === 'white' ? 0 : 7;
+  const shieldRank = mover === 'white' ? 1 : 6;
+  const fromSq = parseSquare(move.from);
+  const toSq = parseSquare(move.to);
+  if (fromSq === undefined || toSq === undefined) return null;
+
+  // Case 1: Pushed a pawn from the castled king's pawn shield (f/g/h or a/b/c)
+  const movedRole = posAfter.board.getRole(toSq);
+  const kingFile = kingSq % 8;
+  const isCastledKingside = Math.floor(kingSq / 8) === homeRank && kingFile >= 6;
+  const isCastledQueenside = Math.floor(kingSq / 8) === homeRank && kingFile <= 2;
+  if (movedRole === 'pawn' && Math.floor(fromSq / 8) === shieldRank) {
+    const pawnFile = fromSq % 8;
+    const inShield =
+      (isCastledKingside && pawnFile >= 5 && pawnFile <= 7) ||
+      (isCastledQueenside && pawnFile >= 0 && pawnFile <= 2);
+    if (inShield) {
+      const kingName = makeSquare(kingSq);
+      return {
+        kind: 'king_safety',
+        source: 'refutation',
+        priority: 63,
+        attackerSq: move.to,
+        targetSqs: [kingName],
+        piece: 'king',
+        summary: `weakens the pawn shield in front of the king on ${kingName}`,
+        arrows: [{ orig: move.to, dest: kingName, brush: 'threat' }],
+      };
+    }
+  }
+
+  // Case 2: Uncastled king on e1/e8 exposed to an immediate check in the refutation
+  if (
+    Math.floor(kingSq / 8) === homeRank &&
+    kingFile === 4 &&
+    move.ply >= 12 &&
+    refState &&
+    refState.pos.isCheck()
+  ) {
+    const kingName = makeSquare(kingSq);
+    const checkerSq = refState.lastMoveTo !== undefined ? makeSquare(refState.lastMoveTo) : undefined;
+    return {
+      kind: 'king_safety',
+      source: 'refutation',
+      priority: 65,
+      attackerSq: checkerSq,
+      targetSqs: [kingName],
+      piece: 'king',
+      summary: `leaves the uncastled king on ${kingName} exposed to attack`,
+      arrows: checkerSq ? [{ orig: checkerSq, dest: kingName, brush: 'threat' }] : [],
+    };
+  }
+
+  void posBefore;
+  return null;
+}
+
+function detectPromotion(
+  move: ParsedMove,
+  bestPvUci: string[] | undefined
+): TacticalMotif[] {
+  const out: TacticalMotif[] = [];
+  if (move.isPromotion) {
+    const promoRole: PieceRole =
+      move.promotion === 'r'
+        ? 'rook'
+        : move.promotion === 'b'
+          ? 'bishop'
+          : move.promotion === 'n'
+            ? 'knight'
+            : 'queen';
+    out.push({
+      kind: 'promotion',
+      source: 'played',
+      priority: 85,
+      attackerSq: move.to,
+      piece: promoRole,
+      summary: `promotes a pawn to a ${promoRole} on ${move.to}`,
+    });
+  } else if (bestPvUci?.[0]) {
+    const bestMv = parseUci(bestPvUci[0]);
+    if (bestMv && 'promotion' in bestMv && bestMv.promotion) {
+      const dest = makeSquare(bestMv.to);
+      out.push({
+        kind: 'promotion',
+        source: 'best',
+        priority: 85,
+        attackerSq: 'from' in bestMv ? makeSquare(bestMv.from) : undefined,
+        targetSqs: [dest],
+        piece: bestMv.promotion,
+        summary: `could have promoted a pawn on ${dest}`,
+        arrows:
+          'from' in bestMv
+            ? [{ orig: makeSquare(bestMv.from), dest, brush: 'best' }]
+            : [],
+      });
+    }
+  }
+  return out;
+}
+
+function detectSimplification(
+  posBefore: Chess,
+  move: ParsedMove,
+  classification: MoveClassification | undefined
+): TacticalMotif | null {
+  if (!move.isCapture || !move.capturedPiece || move.capturedPiece === 'pawn') return null;
+  if (classification && !POSITIVE_CLASSIFICATIONS.has(classification)) return null;
+  const fromSq = parseSquare(move.from);
+  if (fromSq === undefined) return null;
+  const moverRole = posBefore.board.getRole(fromSq);
+  if (!moverRole || moverRole === 'pawn' || moverRole === 'king') return null;
+  if (ROLE_VALUE[moverRole] !== ROLE_VALUE[move.capturedPiece]) return null;
+
+  const moverAhead = move.color === 'white' ? move.materialDiff : -move.materialDiff;
+  if (moverAhead < 2) return null;
+
+  return {
+    kind: 'simplification',
+    source: 'played',
+    priority: 44,
+    attackerSq: move.to,
+    piece: moverRole,
+    targetPieces: [move.capturedPiece],
+    summary: `trades ${moverRole}s on ${move.to} to simplify while ahead in material`,
+  };
 }
 
 function detectDiscoveredAttack(
@@ -327,7 +963,7 @@ function detectPassedPawn(pos: Chess, sq: Square, mover: Color): TacticalMotif |
  * `posAfterRefutation`, and `posAfterBest` using `chessops/attacks`.
  */
 export function detectMoveMotifs(input: DetectMotifsInput): DetectMotifsResult {
-  const { move, evalBefore, evalAfter, bestPvUci, refutationPvUci } = input;
+  const { move, classification, evalBefore, evalAfter, bestPvUci, refutationPvUci } = input;
   const motifs: TacticalMotif[] = [];
 
   const posBefore = parsePos(move.fenBefore);
@@ -338,7 +974,7 @@ export function detectMoveMotifs(input: DetectMotifsInput): DetectMotifsResult {
   const mover = move.color;
   const enemy = opposite(mover);
 
-  // 1. Mate transitions
+  // 1. Mate transitions & Brilliant sacrifice
   if (move.isCheckmate) {
     motifs.push({
       kind: 'checkmate',
@@ -367,6 +1003,23 @@ export function detectMoveMotifs(input: DetectMotifsInput): DetectMotifsResult {
     }
   }
 
+  if (classification === 'brilliant') {
+    const toSq = parseSquare(move.to);
+    const movedRole = posAfterPlayed && toSq !== undefined ? posAfterPlayed.board.getRole(toSq) : undefined;
+    motifs.push({
+      kind: 'sacrifice',
+      source: 'played',
+      priority: 88,
+      attackerSq: move.to,
+      piece: movedRole,
+      summary: movedRole
+        ? `sacrifices the ${movedRole} on ${move.to} for a decisive attack`
+        : `a bold tactical sacrifice on ${move.to}`,
+    });
+  }
+
+  motifs.push(...detectPromotion(move, bestPvUci));
+
   // 2. Played move state
   const fromSq = parseSquare(move.from);
   const toSq = parseSquare(move.to);
@@ -381,6 +1034,15 @@ export function detectMoveMotifs(input: DetectMotifsInput): DetectMotifsResult {
 
     const brPlayed = detectBackRank(posAfterPlayed, enemy, 'played');
     if (brPlayed) motifs.push(brPlayed);
+
+    const deflPlayed = detectDeflection(posAfterPlayed, toSq, mover, 'played');
+    if (deflPlayed) motifs.push(deflPlayed);
+
+    const f2f7Played = detectAttackF2F7(posAfterPlayed, mover, toSq, move.ply, 'played');
+    if (f2f7Played) motifs.push(f2f7Played);
+
+    const simp = detectSimplification(posBefore, move, classification);
+    if (simp) motifs.push(simp);
 
     const passedPawn = detectPassedPawn(posAfterPlayed, toSq, mover);
     if (passedPawn) motifs.push(passedPawn);
@@ -402,6 +1064,7 @@ export function detectMoveMotifs(input: DetectMotifsInput): DetectMotifsResult {
           kind: 'development',
           source: 'played',
           priority: 25,
+          piece: movedRole,
           summary: `develops the ${movedRole} to ${move.to}`,
         });
       }
@@ -418,6 +1081,7 @@ export function detectMoveMotifs(input: DetectMotifsInput): DetectMotifsResult {
           kind: 'open_file',
           source: 'played',
           priority: 30,
+          piece: movedRole,
           summary: `places the ${movedRole} on the open ${move.to[0]}-file`,
         });
       }
@@ -428,12 +1092,53 @@ export function detectMoveMotifs(input: DetectMotifsInput): DetectMotifsResult {
         kind: 'center_control',
         source: 'played',
         priority: 20,
+        piece: movedRole,
         summary: `contests the central ${move.to} square`,
       });
     }
 
-    // Hanging mover pieces immediately after the played move (refutation context)
-    motifs.push(...detectHangingPieces(posAfterPlayed, mover, 'refutation'));
+    // Immediate tactical/positional consequences against the mover (refutation context)
+    const badTrade = detectBadTrade(
+      posAfterPlayed,
+      move,
+      evalBefore,
+      evalAfter,
+      refutationPvUci,
+      classification
+    );
+    if (badTrade) motifs.push(badTrade);
+
+    motifs.push(...detectHangingPieces(posBefore, posAfterPlayed, mover, toSq, 'refutation'));
+    motifs.push(
+      ...detectHangingPawns(
+        posBefore,
+        posAfterPlayed,
+        move,
+        evalBefore,
+        evalAfter,
+        refutationPvUci,
+        classification
+      )
+    );
+    motifs.push(...detectTrappedPieces(posAfterPlayed, mover, 'refutation'));
+
+    const overloadedRef = detectOverloadedDefender(posAfterPlayed, mover, 'refutation');
+    if (overloadedRef) motifs.push(overloadedRef);
+
+    const ks = detectKingSafety(
+      posBefore,
+      posAfterPlayed,
+      move,
+      evalBefore,
+      evalAfter,
+      refState,
+      classification
+    );
+    if (ks) motifs.push(ks);
+
+    // Missed winning capture in best move
+    const missedCap = detectMissedCapture(posBefore, move, bestPvUci);
+    if (missedCap) motifs.push(missedCap);
   }
 
   // 3. Refutation PV state (what opponent threatens after the played move)
@@ -443,6 +1148,11 @@ export function detectMoveMotifs(input: DetectMotifsInput): DetectMotifsResult {
     motifs.push(...detectPinsAndSkewers(refState.pos, enemy, 'refutation'));
     const brRef = detectBackRank(refState.pos, mover, 'refutation');
     if (brRef) motifs.push(brRef);
+    const deflRef = detectDeflection(refState.pos, refState.lastMoveTo, enemy, 'refutation');
+    if (deflRef) motifs.push(deflRef);
+    const f2f7Ref = detectAttackF2F7(refState.pos, enemy, refState.lastMoveTo, move.ply, 'refutation');
+    if (f2f7Ref) motifs.push(f2f7Ref);
+    motifs.push(...detectTrappedPieces(refState.pos, mover, 'refutation'));
   }
 
   // 4. Best-move PV state (what the engine preferred)
@@ -452,21 +1162,34 @@ export function detectMoveMotifs(input: DetectMotifsInput): DetectMotifsResult {
     motifs.push(...detectPinsAndSkewers(bestState.pos, mover, 'best'));
     const brBest = detectBackRank(bestState.pos, enemy, 'best');
     if (brBest) motifs.push(brBest);
+    const deflBest = detectDeflection(bestState.pos, bestState.lastMoveTo, mover, 'best');
+    if (deflBest) motifs.push(deflBest);
+    const f2f7Best = detectAttackF2F7(bestState.pos, mover, bestState.lastMoveTo, move.ply, 'best');
+    if (f2f7Best) motifs.push(f2f7Best);
   }
 
-  // Sort by priority descending and deduplicate arrows
+  // Deduplicate by (kind, source, targets) keeping highest priority
   motifs.sort((a, b) => b.priority - a.priority);
-  const seen = new Set<string>();
-  const motifArrows: Array<{ orig: string; dest: string; brush: ArrowBrush }> = [];
+  const deduped: TacticalMotif[] = [];
+  const seenMotifs = new Set<string>();
   for (const m of motifs) {
+    const key = `${m.kind}:${m.source}:${m.targetSqs?.join(',') ?? ''}`;
+    if (seenMotifs.has(key)) continue;
+    seenMotifs.add(key);
+    deduped.push(m);
+  }
+
+  const seenArrows = new Set<string>();
+  const motifArrows: Array<{ orig: string; dest: string; brush: ArrowBrush }> = [];
+  for (const m of deduped) {
     for (const a of m.arrows ?? []) {
       const key = `${a.orig}-${a.dest}-${a.brush}`;
-      if (!seen.has(key) && motifArrows.length < 4) {
-        seen.add(key);
+      if (!seenArrows.has(key) && motifArrows.length < 4) {
+        seenArrows.add(key);
         motifArrows.push(a);
       }
     }
   }
 
-  return { motifs, motifArrows };
+  return { motifs: deduped, motifArrows };
 }

@@ -162,16 +162,22 @@ export type TacticalMotifKind =
   | 'pin_relative'
   | 'trapped_piece'
   | 'hanging_piece'
+  | 'hanging_pawn'
+  | 'bad_trade'
+  | 'missed_capture'
   | 'back_rank'
   | 'overloaded_defender'
   | 'deflection'
   | 'attack_f2_f7'
+  | 'king_safety'
+  | 'promotion'
   | 'passed_pawn'
   | 'open_file'
   | 'castling'
   | 'development'
   | 'center_control'
-  | 'simplification';
+  | 'simplification'
+  | 'sacrifice';
 
 export type MotifSource = 'played' | 'refutation' | 'best';
 
@@ -197,6 +203,8 @@ export interface CoachFeedback {
   motifs?: TacticalMotif[];
   motifArrows?: Array<{ orig: string; dest: string; brush: ArrowBrush }>;
   clockNote?: string;
+  /** Canonical predetermined spoken line key used for TTS caching across games. */
+  spokenKey?: string;
   spokenText: string;
 }
 
