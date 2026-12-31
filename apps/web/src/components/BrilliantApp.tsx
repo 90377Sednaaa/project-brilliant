@@ -2124,7 +2124,10 @@ export function BrilliantApp() {
       return;
     }
     setTtsNotice(null);
-    speakText(`${currentAnalyzed.coach.headline}. ${currentAnalyzed.coach.explanation}`);
+    const spoken =
+      currentAnalyzed.coach.spokenText?.trim() ||
+      `${currentAnalyzed.coach.headline}. ${currentAnalyzed.coach.explanation}`;
+    speakText(spoken);
   }, [isSpeaking, stopSpeak, currentAnalyzed, speakText]);
 
   const handleSharePgn = async (): Promise<boolean> => {

@@ -27,6 +27,7 @@ import type {
   TtsTierId,
 } from '@project-brilliant/chess-core';
 import type { ByokTtsConfig } from './tts-engine';
+import { clearAllTtsCache } from './tts-cache';
 import { isPieceAnimationStyle, type PieceAnimationStyle } from './piece-animations';
 
 export interface ByokCoachConfig {
@@ -791,4 +792,5 @@ export async function clearAllLocalData(): Promise<void> {
   } catch {
     // ignore
   }
+  await clearAllTtsCache();
 }

@@ -55,6 +55,11 @@ import {
 import { useDialogFocusTrap } from './GameOverOverlay';
 import { getRecommendedReviewWorkerCount } from '@/lib/stockfish-engine';
 import {
+  clearAllTtsCache,
+  getTtsCacheStats,
+  type TtsCacheStats,
+} from '@/lib/tts-cache';
+import {
   KOKORO_VOICES,
   PIPER_VOICES,
   getKokoroState,
@@ -173,6 +178,8 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
   const [resetIncludeKeys, setResetIncludeKeys] = useState(false);
   const [clearDialogOpen, setClearDialogOpen] = useState(false);
   const [storageSummary, setStorageSummary] = useState<{ games: number; bytes: number } | null>(null);
+  const [ttsCacheStats, setTtsCacheStats] = useState<TtsCacheStats | null>(null);
+  const [clearingVoiceCache, setClearingVoiceCache] = useState(false);
   const [dataNotice, setDataNotice] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
   const [byokTest, setByokTest] = useState<{ busy: boolean; ok?: boolean; text: string } | null>(null);
   const [byokTtsTest, setByokTtsTest] = useState<{ busy: boolean; ok?: boolean; text: string } | null>(null);
@@ -241,7 +248,14 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
     setWorkerCount(getRecommendedReviewWorkerCount(isolated));
     void osTts.listVoices().then(setOsVoices);
     void getStorageSummary().then(setStorageSummary);
+    void getTtsCacheStats().then(setTtsCacheStats);
   }, []);
+
+  useEffect(() => {
+    if (activeTab === 'voice' && speechPhase === 'idle') {
+      void getTtsCacheStats().then(setTtsCacheStats);
+    }
+  }, [activeTab, speechPhase]);
 
   // Keep the Piper dropdown in sync with the active preference.
   useEffect(() => {
@@ -276,6 +290,7 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
   const handleRemoveKokoro = async () => {
     await kokoroTts.clearCachedModel();
     setKokoroState(getKokoroState());
+    void getTtsCacheStats().then(setTtsCacheStats);
     if (prefs.ttsTier === 'kokoro') onUpdate({ ttsTier: 'os', ttsVoiceId: undefined });
   };
 
@@ -303,7 +318,18 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
   const handleRemovePiper = async () => {
     await piperTts.clearCachedModel();
     setPiperState(getPiperState());
+    void getTtsCacheStats().then(setTtsCacheStats);
     if (prefs.ttsTier === 'piper') onUpdate({ ttsTier: 'os', ttsVoiceId: undefined });
+  };
+
+  const handleClearVoiceCache = async () => {
+    setClearingVoiceCache(true);
+    try {
+      await clearAllTtsCache();
+      setTtsCacheStats(await getTtsCacheStats());
+    } finally {
+      setClearingVoiceCache(false);
+    }
   };
 
   const handleSelectPiperVoice = (voiceId: string) => {
@@ -1195,6 +1221,32 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
               checked={Boolean(prefs.ttsAnnounceMoves)}
               onChange={() => onUpdate({ ttsAnnounceMoves: !prefs.ttsAnnounceMoves })}
             />
+          </div>
+
+          <div className="pb-subcard flex flex-col gap-2.5 rounded-[10px] p-3.5 sm:flex-row sm:items-center sm:justify-between">
+            <div className="min-w-0">
+              <div className="text-[13px] font-bold text-ink">Cached voice lines</div>
+              <p className="mt-0.5 text-[11.5px] leading-snug text-ink-muted">
+                {ttsCacheStats && ttsCacheStats.clips > 0
+                  ? `${ttsCacheStats.clips} cached ${ttsCacheStats.clips === 1 ? 'line' : 'lines'} · ${
+                      ttsCacheStats.bytes >= 1024 * 1024
+                        ? `${(ttsCacheStats.bytes / (1024 * 1024)).toFixed(1)} MB`
+                        : `${Math.max(1, Math.round(ttsCacheStats.bytes / 1024))} KB`
+                    } — replays instantly offline.`
+                  : 'Voice lines save automatically after first play for Kokoro, Piper, and Cloud TTS.'}
+              </p>
+            </div>
+            {ttsCacheStats && ttsCacheStats.clips > 0 && (
+              <button
+                type="button"
+                disabled={clearingVoiceCache}
+                onClick={() => void handleClearVoiceCache()}
+                className="pb-btn-secondary inline-flex h-[34px] shrink-0 items-center justify-center gap-1.5 rounded-[8px] px-3 text-[12px] font-bold text-ink hover:text-[#f59c99] disabled:opacity-60"
+              >
+                <Trash2 size={13} />
+                <span>{clearingVoiceCache ? 'Clearing…' : 'Clear cache'}</span>
+              </button>
+            )}
           </div>
 
           {/* Optional BYOK Cloud TTS */}

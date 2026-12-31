@@ -518,7 +518,8 @@ export function MobileReviewPlayer({
           <div className="flex min-w-0 items-center gap-1.5">
             <ClassificationBadge classification={currentAnalyzed.classification} size="xs" />
             <span className="truncate text-[12.5px] font-extrabold text-[#1f1e1c]">
-              {formatClassificationHeadline(currentMove.san, currentAnalyzed.classification)}
+              {currentAnalyzed.coach.headline ||
+                formatClassificationHeadline(currentMove.san, currentAnalyzed.classification)}
             </span>
           </div>
           <div className="flex shrink-0 items-center gap-1">
