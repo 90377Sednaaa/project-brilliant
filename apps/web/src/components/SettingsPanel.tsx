@@ -706,8 +706,42 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
             </StatusChip>
           }
         >
-          <div className="grid gap-2.5 sm:grid-cols-3" role="radiogroup" aria-label="Review depth preset">
-            {(['fast', 'balanced', 'deep'] as ReviewDepthPresetId[]).map((id) => {
+          <div className="space-y-2.5">
+            <div className="text-[11px] font-bold uppercase tracking-[0.08em] text-ink-dim">
+              Game Review
+            </div>
+            <div className="pb-subcard divide-y divide-white/8 rounded-[10px] px-3.5">
+              <div className="flex flex-col gap-1.5 py-2.5 sm:flex-row sm:items-center sm:justify-between">
+                <span className="text-[13px] font-bold text-ink">Chess Engine</span>
+                <span className="rounded-[7px] border border-white/10 bg-[#1a1917] px-3 py-1.5 text-[12.5px] font-semibold text-ink-muted">
+                  Stockfish 19 Lite (WASM)
+                </span>
+              </div>
+              <div className="flex flex-col gap-1.5 py-2.5 sm:flex-row sm:items-center sm:justify-between">
+                <label htmlFor="pb-review-strength" className="text-[13px] font-bold text-ink">
+                  Strength
+                </label>
+                <select
+                  id="pb-review-strength"
+                  value={prefs.depthPreset}
+                  onChange={(e) => onUpdate({ depthPreset: e.target.value as ReviewDepthPresetId })}
+                  className="pb-input w-full rounded-[8px] px-2.5 py-1.5 text-[16px] sm:w-[260px] sm:text-[12.5px]"
+                >
+                  {(['fast', 'balanced', 'deep', 'maximum'] as ReviewDepthPresetId[]).map((id) => {
+                    const p = REVIEW_DEPTH_PRESETS[id];
+                    return (
+                      <option key={id} value={id}>
+                        {p.label} ({p.approxTimeLabel ?? `Depth ${p.depth}`}, {p.ratingLabel ?? `MultiPV ${p.multiPv}`})
+                      </option>
+                    );
+                  })}
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4" role="radiogroup" aria-label="Review depth preset">
+            {(['fast', 'balanced', 'deep', 'maximum'] as ReviewDepthPresetId[]).map((id) => {
               const p = REVIEW_DEPTH_PRESETS[id];
               const active = prefs.depthPreset === id;
               return (
@@ -737,10 +771,63 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
                   <div className="mt-1 font-mono text-[11px] font-bold uppercase tracking-[0.04em] text-[#a9d874] tabular-nums">
                     Depth {p.depth} · MultiPV {p.multiPv}
                   </div>
+                  {p.ratingLabel && (
+                    <div className="mt-0.5 text-[11px] font-semibold text-ink-dim">
+                      {p.approxTimeLabel} · {p.ratingLabel}
+                    </div>
+                  )}
                   <p className="mt-1.5 text-[11.5px] leading-snug text-ink-muted">{p.description}</p>
                 </button>
               );
             })}
+          </div>
+
+          <div className="space-y-2.5 border-t border-white/8 pt-3.5">
+            <div className="text-[11px] font-bold uppercase tracking-[0.08em] text-ink-dim">
+              Analysis
+            </div>
+            <div className="pb-subcard divide-y divide-white/8 rounded-[10px] px-3.5">
+              <div className="flex flex-col gap-1.5 py-2.5 sm:flex-row sm:items-center sm:justify-between">
+                <span className="text-[13px] font-bold text-ink">Chess Engine</span>
+                <span className="rounded-[7px] border border-white/10 bg-[#1a1917] px-3 py-1.5 text-[12.5px] font-semibold text-ink-muted">
+                  Stockfish 19 Lite (WASM)
+                </span>
+              </div>
+              <div className="flex flex-col gap-1.5 py-2.5 sm:flex-row sm:items-center sm:justify-between">
+                <label htmlFor="pb-analysis-max-time" className="text-[13px] font-bold text-ink">
+                  Maximum Time
+                </label>
+                <select
+                  id="pb-analysis-max-time"
+                  value={prefs.analysisMaxTimeSec ?? 5}
+                  onChange={(e) => onUpdate({ analysisMaxTimeSec: Number(e.target.value) })}
+                  className="pb-input w-full rounded-[8px] px-2.5 py-1.5 text-[16px] sm:w-[220px] sm:text-[12.5px]"
+                >
+                  <option value={1}>1 sec</option>
+                  <option value={5}>5 sec</option>
+                  <option value={20}>20 sec</option>
+                  <option value={90}>1 min 30 sec</option>
+                  <option value={0}>Unlimited</option>
+                </select>
+              </div>
+              <div className="flex flex-col gap-1.5 py-2.5 sm:flex-row sm:items-center sm:justify-between">
+                <label htmlFor="pb-analysis-lines" className="text-[13px] font-bold text-ink">
+                  Number of Lines
+                </label>
+                <select
+                  id="pb-analysis-lines"
+                  value={prefs.analysisMultiPv ?? 3}
+                  onChange={(e) => onUpdate({ analysisMultiPv: Number(e.target.value) })}
+                  className="pb-input w-full rounded-[8px] px-2.5 py-1.5 text-[16px] sm:w-[220px] sm:text-[12.5px]"
+                >
+                  {[1, 2, 3, 4, 5].map((n) => (
+                    <option key={n} value={n}>
+                      {n}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
           </div>
 
           <div className="border-t border-white/8 pt-3.5">

@@ -125,7 +125,7 @@ export interface EngineEvalResult {
   lines: EngineLine[];
 }
 
-export type ReviewDepthPresetId = 'fast' | 'balanced' | 'deep';
+export type ReviewDepthPresetId = 'fast' | 'balanced' | 'deep' | 'maximum';
 
 export interface ReviewDepthPreset {
   id: ReviewDepthPresetId;
@@ -134,12 +134,17 @@ export interface ReviewDepthPreset {
   multiPv: number;
   /** Optional node cap paired with `depth` to bound worst-case positions cleanly. */
   nodesCap?: number;
+  /** Approximate search time per position (e.g. "~1 sec"). */
+  approxTimeLabel?: string;
+  /** Approximate engine playing strength label (e.g. "3270 Rating"). */
+  ratingLabel?: string;
   description: string;
 }
 
 export type MoveClassification =
   | 'brilliant'
   | 'great'
+  | 'tricky'
   | 'best'
   | 'excellent'
   | 'good'

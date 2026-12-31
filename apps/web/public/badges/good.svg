@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="-4 -4 108 108" fill="none">
   <circle cx="50" cy="50" r="50" fill="#96AF8B" />
-  <!-- Glyph from the palette (24x24) scaled to 66% of the medallion -->
-  <g transform="translate(17 17) scale(2.75)">
+  <!-- Glyph from the palette (24x24) scaled to 86% of the medallion -->
+  <g transform="translate(6.8 6.8) scale(3.6)">
           <path d="M18.9 6.6A1.45 1.45 0 0 1 20.95 8.65L10.75 18.85A1.45 1.45 0 0 1 8.7 18.85L3.95 14.1A1.45 1.45 0 0 1 6.0 12.05L9.72 15.77L18.9 6.6Z" fill="#FFFFFF" />
   </g>
 </svg>

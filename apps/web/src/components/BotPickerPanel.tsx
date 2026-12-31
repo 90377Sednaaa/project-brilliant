@@ -649,7 +649,7 @@ export function BotPickerPanel({
                           // wait until valid before updating live board preview
                         }
                       }}
-                      placeholder="Paste FEN (optional)"
+                      placeholder="rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
                       className="w-full rounded-[7px] border border-white/10 bg-[#1e1d1a] px-2.5 py-2 font-mono text-[16px] text-ink placeholder:text-ink-dim focus:border-[#81b64c] focus:outline-none"
                     />
                     {fenDraft.trim() && (

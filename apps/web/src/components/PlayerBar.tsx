@@ -175,13 +175,13 @@ export const PlayerBar = React.memo(function PlayerBar({
           </div>
         )}
 
-        <div className="min-w-0">
-          <div className="flex items-center gap-1.5 min-w-0">
-            <span className="truncate text-[15px] font-bold text-ink leading-tight">
+        <div className="flex min-w-0 flex-col justify-center">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <span className="truncate text-[15px] font-bold leading-none text-ink">
               {player.name}
             </span>
             {player.rating !== undefined && (
-              <span className="text-[13px] font-semibold text-ink-muted tabular-nums shrink-0">
+              <span className="shrink-0 text-[13px] font-semibold leading-none text-ink-muted tabular-nums">
                 ({player.rating})
               </span>
             )}
@@ -191,33 +191,35 @@ export const PlayerBar = React.memo(function PlayerBar({
               </span>
             )}
             {accuracy !== undefined && (
-              <span className="inline-flex shrink-0 items-center rounded-[5px] bg-[#1c3432] px-1.5 py-[2px] text-[11px] font-mono font-bold text-[#8df5ed] tabular-nums">
+              <span className="inline-flex shrink-0 items-center rounded-[5px] bg-[#1c3432] px-1.5 py-[2px] font-mono text-[11px] font-bold text-[#8df5ed] tabular-nums">
                 {accuracy.toFixed(1)}%
               </span>
             )}
           </div>
 
-          <div className="mt-0.5 flex h-[23px] flex-nowrap items-center gap-1 overflow-hidden">
-            {capturedPieces.length > 0 && (
-              <span className="inline-flex shrink-0 items-center gap-0 rounded-[5px] bg-white/[0.04] px-1 py-0.5">
-                {capturedPieces.slice(0, 15).map((role, idx) => (
-                  <img
-                    key={`${role}-${idx}`}
-                    src={getPieceAssetUrl(pieceSetId, `${capturedColor}${ROLE_TO_CODE[role]}`)}
-                    alt=""
-                    aria-hidden="true"
-                    draggable={false}
-                    className="-ml-1 h-[19px] w-[19px] shrink-0 first:ml-0"
-                  />
-                ))}
-              </span>
-            )}
-            {materialAdvantage > 0 && (
-              <span className="ml-1 shrink-0 font-mono text-[12px] font-bold tabular-nums text-[#a9d874]">
-                +{materialAdvantage}
-              </span>
-            )}
-          </div>
+          {(capturedPieces.length > 0 || materialAdvantage > 0) && (
+            <div className="mt-1 flex h-[20px] flex-nowrap items-center gap-1 overflow-hidden">
+              {capturedPieces.length > 0 && (
+                <span className="inline-flex shrink-0 items-center gap-0 rounded-[5px] bg-white/[0.04] px-1 py-0.5">
+                  {capturedPieces.slice(0, 15).map((role, idx) => (
+                    <img
+                      key={`${role}-${idx}`}
+                      src={getPieceAssetUrl(pieceSetId, `${capturedColor}${ROLE_TO_CODE[role]}`)}
+                      alt=""
+                      aria-hidden="true"
+                      draggable={false}
+                      className="-ml-1 h-[18px] w-[18px] shrink-0 first:ml-0"
+                    />
+                  ))}
+                </span>
+              )}
+              {materialAdvantage > 0 && (
+                <span className="ml-1 shrink-0 font-mono text-[12px] font-bold leading-none tabular-nums text-[#a9d874]">
+                  +{materialAdvantage}
+                </span>
+              )}
+            </div>
+          )}
         </div>
       </div>
 

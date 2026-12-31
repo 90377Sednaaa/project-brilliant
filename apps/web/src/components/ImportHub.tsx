@@ -263,13 +263,15 @@ export function ImportHub({
     }
     setError(null);
     try {
+      const cleaned = text.replace(/^["']|["']$/g, '').trim();
+      const parts = cleaned.split(/\s+/);
       const isFen =
-        !text.includes('[') &&
-        !text.includes('\n') &&
-        text.split('/').length === 8 &&
-        text.split(/\s+/).length >= 4 &&
-        text.split(/\s+/).length <= 6;
-      const game = isFen ? parseFenGame(text) : parsePgnGame(text, { source: 'pgn' });
+        !cleaned.includes('[') &&
+        !cleaned.includes('\n') &&
+        cleaned.split('/').length === 8 &&
+        parts.length >= 2 &&
+        parts.length <= 6;
+      const game = isFen ? parseFenGame(cleaned) : parsePgnGame(text, { source: 'pgn' });
       onLoadGame(applyPerspective(game), !isFen);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not parse PGN or FEN.');
@@ -647,7 +649,7 @@ export function ImportHub({
             rows={7}
             value={pgnInput}
             onChange={(e) => setPgnInput(e.target.value)}
-            placeholder={'1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 ...\n\nor paste a single-line FEN position'}
+            placeholder={'1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 ...\n\nor paste a FEN, e.g. rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1'}
             className="pb-input min-h-[168px] w-full rounded-[10px] p-3.5 font-mono text-[16px] leading-relaxed sm:text-[13px]"
           />
 

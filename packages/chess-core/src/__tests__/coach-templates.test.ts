@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
+  REVIEW_DEPTH_PRESETS,
   SPOKEN_COACH_CATALOG,
   buildCoachFeedback,
   buildParsedMoveFromFen,
+  classifyMove,
   formatRefutationReadable,
   formatRetryPieceHint,
   formatSanReadable,
@@ -14,6 +16,7 @@ import type { MoveClassification, ParsedMove, TacticalMotif } from '../types.js'
 const ALL_CLASSIFICATIONS: MoveClassification[] = [
   'brilliant',
   'great',
+  'tricky',
   'best',
   'excellent',
   'good',
@@ -213,5 +216,37 @@ describe('Predetermined spoken coach catalog & dynamic templates', () => {
     expect(formatRetryPieceHint('Kf8')).toBe('try moving your king');
     expect(formatRetryPieceHint('O-O')).toBe('try castling');
     expect(formatRetryPieceHint('e4')).toBe('try moving a pawn');
+  });
+
+  it('classifies sharp moves with only one strong opponent reply as tricky', () => {
+    const mv = moveFromPgn('1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. d3 *');
+    const res = classifyMove({
+      move: mv,
+      evalBefore: {
+        fen: mv.fenBefore,
+        depth: 18,
+        lines: [
+          { multipv: 1, depth: 18, score: { type: 'cp', value: 40 }, pv: ['c2c3'] },
+          { multipv: 2, depth: 18, score: { type: 'cp', value: 10 }, pv: ['d2d3'] },
+        ],
+      },
+      evalAfterScore: { type: 'cp', value: -30 },
+      evalAfterResult: {
+        fen: mv.fenAfter,
+        depth: 18,
+        lines: [
+          // Opponent has only ONE strong reply (+30cp for Black = -30 White); #2 reply drops to +180 White (-180 Black)
+          { multipv: 1, depth: 18, score: { type: 'cp', value: -30 }, pv: ['g8f6'] },
+          { multipv: 2, depth: 18, score: { type: 'cp', value: 180 }, pv: ['h7h6'] },
+        ],
+      },
+      prevMaterialDiff: 0,
+      isBook: false,
+      prevMoveWasBlunderOrMistake: false,
+    });
+    expect(res.classification).toBe('tricky');
+    expect(REVIEW_DEPTH_PRESETS.maximum.depth).toBe(26);
+    expect(REVIEW_DEPTH_PRESETS.maximum.multiPv).toBe(3);
+    expect(REVIEW_DEPTH_PRESETS.maximum.ratingLabel).toBe('3560 Rating');
   });
 });

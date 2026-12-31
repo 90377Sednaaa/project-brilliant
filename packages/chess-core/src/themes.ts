@@ -217,6 +217,14 @@ export const CLASSIFICATION_META: Record<MoveClassification, ClassificationMeta>
     bgTint: 'rgba(92, 139, 176, 0.18)',
     textColor: '#98c1e3',
   },
+  tricky: {
+    id: 'tricky',
+    label: 'Tricky',
+    symbol: '!?',
+    color: '#a855f7',
+    bgTint: 'rgba(168, 85, 247, 0.16)',
+    textColor: '#d8b4fe',
+  },
   best: {
     id: 'best',
     label: 'Best',
@@ -286,6 +294,7 @@ export const CLASSIFICATION_META: Record<MoveClassification, ClassificationMeta>
 export const CLASSIFICATION_ORDER: MoveClassification[] = [
   'brilliant',
   'great',
+  'tricky',
   'best',
   'excellent',
   'good',

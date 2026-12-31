@@ -53,6 +53,7 @@ const PIECE_VALUE: Record<string, number> = {
 const CLASS_SEVERITY: Record<MoveClassification, number> = {
   brilliant: 0,
   great: 0,
+  tricky: 1,
   best: 0,
   book: 0,
   excellent: 1,
@@ -871,6 +872,8 @@ export interface ClassifyMoveInput {
   evalBefore: EngineEvalResult;
   evalAfterScore: EngineScore;
   evalAfterWdl?: EngineWdl;
+  /** Optional full MultiPV evaluation after the played move (enables `tricky` trap detection). */
+  evalAfterResult?: EngineEvalResult;
   prevMaterialDiff: number;
   isBook: boolean;
   prevMoveWasBlunderOrMistake: boolean;
@@ -893,6 +896,7 @@ export function classifyMove(input: ClassifyMoveInput): {
     evalBefore,
     evalAfterScore,
     evalAfterWdl,
+    evalAfterResult,
     isBook,
     prevMoveWasBlunderOrMistake,
     brilliantOptions,
@@ -1097,6 +1101,29 @@ export function classifyMove(input: ClassifyMoveInput): {
     classification = 'blunder';
   }
 
+  // Tricky (!?): playable/sharp move where the opponent has only ONE narrow reply
+  // (large win-probability gap between opponent's #1 and #2 responses in `evalAfterResult`).
+  if (
+    !allowedForcedMate &&
+    evalAfterResult &&
+    evalAfterResult.lines.length >= 2 &&
+    (classification === 'good' || classification === 'inaccuracy' || classification === 'excellent') &&
+    winProbLoss <= 10.5 &&
+    moverAfter >= 25
+  ) {
+    const oppColor = opposite(move.color);
+    const oppLine1 = evalAfterResult.lines[0];
+    const oppLine2 = evalAfterResult.lines[1];
+    if (oppLine1 && oppLine2) {
+      const oppWp1 = winProbForColor(wdlToWinProbability(oppLine1.wdl, oppLine1.score), oppColor);
+      const oppWp2 = winProbForColor(wdlToWinProbability(oppLine2.wdl, oppLine2.score), oppColor);
+      const oppReplyGap = oppWp1 - oppWp2;
+      if (oppReplyGap >= 14 && oppWp2 <= 58) {
+        classification = 'tricky';
+      }
+    }
+  }
+
   // Garbage-time CP backstop when already overwhelmingly winning (>= 90% win probability)
   classification = applyGarbageTimeCpBackstop({
     classification,
@@ -1251,6 +1278,7 @@ export function buildGameReview(
       evalBefore,
       evalAfterScore: effectiveAfterScore,
       evalAfterWdl: move.isCheckmate ? undefined : evalAfterLine?.wdl,
+      evalAfterResult: move.isCheckmate ? undefined : evalAfterRes,
       prevMaterialDiff,
       isBook,
       prevMoveWasBlunderOrMistake: prevWasBlunderOrMistake,

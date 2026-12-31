@@ -15,15 +15,16 @@ interface ClassificationBadgeProps {
 }
 
 const SIZE_PX = {
-  xs: 18,
-  sm: 22,
-  md: 28,
-  lg: 40,
+  xs: 20,
+  sm: 25,
+  md: 32,
+  lg: 44,
 } as const;
 
 const BADGE_FILE: Record<MoveClassification, string> = {
   brilliant: 'brilliant.svg',
   great: 'great.svg',
+  tricky: 'tricky.svg',
   best: 'best.svg',
   excellent: 'excellent.svg',
   good: 'good.svg',

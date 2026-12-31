@@ -37,7 +37,7 @@ const VARIANT_CONFIG = {
  */
 function BrilliantGlyphGroup() {
   return (
-    <g transform="translate(17 17) scale(2.75)">
+    <g transform="translate(6.8 6.8) scale(3.6)">
       <rect x="6.1" y="4.2" width="3.7" height="10.2" rx="1.2" fill="#FFFFFF" />
       <rect x="6.1" y="16.1" width="3.7" height="3.7" rx="1.2" fill="#FFFFFF" />
       <rect x="14.2" y="4.2" width="3.7" height="10.2" rx="1.2" fill="#FFFFFF" />
@@ -52,7 +52,7 @@ function BrilliantGlyphGroup() {
  */
 function GreatGlyphGroup() {
   return (
-    <g transform="translate(17 17) scale(2.75)">
+    <g transform="translate(6.8 6.8) scale(3.6)">
       <rect x="9.9" y="4.2" width="4.2" height="10.4" rx="1.4" fill="#FFFFFF" />
       <rect x="9.9" y="16.2" width="4.2" height="3.7" rx="1.4" fill="#FFFFFF" />
     </g>
@@ -105,7 +105,7 @@ export const BrilliantMoveOverlay = React.memo(function BrilliantMoveOverlay({
 
   return (
     <>
-      {/* Flat tile wash on the destination square (fades out in settled stage) */}
+      {/* Translucent tile wash on the destination square so the piece stays visible during intro */}
       <div
         aria-hidden="true"
         data-brilliant-wash={variant === 'brilliant' ? 'true' : undefined}
@@ -118,8 +118,8 @@ export const BrilliantMoveOverlay = React.memo(function BrilliantMoveOverlay({
           height: '12.5%',
           backgroundColor: cfg.bg,
           backgroundImage: 'none',
-          opacity: isIntro ? 1 : 0,
-          transition: reducedMotion ? 'none' : 'opacity 460ms ease',
+          opacity: isIntro ? 0.52 : 0,
+          transition: reducedMotion ? 'none' : 'opacity 420ms ease',
         }}
       />
 
@@ -150,8 +150,8 @@ export const BrilliantMoveOverlay = React.memo(function BrilliantMoveOverlay({
               r="50"
               fill={cfg.bg}
               style={{
-                opacity: isIntro ? 0 : 1,
-                transition: reducedMotion ? 'none' : 'opacity 380ms ease 90ms',
+                opacity: isIntro ? 0.18 : 1,
+                transition: reducedMotion ? 'none' : 'opacity 320ms ease 60ms',
               }}
             />
             {variant === 'great' ? <GreatGlyphGroup /> : <BrilliantGlyphGroup />}

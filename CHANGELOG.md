@@ -10,6 +10,27 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [0.5.0] — 2026-12-31
+
+### Added
+- **Tricky (`!?`) move classification** (`types.ts`, `themes.ts`, `review.ts`, `coach-templates.ts`, `tricky.svg`, `ClassificationBadge.tsx`, `review-insights.ts`):
+  - Flags sharp, playable moves where the opponent has only one narrow reply (large win-probability gap between #1 and #2 responses), with a purple `#A855F7` medallion and predetermined spoken/written coach lines.
+- **Engine Strength & Analysis settings** (`types.ts`, `engine.ts`, `storage.ts`, `SettingsPanel.tsx`):
+  - Added the **Maximum** review preset (`Depth 26 · MultiPV 3 · ~1 min 30 sec · 3560 Rating`) and labeled all presets with approximate time and strength.
+  - Added **Game Review** (`Chess Engine` + `Strength` selector) and **Analysis** (`Chess Engine`, `Maximum Time`, `Number of Lines` `1–5`) sections in Settings → Engine.
+
+### Changed
+- **Larger evaluation badges & inner SVG glyphs** (`ChessBoardStage.tsx`, `ClassificationBadge.tsx`, `public/badges/*.svg`, `BrilliantMoveOverlay.tsx`):
+  - Scaled inner SVG glyphs from `2.75` (~66%) to `3.6` (~86%) across all 12 evaluation medallions and inline `Great`/`Brilliant` morph SVGs.
+  - Increased on-board badge sizing (`0.415 → 0.50 × squarePx`, max `54px`) and UI badge sizes (`xs: 20, sm: 25, md: 32, lg: 44`).
+
+### Fixed
+- **PlayerBar vertical alignment** (`PlayerBar.tsx`): Only renders the captured-pieces row when pieces are captured or material advantage is positive, centering player names and ratings cleanly beside the avatar.
+- **Great / Brilliant intro tile wash** (`BrilliantMoveOverlay.tsx`): Uses translucent `0.52` wash opacity during intro so the piece on the destination square remains visible.
+- **FEN import handling** (`ImportHub.tsx`, `BotPickerPanel.tsx`): Handles quoted and 2–6 field FENs cleanly and displays the standard starting FEN (`rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1`) in placeholders.
+
+---
+
 ## [0.4.9] — 2026-12-31
 
 ### Added

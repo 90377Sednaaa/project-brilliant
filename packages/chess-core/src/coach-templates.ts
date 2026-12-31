@@ -294,6 +294,8 @@ export const SPOKEN_COACH_CATALOG: Readonly<Record<string, string>> = {
     'A bold tactical sacrifice that trades material for a powerful, unstoppable initiative.',
   'great:generic':
     'Great find! That was the critical move that holds the position together or turns the tide in your favor.',
+  'tricky:generic':
+    'A tricky move that sets a real practical problem. Your opponent has to find the single best reply or risk falling behind.',
 
   // --- Special & Generic classification fallbacks ---
   'book:theory':
@@ -766,6 +768,19 @@ export function renderWrittenCoachFeedback(input: RenderWrittenCoachInput): Rend
         .filter(Boolean)
         .join(' ');
       tacticalTag = primaryPlayed ? formatMotifTag(primaryPlayed.kind) : 'Critical Move';
+      break;
+
+    case 'tricky':
+      headline = buildMotifHeadline(moveLabel, classification, primaryPlayed, slots) ?? `${moveLabel} is tricky!`;
+      explanation = [
+        'A sharp practical try that leaves your opponent with only one strong reply.',
+        primaryPlayed ? `${capitalize(primaryPlayed.summary)}.` : '',
+        bestHint,
+        evalPhrase,
+      ]
+        .filter(Boolean)
+        .join(' ');
+      tacticalTag = 'Practical Trap';
       break;
 
     case 'best':

@@ -47,6 +47,10 @@ export interface UserPreferences {
   pieceSetId: PieceSetId;
   soundPackId: SoundPackId;
   depthPreset: ReviewDepthPresetId;
+  /** Maximum live analysis search time in seconds (0 = unlimited). */
+  analysisMaxTimeSec?: number;
+  /** Number of principal variation lines shown during live analysis (1–5). */
+  analysisMultiPv?: number;
   showBestMoveArrow: boolean;
   /** Piece slide duration preference ('instant' = 0ms, 'fast' = 110ms, 'normal' = 170ms). */
   moveAnimationSpeed?: 'instant' | 'fast' | 'normal';
@@ -95,6 +99,8 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   pieceSetId: 'brilliant-hd',
   soundPackId: 'classic',
   depthPreset: 'balanced',
+  analysisMaxTimeSec: 5,
+  analysisMultiPv: 3,
   showBestMoveArrow: true,
   moveAnimationSpeed: 'normal',
   expressiveAnimations: true,

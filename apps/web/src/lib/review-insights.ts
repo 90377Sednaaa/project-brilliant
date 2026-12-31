@@ -184,6 +184,8 @@ export function formatClassificationHeadline(
       return `${moveLabel} is brilliant`;
     case 'great':
       return `${moveLabel} is a great move`;
+    case 'tricky':
+      return `${moveLabel} is tricky`;
     case 'best':
       return `${moveLabel} is the best move`;
     case 'excellent':

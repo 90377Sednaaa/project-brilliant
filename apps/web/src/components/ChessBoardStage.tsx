@@ -2639,7 +2639,7 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
   // to compensate for the 4/108 SVG transparent padding -> ~38.4% visible circle,
   // floored at 16px for small phones and capped at 44px on large desktops).
   const squarePx = boardBox ? boardBox.width / 8 : 0;
-  const badgeSizePx = squarePx > 0 ? Math.max(16, Math.min(44, Math.round(squarePx * 0.415))) : 34;
+  const badgeSizePx = squarePx > 0 ? Math.max(20, Math.min(54, Math.round(squarePx * 0.50))) : 42;
   const badgePos = badge ? squareToPercentPosition(badge.square, orientation, squarePx, badgeSizePx) : null;
   const trailRgb = moveVfx?.movedColor === 'black' ? '0,0,0' : '255,255,255';
 
