@@ -10,6 +10,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [0.5.1] — 2026-12-31
+
+### Fixed
+- **Great / Brilliant / Checkmate / Winner tile wash layering** (`BrilliantMoveOverlay.tsx`, `MateResultOverlay.tsx`): Raised all intro tile washes from `z-[3]` to `z-[12]` (above Chessground's sliding `piece.anim` `z-index: 8`) and restored solid opaque washes (`opacity: 1`) so animating pieces stay cleanly covered during the intro flash and reveal smoothly on settle.
+- **Winner & Checkmate intro centering** (`MateResultOverlay.tsx`): Centered `introCy` at exact `(cr.row + 0.5) * sq` instead of `0.57` / `0.60`, and vertically centered `WinnerGlyphGroup` (`translate(0 2)`) and `WinnerGlyphSvg` (`viewBox="14 22 72 56"`).
+
+---
+
 ## [0.5.0] — 2026-12-31
 
 ### Added

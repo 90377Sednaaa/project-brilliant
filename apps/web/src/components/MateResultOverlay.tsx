@@ -28,13 +28,13 @@ function CheckmateGlyphGroup() {
   return <path fillRule="evenodd" d={CHECKMATE_GLYPH_PATH} fill="#FFFFFF" />;
 }
 
-/** White winner crown + base bar group (from public/badges/winner.svg). */
+/** White winner crown + base bar group (centered vertically around y=50 inside the 0..100 box). */
 function WinnerGlyphGroup() {
   return (
-    <>
+    <g transform="translate(0 2)">
       <path d={WINNER_CROWN_PATH} fill="#FFFFFF" />
       <rect x="24.5" y="66" width="51" height="7" rx="3.5" fill="#FFFFFF" />
-    </>
+    </g>
   );
 }
 
@@ -47,7 +47,7 @@ export function WinnerGlyphSvg({
   style?: React.CSSProperties;
 }) {
   return (
-    <svg viewBox="14 20 72 56" className={className} style={style} aria-hidden="true">
+    <svg viewBox="14 22 72 56" className={className} style={style} aria-hidden="true">
       <WinnerGlyphGroup />
     </svg>
   );
@@ -178,7 +178,7 @@ export const MateResultOverlay = React.memo(function MateResultOverlay({
     if (!cr) return null;
     const corner = cornerCenterPx(cr.col, cr.row, sq, badgeSizePx);
     const introCx = (cr.col + 0.5) * sq;
-    const introCy = (cr.row + (kind === 'loss' ? 0.6 : 0.57)) * sq;
+    const introCy = (cr.row + 0.5) * sq;
     const sizePx = isIntro ? introBoxPx : badgeSizePx;
     const centerX = isIntro ? introCx : corner.cx;
     const centerY = isIntro ? introCy : corner.cy;
@@ -224,30 +224,30 @@ export const MateResultOverlay = React.memo(function MateResultOverlay({
 
   return (
     <>
-      {/* Red wash on the mated king's square (fades out as check highlight clears) */}
+      {/* Solid red wash on the mated king's square (above piece.anim z-8, fades out as check highlight clears) */}
       {lossCr && (
         <div
           aria-hidden="true"
           data-mate-wash="loss"
-          className="pb-mate-wash pointer-events-none absolute z-[3]"
+          className="pb-mate-wash pointer-events-none absolute z-[12]"
           style={{
             left: `${lossCr.col * 12.5}%`,
             top: `${lossCr.row * 12.5}%`,
             width: '12.5%',
             height: '12.5%',
             backgroundColor: '#e5483d',
-            opacity: isIntro ? 0.9 : 0,
+            opacity: isIntro ? 1 : 0,
             transition: reducedMotion ? 'none' : 'opacity 460ms ease',
           }}
         />
       )}
 
-      {/* Full flat green tile on the winner's square (fades out in settled stage) */}
+      {/* Full flat green tile on the winner's square (above piece.anim z-8, fades out in settled stage) */}
       {winCr && (
         <div
           aria-hidden="true"
           data-mate-wash="win"
-          className="pb-mate-wash pointer-events-none absolute z-[3]"
+          className="pb-mate-wash pointer-events-none absolute z-[12]"
           style={{
             left: `${winCr.col * 12.5}%`,
             top: `${winCr.row * 12.5}%`,

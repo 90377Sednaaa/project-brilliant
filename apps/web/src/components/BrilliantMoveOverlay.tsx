@@ -105,12 +105,12 @@ export const BrilliantMoveOverlay = React.memo(function BrilliantMoveOverlay({
 
   return (
     <>
-      {/* Translucent tile wash on the destination square so the piece stays visible during intro */}
+      {/* Solid flat tile wash on the destination square (above sliding piece.anim z-8, fades out when settled) */}
       <div
         aria-hidden="true"
         data-brilliant-wash={variant === 'brilliant' ? 'true' : undefined}
         data-great-wash={variant === 'great' ? 'true' : undefined}
-        className="pb-mate-wash pointer-events-none absolute z-[3]"
+        className="pb-mate-wash pointer-events-none absolute z-[12]"
         style={{
           left: `${cr.col * 12.5}%`,
           top: `${cr.row * 12.5}%`,
@@ -118,8 +118,8 @@ export const BrilliantMoveOverlay = React.memo(function BrilliantMoveOverlay({
           height: '12.5%',
           backgroundColor: cfg.bg,
           backgroundImage: 'none',
-          opacity: isIntro ? 0.52 : 0,
-          transition: reducedMotion ? 'none' : 'opacity 420ms ease',
+          opacity: isIntro ? 1 : 0,
+          transition: reducedMotion ? 'none' : 'opacity 460ms ease',
         }}
       />
 
@@ -150,8 +150,8 @@ export const BrilliantMoveOverlay = React.memo(function BrilliantMoveOverlay({
               r="50"
               fill={cfg.bg}
               style={{
-                opacity: isIntro ? 0.18 : 1,
-                transition: reducedMotion ? 'none' : 'opacity 320ms ease 60ms',
+                opacity: isIntro ? 0 : 1,
+                transition: reducedMotion ? 'none' : 'opacity 380ms ease 90ms',
               }}
             />
             {variant === 'great' ? <GreatGlyphGroup /> : <BrilliantGlyphGroup />}
