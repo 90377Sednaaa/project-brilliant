@@ -3,7 +3,7 @@ import { parseFen } from 'chessops/fen';
 import { parseSan } from 'chessops/san';
 import { formatScore } from './engine.js';
 import { detectMoveMotifs } from './motifs.js';
-import { formatSpokenCoachMessage } from './tts.js';
+import { renderWrittenCoachFeedback, resolveSpokenCoachLine } from './coach-templates.js';
 import type {
   AiCoachProvider,
   AiCoachRequest,
@@ -22,34 +22,6 @@ export interface CoachFeedbackContext {
   refutationPvUci?: string[];
   refutationLineSan?: string[];
   isDubiousBook?: boolean;
-}
-
-function capitalize(text: string): string {
-  if (!text) return text;
-  return text.charAt(0).toUpperCase() + text.slice(1);
-}
-
-function describeMoveAction(move: ParsedMove): string {
-  if (move.isCheckmate) return `Delivers checkmate on ${move.to}`;
-  if (move.isCastle) {
-    return move.to === 'g1' || move.to === 'g8'
-      ? 'Castles kingside to safeguard the king'
-      : 'Castles queenside and activates the rook';
-  }
-  if (move.isPromotion && move.promotion) return `Promotes on ${move.to}`;
-  if (move.isCapture && move.capturedPiece) {
-    return move.isCheck
-      ? `Captures the ${move.capturedPiece} on ${move.to} with check`
-      : `Captures the ${move.capturedPiece} on ${move.to}`;
-  }
-  if (move.isCheck) return `Gives check on ${move.to}`;
-  return `Plays ${move.san}`;
-}
-
-function formatMotifTag(kind: string): string {
-  return kind
-    .replace(/_/g, ' ')
-    .replace(/\b\w/g, (ch) => ch.toUpperCase());
 }
 
 function formatClockCallout(move: ParsedMove, classification: MoveClassification): string | undefined {
@@ -86,185 +58,40 @@ export function buildCoachFeedback(
 ): CoachFeedback {
   const { motifs, motifArrows } = detectMoveMotifs({
     move,
+    classification,
     evalBefore: context?.evalBefore,
     evalAfter: context?.evalAfter,
     bestPvUci: context?.bestPvUci,
     refutationPvUci: context?.refutationPvUci,
   });
 
-  const primaryRef = motifs.find((m) => m.source === 'refutation');
-  const primaryBest = motifs.find((m) => m.source === 'best');
-  const primaryPlayed = motifs.find((m) => m.source === 'played');
   const refutationLineSan =
     context?.refutationLineSan && context.refutationLineSan.length > 0
       ? context.refutationLineSan
       : undefined;
-  const refPreview = refutationLineSan?.slice(0, 3).join(' ');
   const clockNote = formatClockCallout(move, classification);
 
-  const bestHint =
-    bestMoveSan && bestMoveSan !== move.san
-      ? `${bestMoveSan} was stronger here${primaryBest ? ` (${primaryBest.summary})` : ''}.`
-      : '';
-  const evalPhrase = `Evaluation is now ${evalAfterStr}.`;
+  const { headline, explanation, tacticalTag } = renderWrittenCoachFeedback({
+    move,
+    classification,
+    motifs,
+    bestMoveSan,
+    refutationLineSan,
+    evalAfterStr,
+    prevWasBlunder,
+    openingName,
+    isDubiousBook: context?.isDubiousBook,
+    clockNote,
+  });
 
-  let headline = '';
-  let explanation = '';
-  let tacticalTag: string | undefined;
-
-  switch (classification) {
-    case 'book':
-      headline = context?.isDubiousBook
-        ? `${move.san} is a dubious book move`
-        : `${move.san} is a book move`;
-      if (context?.isDubiousBook) {
-        explanation = [
-          openingName
-            ? `A known but speculative line in the ${openingName}.`
-            : 'A known opening gambit or sideline that gives up objective advantage.',
-          bestHint,
-          evalPhrase,
-        ]
-          .filter(Boolean)
-          .join(' ');
-        tacticalTag = 'Dubious Theory';
-      } else {
-        explanation = openingName
-          ? `Standard theory in the ${openingName}.`
-          : 'Follows established opening theory and develops cleanly.';
-        tacticalTag = 'Opening Theory';
-      }
-      break;
-    case 'brilliant':
-      headline = `${move.san} is brilliant!`;
-      explanation = [
-        `A bold sacrifice that keeps the initiative intact.`,
-        primaryPlayed ? `${capitalize(primaryPlayed.summary)}.` : `${describeMoveAction(move)}.`,
-        evalPhrase,
-      ]
-        .filter(Boolean)
-        .join(' ');
-      tacticalTag = primaryPlayed ? formatMotifTag(primaryPlayed.kind) : 'Sacrifice';
-      break;
-    case 'great':
-      headline = `${move.san} is a great find!`;
-      explanation = [
-        primaryPlayed
-          ? `${capitalize(primaryPlayed.summary)} — the only move that holds or turns the game.`
-          : `${describeMoveAction(move)} — the only move that maintains the edge or turns the game around.`,
-        evalPhrase,
-      ]
-        .filter(Boolean)
-        .join(' ');
-      tacticalTag = primaryPlayed ? formatMotifTag(primaryPlayed.kind) : 'Critical Move';
-      break;
-    case 'best':
-      if (move.isCheckmate) {
-        headline = `${move.san} is the best move`;
-        explanation = `Game over! ${move.san} finishes the game with checkmate.`;
-      } else if (bestMoveSan && bestMoveSan !== move.san) {
-        headline = `${move.san} is one of the best moves`;
-        explanation = [
-          primaryPlayed
-            ? `${capitalize(primaryPlayed.summary)} — equally strong alongside ${bestMoveSan}.`
-            : `${describeMoveAction(move)} — an equally strong top choice alongside ${bestMoveSan}.`,
-          evalPhrase,
-        ].join(' ');
-      } else {
-        headline = `${move.san} is the best move`;
-        explanation = [
-          primaryPlayed
-            ? `${capitalize(primaryPlayed.summary)}, matching the engine's top choice.`
-            : `${describeMoveAction(move)} and matches the engine's top choice.`,
-          evalPhrase,
-        ].join(' ');
-      }
-      tacticalTag = move.isCheckmate
-        ? 'Checkmate'
-        : primaryPlayed && primaryPlayed.priority >= 60
-          ? formatMotifTag(primaryPlayed.kind)
-          : move.isCheck
-            ? 'Check'
-            : undefined;
-      break;
-    case 'excellent':
-      headline = `${move.san} is excellent`;
-      explanation = [
-        primaryPlayed ? `${capitalize(primaryPlayed.summary)}.` : `${describeMoveAction(move)}, staying nearly equal to the top engine line.`,
-        evalPhrase,
-      ].join(' ');
-      break;
-    case 'good':
-      headline = `${move.san} is solid`;
-      explanation = [
-        primaryPlayed ? `${capitalize(primaryPlayed.summary)}.` : 'A playable choice that keeps you in the game.',
-        bestHint || evalPhrase,
-      ]
-        .filter(Boolean)
-        .join(' ');
-      break;
-    case 'inaccuracy':
-      headline = `${move.san} is an inaccuracy`;
-      explanation = [
-        primaryRef
-          ? `${capitalize(primaryRef.summary)}${refPreview ? ` (${refPreview})` : ''}.`
-          : 'Gives up a small slice of your advantage.',
-        bestHint,
-        evalPhrase,
-      ]
-        .filter(Boolean)
-        .join(' ');
-      tacticalTag = primaryRef ? formatMotifTag(primaryRef.kind) : 'Slight Slip';
-      break;
-    case 'mistake':
-      headline = `${move.san} is a mistake`;
-      explanation = [
-        primaryRef
-          ? `${capitalize(primaryRef.summary)}${refPreview ? ` (${refPreview})` : ''}.`
-          : refPreview
-            ? `Allows ${refPreview}.`
-            : 'There was a much cleaner continuation.',
-        bestHint,
-        clockNote,
-        evalPhrase,
-      ]
-        .filter(Boolean)
-        .join(' ');
-      tacticalTag = primaryRef ? formatMotifTag(primaryRef.kind) : 'Turning Point';
-      break;
-    case 'miss':
-      headline = `${move.san} is a miss`;
-      explanation = [
-        primaryBest
-          ? `Missed ${bestMoveSan ?? 'a tactical chance'}: ${primaryBest.summary}.`
-          : prevWasBlunder
-            ? `Your opponent left a tactical opening, and ${move.san} lets them off the hook.`
-            : 'Misses a sharper tactical chance.',
-        bestHint,
-        clockNote,
-        evalPhrase,
-      ]
-        .filter(Boolean)
-        .join(' ');
-      tacticalTag = primaryBest ? formatMotifTag(primaryBest.kind) : 'Missed Chance';
-      break;
-    case 'blunder':
-      headline = `${move.san} is a blunder`;
-      explanation = [
-        primaryRef
-          ? `${capitalize(primaryRef.summary)}${refPreview ? ` (refutation: ${refPreview})` : ''}.`
-          : refPreview
-            ? `Allows the refutation ${refPreview}.`
-            : 'Drops significant material or walks into a decisive tactic.',
-        bestHint,
-        clockNote,
-        evalPhrase,
-      ]
-        .filter(Boolean)
-        .join(' ');
-      tacticalTag = primaryRef ? formatMotifTag(primaryRef.kind) : 'Critical Error';
-      break;
-  }
+  const { spokenKey, spokenText } = resolveSpokenCoachLine({
+    classification,
+    motifs,
+    move,
+    bestMoveSan,
+    prevWasBlunder,
+    isDubiousBook: context?.isDubiousBook,
+  });
 
   return {
     headline,
@@ -281,7 +108,8 @@ export function buildCoachFeedback(
     motifs: motifs.length > 0 ? motifs : undefined,
     motifArrows: motifArrows.length > 0 ? motifArrows : undefined,
     clockNote,
-    spokenText: formatSpokenCoachMessage(move.san, headline, explanation),
+    spokenKey,
+    spokenText,
   };
 }
 

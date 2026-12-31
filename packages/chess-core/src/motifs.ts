@@ -449,7 +449,7 @@ function detectHangingPawns(
     out.push({
       kind: 'hanging_pawn',
       source: 'refutation',
-      priority: refCapturesThisPawn ? 66 : 64,
+      priority: refCapturesThisPawn ? 71 : 64,
       attackerSq,
       targetSqs: [pawnSq],
       piece: 'pawn',
@@ -729,10 +729,11 @@ function detectAttackF2F7(
 
   const attackerSq = makeSquare(moveToSq);
   const brush = source === 'refutation' ? 'threat' : 'best';
+  const landedOnTarget = moveToSq === targetSq;
   return {
     kind: 'attack_f2_f7',
     source,
-    priority: 72,
+    priority: landedOnTarget ? 72 : 56,
     attackerSq,
     targetSqs: [targetSqName],
     piece: movedPiece.role,

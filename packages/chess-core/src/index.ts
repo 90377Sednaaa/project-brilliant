@@ -6,6 +6,7 @@ export * from './engine.js';
 export * from './motifs.js';
 export * from './review.js';
 export * from './coach.js';
+export * from './coach-templates.js';
 export * from './session.js';
 export * from './tts.js';
 export * from './themes.js';
