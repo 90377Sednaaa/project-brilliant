@@ -10,6 +10,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [0.4.9] — 2026-12-31
+
+### Added
+- **Dynamic Game Review AI detection & template filling** (`motifs.ts`, `coach-templates.ts`, `coach.ts`):
+  - Expanded 4-state deterministic motif detection with pin-aware Static Exchange Evaluation (SEE): **hanging pawns** (with opening-gambit and safe-trade false-positive guards), **hanging pieces**, **bad trades / losing exchanges**, **missed free captures**, **trapped pieces**, **overloaded defenders**, **deflection**, **f2/f7 attacks**, **king safety**, **promotions**, **simplification**, and **sacrifices**.
+  - Dynamic written Coach templates fill exact piece, square, refutation, and stronger-move slots while naming pieces in plain English (e.g. **Bishop to d7**, **King to f8**, **Knight takes e4**, **Castling kingside**) across headlines, explanations, What-If cards, and retry hints.
+  - Added a finite, coordinate-free predetermined spoken voice catalog (`SPOKEN_COACH_CATALOG`) keyed by `(classification, motif, piece)` so recurring coaching lines reuse the exact same TTS audio across games.
+- **Persistent IndexedDB TTS audio cache** (`tts-cache.ts`, `tts-engine.ts`, `SettingsPanel.tsx`, `storage.ts`):
+  - Automatically saves synthesized audio clips for **Kokoro**, **Piper**, and **BYOK Cloud TTS** in a dedicated `project-brilliant-tts-cache` IndexedDB store (split metadata/binary stores, 60 MB / 450-clip LRU eviction, silent fallback in private mode).
+  - Cache-first playback replays saved voice lines instantly via Web Audio without waiting for Kokoro/Piper WASM models to warm up.
+  - Aligned **Listen / Explain** with auto-read and prefetch (`spokenText`), updated mobile review bubbles to display motif-specific headlines, and added a **Cached voice lines** status & **Clear cache** control in Settings → Voice.
+
+---
+
 ## [0.4.8] — 2026-12-28
 
 ### Fixed
