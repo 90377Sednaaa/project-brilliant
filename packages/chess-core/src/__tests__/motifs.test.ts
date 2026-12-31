@@ -191,4 +191,93 @@ describe('Dynamic motif detection', () => {
     });
     expect(res.motifs.some((m) => m.kind === 'sacrifice' && m.source === 'played')).toBe(true);
   });
+
+  // --- Whole-branch review regression tests ---
+
+  it('does NOT emit hanging_pawn for safely defended pawns (SEE zombie-attacker regression)', () => {
+    // 1. e4 d5 (d5 defended by Qd8) with refutation exd5
+    const scandi = moveFromPgn('1. e4 d5 *');
+    const resScandi = detectMoveMotifs({
+      move: scandi,
+      classification: 'good',
+      evalBefore: { type: 'cp', value: 25 },
+      evalAfter: { type: 'cp', value: 45 },
+      refutationPvUci: ['e4d5'],
+    });
+    expect(resScandi.motifs.some((m) => m.kind === 'hanging_pawn')).toBe(false);
+
+    // White pawn on e4 defended by Qf3, attacked by Nf6 with refutation Nxe4
+    const fen = 'rnbqkb1r/pppp1ppp/5n2/4p3/4P3/5Q2/PPPP1PPP/RNB1KBNR w KQkq - 0 4';
+    const mv = moveFromFen(fen, 'h2', 'h3', undefined, 7);
+    const resDefended = detectMoveMotifs({
+      move: mv,
+      classification: 'mistake',
+      evalBefore: { type: 'cp', value: 20 },
+      evalAfter: { type: 'cp', value: -100 },
+      refutationPvUci: ['f6e4'],
+    });
+    expect(resDefended.motifs.some((m) => m.kind === 'hanging_pawn')).toBe(false);
+  });
+
+  it('does NOT flag a queen defended by its own king as hanging_piece', () => {
+    // White queen on d4 attacked by Black queen on d8, defended by White king on c3
+    const fen = '3qk3/8/8/8/3Q4/2K5/7P/8 w - - 0 30';
+    const mv = moveFromFen(fen, 'h2', 'h3', undefined, 59);
+    const res = detectMoveMotifs({
+      move: mv,
+      classification: 'good',
+      evalBefore: { type: 'cp', value: 0 },
+      evalAfter: { type: 'cp', value: 0 },
+    });
+    expect(res.motifs.some((m) => m.kind === 'hanging_piece' && m.piece === 'queen')).toBe(false);
+  });
+
+  it('does NOT emit hanging_pawn on out-of-book gambits like 1. d4 d5 2. c4 with good/undefined classification', () => {
+    const mv = moveFromPgn('1. d4 d5 2. c4 *');
+    const resGood = detectMoveMotifs({
+      move: mv,
+      classification: 'good',
+      evalBefore: { type: 'cp', value: 25 },
+      evalAfter: { type: 'cp', value: 20 },
+      refutationPvUci: ['d5c4'],
+    });
+    expect(resGood.motifs.some((m) => m.kind === 'hanging_pawn')).toBe(false);
+
+    const resUnclassified = detectMoveMotifs({
+      move: mv,
+      evalBefore: { type: 'cp', value: 25 },
+      evalAfter: { type: 'cp', value: 20 },
+      refutationPvUci: ['d5c4'],
+    });
+    expect(resUnclassified.motifs.some((m) => m.kind === 'hanging_pawn')).toBe(false);
+  });
+
+  it('does NOT falsely flag an attacked piece as trapped_piece while the king is in check', () => {
+    // Black queen moves c4->c3+, checking White king on e1 diagonally AND attacking White rook on a5 diagonally
+    // (Ra5 cannot block d2 or capture c3, so probe.dests(a5) is empty only because White is in check!)
+    const fenBefore = '6k1/8/8/R7/2q5/8/6PP/4K3 w - - 0 30';
+    const mv = moveFromFen(fenBefore, 'h2', 'h3', undefined, 59);
+    const res = detectMoveMotifs({
+      move: mv,
+      classification: 'blunder',
+      evalBefore: { type: 'cp', value: 0 },
+      evalAfter: { type: 'cp', value: -500 },
+      refutationPvUci: ['c4c3'],
+    });
+    expect(res.motifs.some((m) => m.kind === 'trapped_piece')).toBe(false);
+  });
+
+  it('does NOT flag harmless h2-h3 luft as king_safety during an unrelated error', () => {
+    // White is castled kingside, leaves queen on d3 hanging while playing h2-h3
+    const fen = 'r2q1rk1/ppp2ppp/2n5/3p4/8/3Q1N2/PPP2PPP/R4RK1 w - - 0 14';
+    const mv = moveFromFen(fen, 'h2', 'h3', undefined, 27);
+    const res = detectMoveMotifs({
+      move: mv,
+      classification: 'mistake',
+      evalBefore: { type: 'cp', value: 40 },
+      evalAfter: { type: 'cp', value: -120 },
+      refutationPvUci: ['c6b4'],
+    });
+    expect(res.motifs.some((m) => m.kind === 'king_safety')).toBe(false);
+  });
 });

@@ -572,7 +572,7 @@ export abstract class ChunkedWorkerTtsAdapter implements TtsAdapter {
     }
     const pendingLookup = this.pendingLookups.get(cacheKey);
     if (pendingLookup) {
-      if (priority < pendingLookup.priority) {
+      if (priority <= pendingLookup.priority) {
         pendingLookup.priority = priority;
         pendingLookup.cancelled = false;
       }

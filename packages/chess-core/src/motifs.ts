@@ -114,7 +114,7 @@ function legalAttackersTo(
   side: Color,
   occupied: SquareSet
 ): SquareSet {
-  const candidates = pos.kingAttackers(targetSq, side, occupied);
+  const candidates = pos.kingAttackers(targetSq, side, occupied).intersect(occupied);
   if (candidates.isEmpty()) return candidates;
   const kingSq = pos.board.kingOf(side);
   if (kingSq === undefined) return candidates;
@@ -126,18 +126,23 @@ function legalAttackersTo(
     if (!piece || piece.color !== side) continue;
     if (piece.role === 'king') {
       const occAfter = occupied.without(fromSq).with(targetSq);
-      if (pos.kingAttackers(targetSq, enemy, occAfter).without(targetSq).isEmpty()) {
+      if (pos.kingAttackers(targetSq, enemy, occAfter).intersect(occAfter).without(targetSq).isEmpty()) {
         legal = legal.with(fromSq);
       }
       continue;
     }
     const occWithout = occupied.without(fromSq);
-    const pinCheck = pos.kingAttackers(kingSq, enemy, occWithout).without(targetSq);
+    const pinCheck = pos
+      .kingAttackers(kingSq, enemy, occWithout)
+      .intersect(occWithout)
+      .without(targetSq);
     if (pinCheck.isEmpty()) {
       legal = legal.with(fromSq);
     } else if (ray(fromSq, kingSq).has(targetSq)) {
+      const occAfterMove = occWithout.with(targetSq);
       const stillPinned = pos
-        .kingAttackers(kingSq, enemy, occWithout.with(targetSq))
+        .kingAttackers(kingSq, enemy, occAfterMove)
+        .intersect(occAfterMove)
         .without(targetSq);
       if (stillPinned.isEmpty()) legal = legal.with(fromSq);
     }
@@ -203,7 +208,13 @@ function isHangingOrLoose(pos: Chess, sq: Square, piece: Piece): { hanging: bool
   const occupied = pos.board.occupied;
   const attackers = legalAttackersTo(pos, sq, enemy, occupied);
   if (attackers.isEmpty()) return { hanging: false, loose: false };
-  const defenders = legalAttackersTo(pos, sq, piece.color, occupied);
+
+  // Pin-aware SEE is the ground truth for whether the piece is actually losing material
+  // (correctly handles king defenders recapturing an unsupported attacker).
+  const seeLoss = staticExchangeLossCp(pos, sq);
+  if (seeLoss <= 0) return { hanging: false, loose: false };
+
+  const defenders = pos.kingAttackers(sq, piece.color, occupied).intersect(occupied);
   if (defenders.isEmpty()) return { hanging: true, loose: true };
 
   let minAttacker = 100;
@@ -211,7 +222,10 @@ function isHangingOrLoose(pos: Chess, sq: Square, piece: Piece): { hanging: bool
     const role = pos.board.getRole(aSq);
     if (role) minAttacker = Math.min(minAttacker, ROLE_VALUE[role]);
   }
-  return { hanging: false, loose: minAttacker < ROLE_VALUE[piece.role] };
+  return {
+    hanging: seeLoss >= ROLE_CP[piece.role],
+    loose: minAttacker < ROLE_VALUE[piece.role] || seeLoss > 0,
+  };
 }
 
 function detectFork(pos: Chess, sq: Square, source: MotifSource): TacticalMotif | null {
@@ -406,14 +420,19 @@ function detectHangingPawns(
   refutationPvUci: string[] | undefined,
   classification: MoveClassification | undefined
 ): TacticalMotif[] {
-  if (classification === 'book' || classification === 'brilliant') return [];
+  if (classification === 'book' || (classification && POSITIVE_CLASSIFICATIONS.has(classification))) {
+    return [];
+  }
   const mover = move.color;
   const enemy = opposite(mover);
   const toSq = parseSquare(move.to);
   const refFirst = refutationPvUci?.[0] ? parseUci(refutationPvUci[0]) : undefined;
   const refTargetSq = refFirst && 'to' in refFirst ? refFirst.to : undefined;
+  const hasEvals = Boolean(evalBefore && evalAfter);
   const dropCp = moverEvalDropCp(evalBefore, evalAfter, mover);
-  const isErrorClass = classification ? ERROR_CLASSIFICATIONS.has(classification) : false;
+
+  // Never flag a pawn offer / opening gambit when engine evaluation did not drop objectively.
+  if (hasEvals && dropCp < 50) return [];
 
   const out: TacticalMotif[] = [];
   for (const sq of posAfter.board[mover]) {
@@ -423,7 +442,7 @@ function detectHangingPawns(
     if (seeLossAfter < 100) continue;
 
     const refCapturesThisPawn = refTargetSq === sq;
-    if (!refCapturesThisPawn && dropCp < 70 && !isErrorClass) continue;
+    if (!refCapturesThisPawn && dropCp < 70) continue;
 
     // False-positive guard: skip pawns that were already hanging before the move
     // unless this move moved the pawn itself or the refutation immediately takes it.
@@ -438,9 +457,6 @@ function detectHangingPawns(
         continue;
       }
     }
-
-    // Extra guard for unpunished opening gambits / trades when refutation doesn't take it
-    if (!refCapturesThisPawn && dropCp < 70) continue;
 
     const attackers = legalAttackersTo(posAfter, sq, enemy, posAfter.board.occupied);
     const firstAttacker = attackers.first();
@@ -553,8 +569,11 @@ function isPieceTrapped(pos: Chess, sq: Square): boolean {
   if (staticExchangeLossCp(pos, sq) < ROLE_CP[piece.role] - 100) return false;
 
   // Check if owner had the turn — can this piece escape to ANY square without losing >= its value?
+  // If the owner's king is currently in check, `dests(sq)` is artificially restricted to check evasions,
+  // so do not misclassify an attacked piece during a check as "trapped".
   const probe = pos.clone();
   probe.turn = owner;
+  if (probe.isCheck()) return false;
   const dests = probe.dests(sq);
   for (const toSq of dests) {
     const captured = probe.board.get(toSq);
@@ -743,7 +762,6 @@ function detectAttackF2F7(
 }
 
 function detectKingSafety(
-  posBefore: Chess,
   posAfter: Chess,
   move: ParsedMove,
   evalBefore: EngineScore | undefined,
@@ -753,8 +771,9 @@ function detectKingSafety(
 ): TacticalMotif | null {
   if (classification && !ERROR_CLASSIFICATIONS.has(classification)) return null;
   const mover = move.color;
+  const hasEvals = Boolean(evalBefore && evalAfter);
   const dropCp = moverEvalDropCp(evalBefore, evalAfter, mover);
-  if (dropCp < 80 && !classification) return null;
+  if (hasEvals && dropCp < 80) return null;
 
   const kingSq = posAfter.board.kingOf(mover);
   if (kingSq === undefined) return null;
@@ -774,7 +793,18 @@ function detectKingSafety(
     const inShield =
       (isCastledKingside && pawnFile >= 5 && pawnFile <= 7) ||
       (isCastledQueenside && pawnFile >= 0 && pawnFile <= 2);
-    if (inShield) {
+    const rankStep = Math.abs(Math.floor(toSq / 8) - Math.floor(fromSq / 8));
+    const isRoutineEdgeLuft =
+      rankStep === 1 &&
+      ((isCastledKingside && pawnFile === 7) || (isCastledQueenside && pawnFile === 0));
+    const refTargetsKingArea = Boolean(
+      refState &&
+        (refState.pos.isCheck() ||
+          (refState.lastMoveTo !== undefined &&
+            Math.abs((refState.lastMoveTo % 8) - kingFile) <= 2 &&
+            Math.abs(Math.floor(refState.lastMoveTo / 8) - homeRank) <= 2))
+    );
+    if (inShield && (!isRoutineEdgeLuft || refTargetsKingArea)) {
       const kingName = makeSquare(kingSq);
       return {
         kind: 'king_safety',
@@ -811,7 +841,6 @@ function detectKingSafety(
     };
   }
 
-  void posBefore;
   return null;
 }
 
@@ -1127,7 +1156,6 @@ export function detectMoveMotifs(input: DetectMotifsInput): DetectMotifsResult {
     if (overloadedRef) motifs.push(overloadedRef);
 
     const ks = detectKingSafety(
-      posBefore,
       posAfterPlayed,
       move,
       evalBefore,

@@ -742,7 +742,7 @@ export function renderWrittenCoachFeedback(input: RenderWrittenCoachInput): Rend
           : primaryBest
             ? `Passed up ${bestMoveSan ?? 'a sharper option'} (${primaryBest.summary}).`
             : 'Gives up a small slice of your advantage.',
-        bestHint,
+        primaryRef || !primaryBest ? bestHint : '',
         evalPhrase,
       ]
         .filter(Boolean)
@@ -761,7 +761,7 @@ export function renderWrittenCoachFeedback(input: RenderWrittenCoachInput): Rend
             : refPreview
               ? `Allows ${refPreview}.`
               : 'There was a much cleaner continuation.',
-        bestHint,
+        primaryRef || !primaryBest ? bestHint : '',
         clockNote,
         evalPhrase,
       ]
@@ -779,7 +779,7 @@ export function renderWrittenCoachFeedback(input: RenderWrittenCoachInput): Rend
           : prevWasBlunder
             ? `Your opponent left a tactical opening, and ${move.san} lets them off the hook.`
             : 'Misses a sharper tactical chance.',
-        bestHint,
+        primaryBest ? '' : bestHint,
         clockNote,
         evalPhrase,
       ]
@@ -799,7 +799,7 @@ export function renderWrittenCoachFeedback(input: RenderWrittenCoachInput): Rend
             : refPreview
               ? `Allows the refutation ${refPreview}.`
               : 'Drops significant material or walks into a decisive tactic.',
-        bestHint,
+        primaryRef || !primaryBest ? bestHint : '',
         clockNote,
         evalPhrase,
       ]

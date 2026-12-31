@@ -171,4 +171,17 @@ describe('Predetermined spoken coach catalog & dynamic templates', () => {
     expect(fbA.headline.length).toBeLessThanOrEqual(46);
     expect(fbB.headline.length).toBeLessThanOrEqual(46);
   });
+
+  it('does not duplicate bestMoveSan or primaryBest summary in miss explanations', () => {
+    const fen = 'r1bqkb1r/pppp1ppp/2n5/4p3/4n3/5N2/PPPPQPPP/RNB1KB1R w KQkq - 0 5';
+    const mv = moveFromFen(fen, 'h2', 'h3', 9);
+    const fb = buildCoachFeedback(mv, 'miss', 'Qxe4', ['Qxe4', 'd5'], '+0.10', true, undefined, {
+      evalBefore: { type: 'cp', value: 350 },
+      evalAfter: { type: 'cp', value: 10 },
+      bestPvUci: ['e2e4'],
+    });
+    const occurrences = fb.explanation.split('Qxe4').length - 1;
+    expect(occurrences).toBe(1);
+    expect(fb.explanation).not.toContain('was stronger here');
+  });
 });

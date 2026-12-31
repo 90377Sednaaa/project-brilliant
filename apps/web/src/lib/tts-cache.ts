@@ -41,6 +41,7 @@ export interface TtsCacheStats {
 export interface TtsCacheBackend {
   get(key: string): Promise<CachedTtsClip | null>;
   put(clip: CachedTtsClip): Promise<void>;
+  touch?(key: string, lastUsedAt: number): Promise<void>;
   delete(key: string): Promise<void>;
   getAllMeta(): Promise<CachedTtsClipMeta[]>;
   clearByTier(tier: PersistentTtsTier): Promise<void>;
@@ -62,8 +63,9 @@ export interface TtsAudioCache {
 }
 
 export const TTS_CACHE_DB_NAME = 'project-brilliant-tts-cache';
-export const TTS_CACHE_DB_VERSION = 1;
+export const TTS_CACHE_DB_VERSION = 2;
 export const TTS_CACHE_STORE = 'clips';
+export const TTS_CACHE_META_STORE = 'meta';
 export const TTS_CACHE_MAX_BYTES = 60 * 1024 * 1024; // 60 MB
 export const TTS_CACHE_MAX_CLIPS = 450;
 const DEFAULT_TOUCH_INTERVAL_MS = 60_000;
@@ -93,138 +95,183 @@ function emptyStats(): TtsCacheStats {
 }
 
 class IndexedDbTtsCacheBackend implements TtsCacheBackend {
+  private dbPromise: Promise<IDBDatabase> | null = null;
+
   private openDb(): Promise<IDBDatabase> {
     if (typeof indexedDB === 'undefined') {
       return Promise.reject(new Error('IndexedDB unavailable'));
     }
-    return new Promise((resolve, reject) => {
+    if (this.dbPromise) return this.dbPromise;
+    this.dbPromise = new Promise<IDBDatabase>((resolve, reject) => {
       const req = indexedDB.open(TTS_CACHE_DB_NAME, TTS_CACHE_DB_VERSION);
       req.onupgradeneeded = () => {
         const db = req.result;
         if (!db.objectStoreNames.contains(TTS_CACHE_STORE)) {
-          const store = db.createObjectStore(TTS_CACHE_STORE, { keyPath: 'key' });
-          store.createIndex('by_lastUsedAt', 'lastUsedAt', { unique: false });
-          store.createIndex('by_tier', 'tier', { unique: false });
+          db.createObjectStore(TTS_CACHE_STORE, { keyPath: 'key' });
+        }
+        if (!db.objectStoreNames.contains(TTS_CACHE_META_STORE)) {
+          const metaStore = db.createObjectStore(TTS_CACHE_META_STORE, { keyPath: 'key' });
+          metaStore.createIndex('by_lastUsedAt', 'lastUsedAt', { unique: false });
+          metaStore.createIndex('by_tier', 'tier', { unique: false });
         }
       };
-      req.onblocked = () => reject(new Error('TTS cache IndexedDB upgrade blocked'));
+      req.onblocked = () => {
+        this.dbPromise = null;
+        reject(new Error('TTS cache IndexedDB upgrade blocked'));
+      };
       req.onsuccess = () => {
         const db = req.result;
-        db.onversionchange = () => db.close();
+        db.onversionchange = () => {
+          this.dbPromise = null;
+          db.close();
+        };
+        db.onclose = () => {
+          this.dbPromise = null;
+        };
         resolve(db);
       };
-      req.onerror = () => reject(req.error ?? new Error('TTS cache IndexedDB open failed'));
+      req.onerror = () => {
+        this.dbPromise = null;
+        reject(req.error ?? new Error('TTS cache IndexedDB open failed'));
+      };
     });
+    return this.dbPromise;
   }
 
   async get(key: string): Promise<CachedTtsClip | null> {
     const db = await this.openDb();
-    try {
-      return await new Promise<CachedTtsClip | null>((resolve, reject) => {
-        const tx = db.transaction(TTS_CACHE_STORE, 'readonly');
-        const req = tx.objectStore(TTS_CACHE_STORE).get(key);
-        req.onsuccess = () => resolve((req.result as CachedTtsClip | undefined) ?? null);
-        req.onerror = () => reject(req.error);
-      });
-    } finally {
-      db.close();
-    }
+    return new Promise<CachedTtsClip | null>((resolve, reject) => {
+      const tx = db.transaction([TTS_CACHE_STORE, TTS_CACHE_META_STORE], 'readonly');
+      const clipReq = tx.objectStore(TTS_CACHE_STORE).get(key);
+      const metaReq = tx.objectStore(TTS_CACHE_META_STORE).get(key);
+      let clip: { key: string; mimeType: string; data: ArrayBuffer } | undefined;
+      let meta: (CachedTtsClipMeta & { voiceId?: string; createdAt?: number }) | undefined;
+      clipReq.onsuccess = () => {
+        clip = clipReq.result as typeof clip;
+      };
+      metaReq.onsuccess = () => {
+        meta = metaReq.result as typeof meta;
+      };
+      tx.oncomplete = () => {
+        if (!clip || !clip.data || clip.data.byteLength === 0) {
+          resolve(null);
+          return;
+        }
+        resolve({
+          key: clip.key,
+          tier: meta?.tier ?? 'kokoro',
+          voiceId: meta?.voiceId ?? '',
+          mimeType: clip.mimeType || 'audio/wav',
+          data: clip.data,
+          byteLength: meta?.byteLength ?? clip.data.byteLength,
+          createdAt: meta?.createdAt ?? 0,
+          lastUsedAt: meta?.lastUsedAt ?? 0,
+        });
+      };
+      tx.onerror = () => reject(tx.error);
+    });
   }
 
   async put(clip: CachedTtsClip): Promise<void> {
     const db = await this.openDb();
-    try {
-      await new Promise<void>((resolve, reject) => {
-        const tx = db.transaction(TTS_CACHE_STORE, 'readwrite');
-        tx.objectStore(TTS_CACHE_STORE).put(clip);
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => reject(tx.error);
+    return new Promise<void>((resolve, reject) => {
+      const tx = db.transaction([TTS_CACHE_STORE, TTS_CACHE_META_STORE], 'readwrite');
+      tx.objectStore(TTS_CACHE_STORE).put({
+        key: clip.key,
+        mimeType: clip.mimeType,
+        data: clip.data,
       });
-    } finally {
-      db.close();
-    }
+      tx.objectStore(TTS_CACHE_META_STORE).put({
+        key: clip.key,
+        tier: clip.tier,
+        voiceId: clip.voiceId,
+        byteLength: clip.byteLength,
+        createdAt: clip.createdAt,
+        lastUsedAt: clip.lastUsedAt,
+      });
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  }
+
+  async touch(key: string, lastUsedAt: number): Promise<void> {
+    const db = await this.openDb();
+    return new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(TTS_CACHE_META_STORE, 'readwrite');
+      const store = tx.objectStore(TTS_CACHE_META_STORE);
+      const getReq = store.get(key);
+      getReq.onsuccess = () => {
+        const existing = getReq.result as Record<string, unknown> | undefined;
+        if (existing) store.put({ ...existing, lastUsedAt });
+      };
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
   }
 
   async delete(key: string): Promise<void> {
     const db = await this.openDb();
-    try {
-      await new Promise<void>((resolve, reject) => {
-        const tx = db.transaction(TTS_CACHE_STORE, 'readwrite');
-        tx.objectStore(TTS_CACHE_STORE).delete(key);
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => reject(tx.error);
-      });
-    } finally {
-      db.close();
-    }
+    return new Promise<void>((resolve, reject) => {
+      const tx = db.transaction([TTS_CACHE_STORE, TTS_CACHE_META_STORE], 'readwrite');
+      tx.objectStore(TTS_CACHE_STORE).delete(key);
+      tx.objectStore(TTS_CACHE_META_STORE).delete(key);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
   }
 
   async getAllMeta(): Promise<CachedTtsClipMeta[]> {
     const db = await this.openDb();
-    try {
-      return await new Promise<CachedTtsClipMeta[]>((resolve, reject) => {
-        const tx = db.transaction(TTS_CACHE_STORE, 'readonly');
-        const store = tx.objectStore(TTS_CACHE_STORE);
-        const out: CachedTtsClipMeta[] = [];
-        const req = store.openCursor();
-        req.onsuccess = () => {
-          const cursor = req.result;
-          if (!cursor) {
-            resolve(out);
-            return;
-          }
-          const val = cursor.value as Partial<CachedTtsClip> | undefined;
-          if (val?.key && val.tier) {
-            out.push({
-              key: val.key,
-              tier: val.tier,
-              byteLength: typeof val.byteLength === 'number' ? val.byteLength : val.data?.byteLength ?? 0,
-              lastUsedAt: typeof val.lastUsedAt === 'number' ? val.lastUsedAt : 0,
-            });
-          }
-          cursor.continue();
-        };
-        req.onerror = () => reject(req.error);
-      });
-    } finally {
-      db.close();
-    }
+    return new Promise<CachedTtsClipMeta[]>((resolve, reject) => {
+      const tx = db.transaction(TTS_CACHE_META_STORE, 'readonly');
+      const req = tx.objectStore(TTS_CACHE_META_STORE).getAll();
+      req.onsuccess = () => {
+        const rows = (req.result as Array<Partial<CachedTtsClipMeta>>) ?? [];
+        resolve(
+          rows
+            .filter((v): v is CachedTtsClipMeta => Boolean(v?.key && v.tier))
+            .map((v) => ({
+              key: v.key,
+              tier: v.tier,
+              byteLength: typeof v.byteLength === 'number' ? v.byteLength : 0,
+              lastUsedAt: typeof v.lastUsedAt === 'number' ? v.lastUsedAt : 0,
+            }))
+        );
+      };
+      req.onerror = () => reject(req.error);
+    });
   }
 
   async clearByTier(tier: PersistentTtsTier): Promise<void> {
     const db = await this.openDb();
-    try {
-      await new Promise<void>((resolve, reject) => {
-        const tx = db.transaction(TTS_CACHE_STORE, 'readwrite');
-        const store = tx.objectStore(TTS_CACHE_STORE);
-        const req = store.openCursor();
-        req.onsuccess = () => {
-          const cursor = req.result;
-          if (!cursor) return;
-          const val = cursor.value as Partial<CachedTtsClip> | undefined;
-          if (val?.tier === tier) cursor.delete();
-          cursor.continue();
-        };
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => reject(tx.error);
-      });
-    } finally {
-      db.close();
-    }
+    return new Promise<void>((resolve, reject) => {
+      const tx = db.transaction([TTS_CACHE_STORE, TTS_CACHE_META_STORE], 'readwrite');
+      const clipStore = tx.objectStore(TTS_CACHE_STORE);
+      const metaStore = tx.objectStore(TTS_CACHE_META_STORE);
+      const idx = metaStore.index('by_tier');
+      const req = idx.openKeyCursor(IDBKeyRange.only(tier));
+      req.onsuccess = () => {
+        const cursor = req.result;
+        if (!cursor) return;
+        const primaryKey = cursor.primaryKey;
+        metaStore.delete(primaryKey);
+        clipStore.delete(primaryKey);
+        cursor.continue();
+      };
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
   }
 
   async clearAll(): Promise<void> {
     const db = await this.openDb();
-    try {
-      await new Promise<void>((resolve, reject) => {
-        const tx = db.transaction(TTS_CACHE_STORE, 'readwrite');
-        tx.objectStore(TTS_CACHE_STORE).clear();
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => reject(tx.error);
-      });
-    } finally {
-      db.close();
-    }
+    return new Promise<void>((resolve, reject) => {
+      const tx = db.transaction([TTS_CACHE_STORE, TTS_CACHE_META_STORE], 'readwrite');
+      tx.objectStore(TTS_CACHE_STORE).clear();
+      tx.objectStore(TTS_CACHE_META_STORE).clear();
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
   }
 }
 
@@ -253,7 +300,11 @@ export function createTtsAudioCache(options: CreateTtsAudioCacheOptions = {}): T
         if (!record || !record.data || record.data.byteLength === 0) return null;
         const ts = now();
         if (ts - record.lastUsedAt >= touchMinIntervalMs) {
-          void backend.put({ ...record, lastUsedAt: ts }).catch(() => undefined);
+          if (backend.touch) {
+            void backend.touch(key, ts).catch(() => undefined);
+          } else {
+            void backend.put({ ...record, lastUsedAt: ts }).catch(() => undefined);
+          }
         }
         return {
           data: record.data.slice(0),

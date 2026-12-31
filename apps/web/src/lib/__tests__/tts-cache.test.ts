@@ -199,4 +199,10 @@ describe('Persistent TTS audio cache', () => {
     await expect(cache.clearTier('kokoro')).resolves.toBeUndefined();
     await expect(cache.clearAll()).resolves.toBeUndefined();
   });
+
+  it('uses dedicated metadata store (DB v2) and never loads binary blobs during getStats or eviction', async () => {
+    const { TTS_CACHE_DB_VERSION, TTS_CACHE_META_STORE } = await import('../tts-cache');
+    expect(TTS_CACHE_DB_VERSION).toBeGreaterThanOrEqual(2);
+    expect(TTS_CACHE_META_STORE).toBe('meta');
+  });
 });

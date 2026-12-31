@@ -208,6 +208,39 @@ describe('Cache-first TTS engine integration', () => {
     expect(onEnd).toHaveBeenCalledTimes(1);
   });
 
+  it('does not spuriously fail when speak -> stop -> speak hits the same pending disk lookup', async () => {
+    let resolveLookup!: (val: CachedTtsClip | null) => void;
+    const delayedBackend: TtsCacheBackend = {
+      get: () =>
+        new Promise<CachedTtsClip | null>((res) => {
+          resolveLookup = res;
+        }),
+      put: async () => undefined,
+      delete: async () => undefined,
+      getAllMeta: async () => [],
+      clearByTier: async () => undefined,
+      clearAll: async () => undefined,
+    };
+    const cache = createTtsAudioCache({ backend: delayedBackend });
+    const adapter = new TestLocalAdapter(cache);
+    const line = 'You hung a pawn here, giving your opponent a free target.';
+    const onError = vi.fn();
+    const onEnd = vi.fn();
+
+    // First speak starts pending disk lookup, then stop cancels it, then second speak reuses it
+    const p1 = adapter.speak(line, { voiceId: 'af_heart' });
+    adapter.stop();
+    const p2 = adapter.speak(line, { voiceId: 'af_heart', onError, onEnd });
+
+    // Resolve disk lookup as a miss
+    resolveLookup(null);
+    await Promise.all([p1, p2]);
+
+    expect(onError).not.toHaveBeenCalled();
+    expect(onEnd).toHaveBeenCalledTimes(1);
+    expect(adapter.synthCalls).toHaveLength(1);
+  });
+
   it('serves BYOK Cloud TTS from persistent cache across adapter instances with zero repeat fetches', async () => {
     const backend = new MemoryBackend();
     const cache = createTtsAudioCache({ backend });
