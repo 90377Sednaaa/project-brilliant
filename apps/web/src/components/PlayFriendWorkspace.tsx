@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   applyMoveToFen,
+  computeMaterialFromFen,
   getCheckColorForFen,
   getLegalDests,
   getPieceAssetUrl,
@@ -23,6 +24,7 @@ import {
   Link2,
   Loader2,
   LogOut,
+  MoreHorizontal,
   Share2,
   Users,
   Wifi,
@@ -30,6 +32,7 @@ import {
   X,
 } from 'lucide-react';
 import { audioEngine } from '@/lib/audio-engine';
+import { triggerHaptic } from '@/lib/haptics';
 import { useMobileBack } from '@/lib/mobile-back';
 import {
   FriendRoomClient,
@@ -46,7 +49,10 @@ import {
 } from '@/lib/storage';
 import { resolveCoachGender } from '@/lib/tts-engine';
 import {
+  CHECKMATE_SEQUENCE_TOTAL_MS,
   ChessBoardStage,
+  findKingSquare,
+  type BoardKingBadge,
 } from './ChessBoardStage';
 import { resolvePieceAnimationPreset } from '@/lib/piece-animations';
 import { DesktopBoardShell } from './DesktopBoardShell';
@@ -56,10 +62,14 @@ import {
   ResignConfirmDialog,
   type GameOverSummary,
 } from './GameOverOverlay';
+import { MobileBottomSheet } from './MobileBottomSheet';
 import {
+  BotGlyphIcon,
   FlipBoardIcon,
   GameReviewIcon,
+  NextIcon,
   PlayFriendIcon,
+  PrevIcon,
   RematchIcon,
   ResignIcon,
   SettingsIcon,
@@ -162,6 +172,8 @@ export interface PlayFriendWorkspaceProps {
   onAnalyzeGame: (game: ImportedGame) => void;
   onGameFinished?: (game: ImportedGame) => void;
   onOpenSettings: () => void;
+  onImmersiveChange?: (immersive: boolean) => void;
+  hideMobileHeader?: boolean;
 }
 
 export function PlayFriendWorkspace({
@@ -172,6 +184,8 @@ export function PlayFriendWorkspace({
   onAnalyzeGame,
   onGameFinished,
   onOpenSettings,
+  onImmersiveChange,
+  hideMobileHeader = false,
 }: PlayFriendWorkspaceProps) {
   const startFen = useMemo(() => getStartingFen(), []);
   const prefersReducedMotion = usePrefersReducedMotion();
@@ -210,8 +224,20 @@ export function PlayFriendWorkspace({
   const [drawOfferedBy, setDrawOfferedBy] = useState<'me' | 'opponent' | null>(null);
   const [rematchRequestedBy, setRematchRequestedBy] = useState<'me' | 'opponent' | null>(null);
   const [confirmResign, setConfirmResign] = useState(false);
-  const [gameOver, setGameOver] = useState<{ summary: GameOverSummary; result: string; pgn: string } | null>(null);
+  const [mobileOptionsOpen, setMobileOptionsOpen] = useState(false);
+  /** Viewed ply index during match history browsing (null = live position). */
+  const [viewPly, setViewPly] = useState<number | null>(null);
+  const [gameOver, setGameOver] = useState<{
+    summary: GameOverSummary;
+    result: string;
+    pgn: string;
+    isCheckmate: boolean;
+  } | null>(null);
+  const [resultReady, setResultReady] = useState(true);
   const [overlayDismissed, setOverlayDismissed] = useState(false);
+  const [pgnCopied, setPgnCopied] = useState(false);
+  const mobileMoveStripRef = useRef<HTMLDivElement | null>(null);
+  const resultDelayTimerRef = useRef<number | null>(null);
 
   const clientRef = useRef<FriendRoomClient | null>(null);
   const phaseRef = useRef<RoomPhase>('idle');
@@ -253,16 +279,24 @@ export function PlayFriendWorkspace({
   }, [initialRoomCode]);
 
   useEffect(() => {
+    onImmersiveChange?.(phase !== 'idle');
+  }, [phase, onImmersiveChange]);
+
+  useEffect(() => {
     return () => {
+      onImmersiveChange?.(false);
+      if (resultDelayTimerRef.current !== null) {
+        window.clearTimeout(resultDelayTimerRef.current);
+      }
       clientRef.current?.destroy();
       clientRef.current = null;
     };
-  }, []);
+  }, [onImmersiveChange]);
 
   const displayName = username.trim() || 'Guest';
 
   const finalizeGame = useCallback(
-    (summary: GameOverSummary, result: string, finalPlies?: FriendPly[]) => {
+    (summary: GameOverSummary, result: string, finalPlies?: FriendPly[], isMate = false) => {
       if (savedFinishedRef.current) return;
       savedFinishedRef.current = true;
       const usedPlies = finalPlies ?? pliesRef.current;
@@ -273,10 +307,32 @@ export function PlayFriendWorkspace({
         result,
         tcRef.current.label
       );
-      setGameOver({ summary, result, pgn });
+      if (resultDelayTimerRef.current !== null) {
+        window.clearTimeout(resultDelayTimerRef.current);
+        resultDelayTimerRef.current = null;
+      }
+      setViewPly(null);
+      setMobileOptionsOpen(false);
+      setGameOver({ summary, result, pgn, isCheckmate: isMate });
       setOverlayDismissed(false);
       setDrawOfferedBy(null);
       setPhase('finished');
+
+      // Play outcome audio cue
+      if (summary.tone === 'win') void audioEngine.play('Victory');
+      else if (summary.tone === 'loss') void audioEngine.play('Defeat');
+      else void audioEngine.play('Draw');
+
+      // On checkmate, let the Chess.com-style Checkmate/Winner board sequence play unobstructed first
+      if (isMate && !prefersReducedMotion) {
+        setResultReady(false);
+        resultDelayTimerRef.current = window.setTimeout(() => {
+          resultDelayTimerRef.current = null;
+          setResultReady(true);
+        }, CHECKMATE_SEQUENCE_TOTAL_MS);
+      } else {
+        setResultReady(true);
+      }
 
       if (usedPlies.length > 0 && onGameFinished) {
         try {
@@ -288,7 +344,7 @@ export function PlayFriendWorkspace({
         }
       }
     },
-    [onGameFinished]
+    [onGameFinished, prefersReducedMotion]
   );
 
   const beginMatch = useCallback(
@@ -302,12 +358,17 @@ export function PlayFriendWorkspace({
       const initFen = params.fen || getStartingFen();
       const startMs = params.tc.initialSec * 1000;
       savedFinishedRef.current = false;
+      if (resultDelayTimerRef.current !== null) {
+        window.clearTimeout(resultDelayTimerRef.current);
+        resultDelayTimerRef.current = null;
+      }
       setMyColor(params.myAssignedColor);
       setOrientation(params.myAssignedColor);
       setWhiteName(params.wName);
       setBlackName(params.bName);
       setActiveTc(params.tc);
       setPlies([]);
+      setViewPly(null);
       setCurrentFen(initFen);
       setWhiteMs(startMs);
       setBlackMs(startMs);
@@ -315,7 +376,9 @@ export function PlayFriendWorkspace({
       setPendingPromo(null);
       setDrawOfferedBy(null);
       setRematchRequestedBy(null);
+      setMobileOptionsOpen(false);
       setGameOver(null);
+      setResultReady(true);
       setOverlayDismissed(false);
       setErrorMsg(null);
       setPhase('playing');
@@ -385,6 +448,7 @@ export function PlayFriendWorkspace({
           };
           const nextPlies = [...pliesRef.current, nextPly];
           setPlies(nextPlies);
+          setViewPly(null);
           setCurrentFen(res.fen);
           setLastMove([msg.from, msg.to]);
           setWhiteMs(msg.whiteMs);
@@ -409,7 +473,8 @@ export function PlayFriendWorkspace({
                 tone: iWon ? 'win' : 'loss',
               },
               winner === 'white' ? '1-0' : '0-1',
-              nextPlies
+              nextPlies,
+              true
             );
           } else if (getLegalDests(res.fen).size === 0) {
             finalizeGame(
@@ -577,6 +642,10 @@ export function PlayFriendWorkspace({
   };
 
   const handleLeaveRoom = () => {
+    if (resultDelayTimerRef.current !== null) {
+      window.clearTimeout(resultDelayTimerRef.current);
+      resultDelayTimerRef.current = null;
+    }
     clientRef.current?.destroy();
     clientRef.current = null;
     setConnected(false);
@@ -584,7 +653,10 @@ export function PlayFriendWorkspace({
     setRoomCode('');
     setStatusMessage('');
     setErrorMsg(null);
+    setMobileOptionsOpen(false);
+    setViewPly(null);
     setGameOver(null);
+    setResultReady(true);
     setOverlayDismissed(false);
     setDrawOfferedBy(null);
     setRematchRequestedBy(null);
@@ -595,19 +667,23 @@ export function PlayFriendWorkspace({
     onClearInitialRoomCode?.();
   };
 
-  // Native back: cancel promotion / confirm dialogs / result card first, then
-  // leave an active room back to the lobby. In the lobby it falls through.
+  // Native back: cancel promotion / confirm dialogs / options sheet / result card first,
+  // then leave an active room back to the lobby. In the lobby it falls through.
   useMobileBack(() => {
     if (pendingPromo) {
       setPendingPromo(null);
       setBoardSyncNonce((n) => n + 1);
       return true;
     }
+    if (mobileOptionsOpen) {
+      setMobileOptionsOpen(false);
+      return true;
+    }
     if (confirmResign) {
       setConfirmResign(false);
       return true;
     }
-    if (gameOver && !overlayDismissed) {
+    if (gameOver && resultReady && !overlayDismissed) {
       setOverlayDismissed(true);
       return true;
     }
@@ -710,6 +786,7 @@ export function PlayFriendWorkspace({
       };
       const nextPlies = [...pliesRef.current, nextPly];
       setPlies(nextPlies);
+      setViewPly(null);
       setCurrentFen(res.fen);
       setLastMove([orig, dest]);
       setDrawOfferedBy(null);
@@ -743,7 +820,8 @@ export function PlayFriendWorkspace({
             tone: 'win',
           },
           turn === 'white' ? '1-0' : '0-1',
-          nextPlies
+          nextPlies,
+          true
         );
       } else if (getLegalDests(res.fen).size === 0) {
         finalizeGame(
@@ -812,9 +890,6 @@ export function PlayFriendWorkspace({
 
   const handleRematch = () => {
     if (rematchRequestedBy === 'opponent') {
-      const nextHostColor: Color = myColor === 'white' ? 'black' : 'white';
-      const wName = nextHostColor === 'white' ? (clientRef.current?.role === 'host' ? displayName : (myColor === 'white' ? whiteName : blackName)) : (clientRef.current?.role === 'host' ? (myColor === 'white' ? blackName : whiteName) : displayName);
-      const bName = nextHostColor === 'white' ? (wName === whiteName ? blackName : whiteName) : (wName === whiteName ? blackName : whiteName);
       const swappedW = blackName;
       const swappedB = whiteName;
       const myNext: Color = myColor === 'white' ? 'black' : 'white';
@@ -825,8 +900,6 @@ export function PlayFriendWorkspace({
         whiteName: swappedW,
         blackName: swappedB,
       });
-      void wName;
-      void bName;
       beginMatch({ myAssignedColor: myNext, wName: swappedW, bName: swappedB, tc: activeTc });
       return;
     }
@@ -835,16 +908,104 @@ export function PlayFriendWorkspace({
     setStatusMessage('Rematch offer sent…');
   };
 
-  const handleReviewFinished = () => {
-    if (!gameOver?.pgn) return;
-    const parsed = parsePgnGame(gameOver.pgn, { source: 'local' });
+  const buildCurrentPgn = useCallback(() => {
+    if (gameOver?.pgn) return gameOver.pgn;
+    return buildPgnFromPlies(plies, whiteName, blackName, '*', activeTc.label);
+  }, [gameOver?.pgn, plies, whiteName, blackName, activeTc.label]);
+
+  const handleAnalyzeGame = useCallback(() => {
+    if (plies.length === 0) return;
+    const pgn = buildCurrentPgn();
+    const parsed = parsePgnGame(pgn, { source: 'local' });
     parsed.headers['ViewerColor'] = myColor;
     onAnalyzeGame(parsed);
-  };
+  }, [plies.length, buildCurrentPgn, myColor, onAnalyzeGame]);
+
+  const handleSharePgn = useCallback(async (): Promise<boolean> => {
+    if (plies.length === 0) return false;
+    const pgn = buildCurrentPgn();
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(pgn);
+        setPgnCopied(true);
+        window.setTimeout(() => setPgnCopied(false), 1800);
+        return true;
+      }
+    } catch {
+      // fall through
+    }
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = pgn;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      if (ok) {
+        setPgnCopied(true);
+        window.setTimeout(() => setPgnCopied(false), 1800);
+      }
+      return ok;
+    } catch {
+      return false;
+    }
+  }, [plies.length, buildCurrentPgn]);
+
+  const viewedPly = viewPly === null ? plies.length : Math.max(0, Math.min(viewPly, plies.length));
+  const isViewingHistory = viewPly !== null && viewedPly < plies.length;
+  const viewedFen = viewedPly === 0 ? startFen : (plies[viewedPly - 1]?.fenAfter ?? currentFen);
+  const viewedLastMove: [string, string] | undefined =
+    viewedPly === 0
+      ? undefined
+      : plies[viewedPly - 1]
+        ? [plies[viewedPly - 1]!.from, plies[viewedPly - 1]!.to]
+        : lastMove;
+
+  // Keep active move visible in the mobile horizontal filmstrip
+  useEffect(() => {
+    const strip = mobileMoveStripRef.current;
+    if (!strip) return;
+    const active = strip.querySelector<HTMLElement>('[data-active-ply="true"]');
+    if (active) {
+      const targetLeft = active.offsetLeft - strip.clientWidth / 2 + active.offsetWidth / 2;
+      strip.scrollTo({ left: Math.max(0, targetLeft), behavior: 'smooth' });
+    } else if (viewedPly === 0) {
+      strip.scrollTo({ left: 0, behavior: 'smooth' });
+    }
+  }, [viewedPly, plies.length]);
 
   const openingMatch = useMemo(() => matchOpening(plies.map((p) => p.san)), [plies]);
-  const checkColor = useMemo(() => getCheckColorForFen(currentFen) ?? false, [currentFen]);
-  const dests = useMemo(() => getLegalDests(currentFen), [currentFen]);
+  const checkColor = useMemo(() => getCheckColorForFen(viewedFen) ?? false, [viewedFen]);
+  const dests = useMemo(() => (isViewingHistory ? new Map<string, string[]>() : getLegalDests(currentFen)), [isViewingHistory, currentFen]);
+  const material = useMemo(() => computeMaterialFromFen(viewedFen), [viewedFen]);
+
+  const kingBadges = useMemo<BoardKingBadge[]>(() => {
+    if (!gameOver || isViewingHistory) return [];
+    const wSq = findKingSquare(viewedFen, 'white');
+    const bSq = findKingSquare(viewedFen, 'black');
+    if (gameOver.result === '1-0') {
+      return [
+        ...(wSq ? [{ square: wSq, kind: 'win' as const }] : []),
+        ...(bSq ? [{ square: bSq, kind: 'loss' as const }] : []),
+      ];
+    }
+    if (gameOver.result === '0-1') {
+      return [
+        ...(bSq ? [{ square: bSq, kind: 'win' as const }] : []),
+        ...(wSq ? [{ square: wSq, kind: 'loss' as const }] : []),
+      ];
+    }
+    if (gameOver.result === '1/2-1/2') {
+      return [
+        ...(wSq ? [{ square: wSq, kind: 'draw' as const }] : []),
+        ...(bSq ? [{ square: bSq, kind: 'draw' as const }] : []),
+      ];
+    }
+    return [];
+  }, [gameOver, isViewingHistory, viewedFen]);
 
   const topColor: Color = orientation === 'white' ? 'black' : 'white';
   const bottomColor: Color = orientation;
@@ -852,36 +1013,44 @@ export function PlayFriendWorkspace({
   const bottomPlayerName = bottomColor === 'white' ? whiteName : blackName;
   const topClockSec = activeTc.initialSec ? (topColor === 'white' ? whiteMs : blackMs) / 1000 : undefined;
   const bottomClockSec = activeTc.initialSec ? (bottomColor === 'white' ? whiteMs : blackMs) / 1000 : undefined;
+  const topCaptured = material ? (topColor === 'white' ? material.capturedByWhite : material.capturedByBlack) : [];
+  const bottomCaptured = material ? (bottomColor === 'white' ? material.capturedByWhite : material.capturedByBlack) : [];
+  const matDiff = material?.materialDiff ?? 0;
+  const topAdvantage = topColor === 'white' ? Math.max(0, matDiff) : Math.max(0, -matDiff);
+  const bottomAdvantage = bottomColor === 'white' ? Math.max(0, matDiff) : Math.max(0, -matDiff);
 
   const isInMatch = phase === 'playing' || phase === 'finished';
-  const shareUrl = roomCode ? buildRoomShareUrl(roomCode) : '';
+  const showGameOverCard = Boolean(gameOver && resultReady && !overlayDismissed && !isViewingHistory);
+  const showGameOverReopen = Boolean(gameOver && (overlayDismissed || isViewingHistory) && (resultReady || isViewingHistory));
 
   const movePairs = useMemo(() => {
-    const out: Array<{ moveNum: number; white?: string; black?: string }> = [];
+    const out: Array<{ moveNum: number; white?: { san: string; ply: number }; black?: { san: string; ply: number } }> = [];
     for (let i = 0; i < plies.length; i += 2) {
       out.push({
         moveNum: Math.floor(i / 2) + 1,
-        white: plies[i]?.san,
-        black: plies[i + 1]?.san,
+        white: plies[i] ? { san: plies[i]!.san, ply: i + 1 } : undefined,
+        black: plies[i + 1] ? { san: plies[i + 1]!.san, ply: i + 2 } : undefined,
       });
     }
     return out;
   }, [plies]);
 
   const boardNode = (
-    <div className="relative mx-auto aspect-square w-full max-w-[min(100vw,calc(100dvh-220px))] md:max-w-none">
+    <div className="relative mx-auto aspect-square w-full max-w-[min(100vw,calc(100dvh-256px))] md:max-w-none">
       <ChessBoardStage
-        fen={currentFen}
+        fen={viewedFen}
         orientation={orientation}
         boardThemeId={prefs.boardThemeId}
         useCustomBoardColors={prefs.useCustomBoardColors}
         customLightHex={prefs.customLightHex}
         customDarkHex={prefs.customDarkHex}
         pieceSetId={prefs.pieceSetId}
-        lastMove={lastMove}
+        lastMove={viewedLastMove}
         checkColor={checkColor}
-        interactive={phase === 'playing' && activeTurn === myColor}
-        movableColor={phase === 'playing' ? myColor : undefined}
+        kingBadges={kingBadges}
+        isCheckmate={Boolean(gameOver?.isCheckmate)}
+        interactive={phase === 'playing' && activeTurn === myColor && !isViewingHistory}
+        movableColor={phase === 'playing' && !isViewingHistory ? myColor : undefined}
         dests={dests}
         animationDurationMs={(() => {
           if (prefersReducedMotion) return 0;
@@ -911,15 +1080,16 @@ export function PlayFriendWorkspace({
           onCancel={() => setPendingPromo(null)}
         />
       )}
-      {gameOver && !overlayDismissed && (
+      {showGameOverCard && gameOver && (
         <GameOverOverlay
           summary={gameOver.summary}
           stats={null}
           isBotMatch={false}
           canReview={plies.length > 0}
           friendRequestedRematch={rematchRequestedBy === 'opponent'}
-          onReview={handleReviewFinished}
+          onReview={handleAnalyzeGame}
           onRematch={handleRematch}
+          onShare={plies.length > 0 ? handleSharePgn : undefined}
           onPlayBots={() => {
             handleLeaveRoom();
             onSwitchPlayMode('bots');
@@ -928,8 +1098,13 @@ export function PlayFriendWorkspace({
           coachGender={coachGender}
         />
       )}
-      {gameOver && overlayDismissed && (
-        <GameOverReopenChip onOpen={() => setOverlayDismissed(false)} />
+      {showGameOverReopen && (
+        <GameOverReopenChip
+          onOpen={() => {
+            setViewPly(null);
+            setOverlayDismissed(false);
+          }}
+        />
       )}
     </div>
   );
@@ -1083,13 +1258,41 @@ export function PlayFriendWorkspace({
             {movePairs.map((pair) => (
               <div
                 key={pair.moveNum}
-                className="grid grid-cols-[36px_1fr_1fr] items-center px-3 py-1.5 font-mono text-[12px]"
+                className="grid grid-cols-[36px_1fr_1fr] items-center px-3 py-1 font-mono text-[12px]"
               >
                 <span className="text-[11px] font-bold tabular-nums text-ink-dim">
                   {pair.moveNum}.
                 </span>
-                <span className="font-bold text-ink">{pair.white ?? ''}</span>
-                <span className="font-bold text-ink-muted">{pair.black ?? ''}</span>
+                {pair.white ? (
+                  <button
+                    type="button"
+                    onClick={() => setViewPly(pair.white!.ply === plies.length ? null : pair.white!.ply)}
+                    className={`rounded-[4px] px-1.5 py-0.5 text-left font-bold transition-colors ${
+                      viewedPly === pair.white.ply
+                        ? 'bg-[#3b3833] text-white'
+                        : 'text-ink hover:bg-white/[0.06]'
+                    }`}
+                  >
+                    {pair.white.san}
+                  </button>
+                ) : (
+                  <span />
+                )}
+                {pair.black ? (
+                  <button
+                    type="button"
+                    onClick={() => setViewPly(pair.black!.ply === plies.length ? null : pair.black!.ply)}
+                    className={`rounded-[4px] px-1.5 py-0.5 text-left font-bold transition-colors ${
+                      viewedPly === pair.black.ply
+                        ? 'bg-[#3b3833] text-white'
+                        : 'text-ink-muted hover:bg-white/[0.06]'
+                    }`}
+                  >
+                    {pair.black.san}
+                  </button>
+                ) : (
+                  <span />
+                )}
               </div>
             ))}
           </div>
@@ -1157,7 +1360,7 @@ export function PlayFriendWorkspace({
               </button>
               <button
                 type="button"
-                onClick={handleReviewFinished}
+                onClick={handleAnalyzeGame}
                 disabled={plies.length === 0}
                 className="pb-btn-secondary inline-flex min-h-[44px] items-center justify-center gap-1 rounded-[9px] text-[12px] font-bold disabled:opacity-40 md:h-10 md:min-h-0"
               >
@@ -1193,8 +1396,43 @@ export function PlayFriendWorkspace({
   ) : (
     /* ── Lobby / Waiting Sidebar ── */
     <div className="flex min-h-0 flex-1 flex-col">
-      {/* Header */}
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/8 px-3 py-2.5 md:px-4 md:py-3">
+      {/* Mobile 3-way play mode switch when in idle lobby inside the app shell */}
+      {phase === 'idle' && (
+        <div className="flex shrink-0 items-center gap-2 border-b border-white/8 bg-[#262421] px-3 pt-2 pb-2 md:hidden">
+          <div className="grid flex-1 grid-cols-3 gap-0.5 rounded-[9px] bg-[#1e1d1a] p-0.5">
+            {([
+              { id: 'bots', label: 'Bots' },
+              { id: 'friend', label: 'Friend' },
+              { id: 'local', label: 'Local' },
+            ] as const).map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  triggerHaptic('light');
+                  if (item.id !== 'friend') {
+                    handleLeaveRoom();
+                    onSwitchPlayMode(item.id);
+                  }
+                }}
+                aria-pressed={item.id === 'friend'}
+                className={`min-h-[44px] rounded-[7px] px-1.5 text-[11.5px] font-bold transition-colors ${
+                  item.id === 'friend' ? 'bg-[#3b3833] text-ink' : 'text-ink-muted active:bg-white/[0.04]'
+                }`}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Header (desktop always; mobile only when not using the app shell header in idle lobby) */}
+      <div
+        className={`shrink-0 items-center justify-between gap-2 border-b border-white/8 px-3 py-2.5 md:flex md:px-4 md:py-3 ${
+          hideMobileHeader && phase === 'idle' ? 'hidden' : 'flex'
+        }`}
+      >
         <div className="flex min-w-0 items-center gap-2">
           <button
             type="button"
@@ -1543,6 +1781,8 @@ export function PlayFriendWorkspace({
             player={{ name: isInMatch ? topPlayerName : 'Friend' }}
             color={topColor}
             pieceSetId={prefs.pieceSetId}
+            capturedPieces={isInMatch ? topCaptured : undefined}
+            materialAdvantage={isInMatch ? topAdvantage : undefined}
             clockSec={isInMatch ? topClockSec : undefined}
             isActive={phase === 'playing' && activeTurn === topColor}
           />
@@ -1553,6 +1793,8 @@ export function PlayFriendWorkspace({
             player={{ name: isInMatch ? bottomPlayerName : displayName }}
             color={bottomColor}
             pieceSetId={prefs.pieceSetId}
+            capturedPieces={isInMatch ? bottomCaptured : undefined}
+            materialAdvantage={isInMatch ? bottomAdvantage : undefined}
             clockSec={isInMatch ? bottomClockSec : undefined}
             isActive={phase === 'playing' && activeTurn === bottomColor}
           />
@@ -1561,38 +1803,376 @@ export function PlayFriendWorkspace({
       />
 
       {/* Mobile (<768px) layout */}
-      <div className="flex min-h-0 flex-1 flex-col bg-stage pt-[env(safe-area-inset-top)] md:hidden">
+      <div
+        className={`flex min-h-0 flex-1 flex-col bg-stage md:hidden ${
+          phase === 'idle' && hideMobileHeader ? '' : 'pt-[env(safe-area-inset-top)]'
+        }`}
+      >
         {isInMatch ? (
           <>
-            <div className="shrink-0 px-2 pt-1.5">
-              <PlayerBar
-                compact
-                player={{ name: topPlayerName }}
-                color={topColor}
-                pieceSetId={prefs.pieceSetId}
-                clockSec={topClockSec}
-                isActive={phase === 'playing' && activeTurn === topColor}
-              />
+            {/* Compact Mobile Match Top Bar */}
+            <header className="flex min-h-[46px] shrink-0 items-center justify-between gap-2 border-b border-white/8 bg-[#22211f] px-2">
+              <button
+                type="button"
+                onClick={handleLeaveRoom}
+                aria-label="Leave room"
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[10px] text-ink-muted active:bg-white/[0.06] active:text-ink"
+              >
+                <LogOut size={18} />
+              </button>
+              <div className="flex min-w-0 flex-1 flex-col items-center">
+                <div className="flex items-center gap-1.5 text-[12.5px] font-extrabold text-ink">
+                  {connected ? (
+                    <Wifi size={12} className="shrink-0 text-[#81b64c]" aria-hidden="true" />
+                  ) : (
+                    <WifiOff size={12} className="shrink-0 text-[#e05a54]" aria-hidden="true" />
+                  )}
+                  <span className="font-mono tracking-[0.06em]">{roomCode || 'Friend Match'}</span>
+                  <span className="text-[11px] font-semibold text-ink-dim">· {activeTc.label}</span>
+                </div>
+                <span className="truncate text-[11px] font-semibold text-ink-muted">
+                  {phase === 'finished'
+                    ? `${gameOver?.summary.title ?? 'Finished'} · ${gameOver?.result ?? ''}`
+                    : !connected
+                      ? 'Friend disconnected'
+                      : activeTurn === myColor
+                        ? 'Your turn'
+                        : `${topPlayerName}'s turn`}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMobileOptionsOpen(true)}
+                aria-label="Match options"
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[10px] text-ink-muted active:bg-white/[0.06] active:text-ink"
+              >
+                <MoreHorizontal size={20} />
+              </button>
+            </header>
+
+            {/* Match status / draw / rematch banners */}
+            {(errorMsg || (drawOfferedBy === 'opponent' && phase === 'playing') || (rematchRequestedBy === 'opponent' && phase === 'finished')) && (
+              <div className="shrink-0 space-y-1.5 bg-[#22211f] px-3 py-1.5" role="status" aria-live="polite">
+                {errorMsg && (
+                  <div className="flex items-center justify-between gap-2 rounded-[8px] border border-[#e05a54]/30 bg-[#321e1d] px-2.5 py-1.5 text-[11.5px] font-medium text-[#f4b3b0]">
+                    <span className="flex min-w-0 items-center gap-1.5 truncate">
+                      <AlertCircle size={13} className="shrink-0" />
+                      <span className="truncate">{errorMsg}</span>
+                    </span>
+                    {plies.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={handleAnalyzeGame}
+                        className="shrink-0 rounded-[6px] bg-[#4f7f24] px-2.5 py-1 text-[11px] font-extrabold text-white"
+                      >
+                        Review
+                      </button>
+                    )}
+                  </div>
+                )}
+                {drawOfferedBy === 'opponent' && phase === 'playing' && (
+                  <div className="flex items-center justify-between gap-2 rounded-[8px] border border-[#e5a349]/30 bg-[#2d2417] px-2.5 py-1.5">
+                    <span className="inline-flex items-center gap-1.5 text-[12px] font-bold text-[#f7d294]">
+                      <Handshake size={14} />
+                      Draw offered
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          clientRef.current?.send({ type: 'draw-accept' });
+                          finalizeGame(
+                            {
+                              title: 'Draw',
+                              reason: 'Draw agreed by both players.',
+                              tip: 'Rematch anytime to play again with swapped colors.',
+                              tone: 'draw',
+                            },
+                            '1/2-1/2'
+                          );
+                        }}
+                        className="inline-flex min-h-[36px] items-center justify-center rounded-[7px] bg-[#4f7f24] px-3 text-[12px] font-extrabold text-white"
+                      >
+                        Accept
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDrawOfferedBy(null);
+                          clientRef.current?.send({ type: 'draw-decline' });
+                        }}
+                        className="inline-flex min-h-[36px] items-center justify-center rounded-[7px] bg-white/[0.08] px-3 text-[12px] font-bold text-ink-muted"
+                      >
+                        Decline
+                      </button>
+                    </div>
+                  </div>
+                )}
+                {rematchRequestedBy === 'opponent' && phase === 'finished' && (
+                  <div className="flex items-center justify-between gap-2 rounded-[8px] border border-[#81b64c]/35 bg-[#26321f] px-2.5 py-1.5">
+                    <span className="text-[12px] font-bold text-[#d4ecbb]">Friend wants a rematch</span>
+                    <button
+                      type="button"
+                      onClick={handleRematch}
+                      className="inline-flex min-h-[36px] items-center justify-center rounded-[7px] bg-[#4f7f24] px-3 text-[12px] font-extrabold text-white"
+                    >
+                      Accept
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Centered board + compact player bars */}
+            <div className="flex min-h-0 flex-1 flex-col justify-center overflow-hidden">
+              <div className="shrink-0 px-2.5 pb-1">
+                <PlayerBar
+                  compact
+                  player={{ name: topPlayerName }}
+                  color={topColor}
+                  pieceSetId={prefs.pieceSetId}
+                  capturedPieces={topCaptured}
+                  materialAdvantage={topAdvantage}
+                  clockSec={topClockSec}
+                  isActive={phase === 'playing' && activeTurn === topColor}
+                />
+              </div>
+              <div className="shrink-0 px-1">{boardNode}</div>
+              <div className="shrink-0 px-2.5 pt-1">
+                <PlayerBar
+                  compact
+                  player={{ name: bottomPlayerName }}
+                  color={bottomColor}
+                  pieceSetId={prefs.pieceSetId}
+                  capturedPieces={bottomCaptured}
+                  materialAdvantage={bottomAdvantage}
+                  clockSec={bottomClockSec}
+                  isActive={phase === 'playing' && activeTurn === bottomColor}
+                />
+              </div>
             </div>
-            <div className="shrink-0 px-1 py-1">{boardNode}</div>
-            <div className="shrink-0 px-2 pb-1">
-              <PlayerBar
-                compact
-                player={{ name: bottomPlayerName }}
-                color={bottomColor}
-                pieceSetId={prefs.pieceSetId}
-                clockSec={bottomClockSec}
-                isActive={phase === 'playing' && activeTurn === bottomColor}
-              />
+
+            {/* Compact horizontal move filmstrip with history stepping */}
+            <div className="flex h-11 shrink-0 items-center border-t border-white/[0.06] bg-[#262421] px-1">
+              <button
+                type="button"
+                disabled={viewedPly <= 0}
+                onClick={() => {
+                  triggerHaptic('light');
+                  setViewPly(Math.max(0, viewedPly - 1));
+                }}
+                aria-label="Previous move"
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[8px] text-ink-muted disabled:opacity-30 active:bg-white/[0.06]"
+              >
+                <PrevIcon size={18} />
+              </button>
+              <div
+                ref={mobileMoveStripRef}
+                className="pb-strip-fade flex min-w-0 flex-1 items-center gap-1 overflow-x-auto px-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+              >
+                {plies.length === 0 ? (
+                  <span className="truncate px-2 text-[11.5px] font-medium text-ink-dim">
+                    {openingMatch ? `${openingMatch.eco} · ${openingMatch.name}` : myColor === 'white' ? 'Make the first move' : `Waiting for ${whiteName}…`}
+                  </span>
+                ) : (
+                  plies.map((p, idx) => {
+                    const plyNum = idx + 1;
+                    const active = plyNum === viewedPly;
+                    const prefix = idx % 2 === 0 ? `${Math.floor(idx / 2) + 1}. ` : '';
+                    return (
+                      <button
+                        key={plyNum}
+                        type="button"
+                        data-active-ply={active ? 'true' : undefined}
+                        onClick={() => setViewPly(plyNum === plies.length ? null : plyNum)}
+                        className={`shrink-0 rounded-[6px] px-2 py-1 font-mono text-[12px] font-bold transition-colors ${
+                          active ? 'bg-[#3c3a37] text-white' : 'text-ink-muted active:bg-white/[0.06]'
+                        }`}
+                      >
+                        {prefix}
+                        {p.san}
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+              {isViewingHistory ? (
+                <button
+                  type="button"
+                  onClick={() => setViewPly(null)}
+                  className="mx-1 shrink-0 rounded-[6px] bg-[#2e3a24] px-2.5 py-1 text-[11px] font-extrabold text-[#d9f0ba]"
+                >
+                  Live
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={viewedPly >= plies.length}
+                  onClick={() => {
+                    triggerHaptic('light');
+                    const next = viewedPly + 1;
+                    setViewPly(next >= plies.length ? null : next);
+                  }}
+                  aria-label="Next move"
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[8px] text-ink-muted disabled:opacity-30 active:bg-white/[0.06]"
+                >
+                  <NextIcon size={18} />
+                </button>
+              )}
             </div>
-            <div className="flex min-h-0 flex-1 flex-col border-t border-white/8 bg-[#22211f]">
-              {sidebarContent}
+
+            {/* Compact Mobile Match Action Dock */}
+            <div className="shrink-0 border-t border-white/10 bg-[#1f1e1c] px-2 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
+              {phase === 'playing' ? (
+                <div className="grid grid-cols-4 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setMobileOptionsOpen(true)}
+                    className="pb-btn-secondary inline-flex min-h-[44px] items-center justify-center gap-1 rounded-[9px] text-[12px] font-bold"
+                  >
+                    <MoreHorizontal size={15} />
+                    <span>Options</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setOrientation((o) => (o === 'white' ? 'black' : 'white'))}
+                    className="pb-btn-secondary inline-flex min-h-[44px] items-center justify-center gap-1 rounded-[9px] text-[12px] font-bold"
+                  >
+                    <FlipBoardIcon size={15} />
+                    <span>Flip</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={drawOfferedBy === 'me' || !connected}
+                    onClick={() => {
+                      setDrawOfferedBy('me');
+                      clientRef.current?.send({ type: 'draw-offer' });
+                    }}
+                    className="pb-btn-secondary inline-flex min-h-[44px] items-center justify-center gap-1 rounded-[9px] text-[12px] font-bold disabled:opacity-45"
+                  >
+                    <Handshake size={14} />
+                    <span>{drawOfferedBy === 'me' ? 'Sent' : 'Draw'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmResign(true)}
+                    className="inline-flex min-h-[44px] items-center justify-center gap-1 rounded-[9px] bg-[#362221] text-[12px] font-bold text-[#f2a8a4] active:bg-[#472a29]"
+                  >
+                    <ResignIcon size={14} />
+                    <span>Resign</span>
+                  </button>
+                </div>
+              ) : (
+                <div className="grid grid-cols-[1.35fr_1fr_auto] gap-1.5">
+                  <button
+                    type="button"
+                    onClick={handleAnalyzeGame}
+                    disabled={plies.length === 0}
+                    className="pb-btn-primary inline-flex min-h-[46px] items-center justify-center gap-1.5 rounded-[10px] px-3 text-[13px] font-black disabled:opacity-45"
+                  >
+                    <GameReviewIcon size={17} />
+                    <span>Game Review</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleRematch}
+                    disabled={rematchRequestedBy === 'me'}
+                    className={`${
+                      rematchRequestedBy === 'opponent' ? 'pb-btn-primary' : 'pb-btn-secondary'
+                    } inline-flex min-h-[46px] items-center justify-center gap-1.5 rounded-[10px] px-2.5 text-[12.5px] font-extrabold disabled:opacity-60`}
+                  >
+                    <RematchIcon size={15} />
+                    <span>
+                      {rematchRequestedBy === 'me'
+                        ? 'Waiting…'
+                        : rematchRequestedBy === 'opponent'
+                          ? 'Accept'
+                          : 'Rematch'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMobileOptionsOpen(true)}
+                    aria-label="More options"
+                    className="pb-btn-secondary inline-flex min-h-[46px] w-11 items-center justify-center rounded-[10px]"
+                  >
+                    <MoreHorizontal size={18} />
+                  </button>
+                </div>
+              )}
             </div>
           </>
         ) : (
           <div className="flex min-h-0 flex-1 flex-col bg-[#22211f]">{sidebarContent}</div>
         )}
       </div>
+
+      {/* Mobile Match Options Sheet (includes Game Review, Share PGN, Flip, New Room, Play Bots) */}
+      <MobileBottomSheet
+        open={mobileOptionsOpen}
+        onClose={() => setMobileOptionsOpen(false)}
+        title="Match Options"
+      >
+        <div className="space-y-2 px-4 pt-3 pb-2">
+          <button
+            type="button"
+            disabled={plies.length === 0}
+            onClick={() => {
+              setMobileOptionsOpen(false);
+              handleAnalyzeGame();
+            }}
+            className="flex min-h-[48px] w-full items-center gap-3 rounded-[11px] bg-[#2a3324] px-3.5 text-left text-[13.5px] font-extrabold text-[#d9f0ba] active:bg-[#35432c] disabled:opacity-40"
+          >
+            <GameReviewIcon size={20} />
+            <span>Analyze in Game Review</span>
+          </button>
+          <button
+            type="button"
+            disabled={plies.length === 0}
+            onClick={() => {
+              void handleSharePgn();
+            }}
+            className="flex min-h-[48px] w-full items-center gap-3 rounded-[11px] bg-[#302e2b] px-3.5 text-left text-[13.5px] font-bold text-ink active:bg-[#3a3733] disabled:opacity-40"
+          >
+            {pgnCopied ? <Check size={18} className="text-[#a9d874]" /> : <Share2 size={18} />}
+            <span>{pgnCopied ? 'PGN Copied!' : 'Copy Game PGN'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setOrientation((o) => (o === 'white' ? 'black' : 'white'));
+              setMobileOptionsOpen(false);
+            }}
+            className="flex min-h-[48px] w-full items-center gap-3 rounded-[11px] bg-[#302e2b] px-3.5 text-left text-[13.5px] font-bold text-ink active:bg-[#3a3733]"
+          >
+            <FlipBoardIcon size={19} />
+            <span>Flip Board</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setMobileOptionsOpen(false);
+              handleLeaveRoom();
+            }}
+            className="flex min-h-[48px] w-full items-center gap-3 rounded-[11px] bg-[#302e2b] px-3.5 text-left text-[13.5px] font-bold text-ink active:bg-[#3a3733]"
+          >
+            <Users size={18} />
+            <span>New Room / Lobby</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setMobileOptionsOpen(false);
+              handleLeaveRoom();
+              onSwitchPlayMode('bots');
+            }}
+            className="flex min-h-[48px] w-full items-center gap-3 rounded-[11px] bg-[#302e2b] px-3.5 text-left text-[13.5px] font-bold text-ink active:bg-[#3a3733]"
+          >
+            <BotGlyphIcon size={20} />
+            <span>Play vs. Bots</span>
+          </button>
+        </div>
+      </MobileBottomSheet>
 
       {confirmResign && (
         <ResignConfirmDialog

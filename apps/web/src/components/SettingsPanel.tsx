@@ -2,17 +2,21 @@
 
 import { CoachAvatar, type CoachGender } from './CoachAvatar';
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { triggerHaptic } from '@/lib/haptics';
 import { useMobileBack } from '@/lib/mobile-back';
 import {
   BYOK_PROVIDER_PRESETS,
   BYOK_THINKING_LEVELS,
   getByokProviderPreset,
+  getReviewPresetTimeLabel,
   inferByokProviderPreset,
   REVIEW_DEPTH_PRESETS,
   type ByokModelOption,
   type ByokProviderPresetId,
   type ByokThinkingLevel,
   type ReviewDepthPresetId,
+  type StockfishVariant,
   type TtsVoiceOption,
 } from '@project-brilliant/chess-core';
 import {
@@ -53,7 +57,7 @@ import {
   testByokTtsConnection,
 } from '@/lib/byok-test';
 import { useDialogFocusTrap } from './GameOverOverlay';
-import { getRecommendedReviewWorkerCount } from '@/lib/stockfish-engine';
+import { getRecommendedReviewWorkerCount, STOCKFISH_VARIANT_META } from '@/lib/stockfish-engine';
 import {
   clearAllTtsCache,
   getTtsCacheStats,
@@ -95,20 +99,26 @@ function SettingsCard({
   children: React.ReactNode;
 }) {
   return (
-    <section className="pb-card rounded-[14px] p-4 sm:p-5">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex items-start gap-3">
-          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] bg-[#34312d] text-ink-muted">
-            {icon}
-          </span>
-          <div className="min-w-0">
-            <h2 className="text-[15.5px] font-extrabold leading-tight tracking-[-0.01em] text-ink">{title}</h2>
-            {subtitle && <p className="mt-1 max-w-[58ch] text-[12px] leading-snug text-ink-muted">{subtitle}</p>}
+    <section className="pb-card rounded-[14px] p-3.5 sm:p-5">
+      <div className="flex items-start gap-3">
+        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] bg-[#34312d] text-ink-muted">
+          {icon}
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center justify-between gap-x-2.5 gap-y-1">
+            <h2 className="text-[15.5px] font-extrabold leading-tight tracking-[-0.01em] text-balance text-ink">
+              {title}
+            </h2>
+            {right && <div className="shrink-0">{right}</div>}
           </div>
+          {subtitle && (
+            <p className="mt-1 max-w-[58ch] text-[12px] leading-snug text-pretty text-ink-muted">
+              {subtitle}
+            </p>
+          )}
         </div>
-        {right && <div className="shrink-0">{right}</div>}
       </div>
-      <div className="mt-4 space-y-4">{children}</div>
+      <div className="mt-3.5 space-y-3.5 sm:mt-4 sm:space-y-4">{children}</div>
     </section>
   );
 }
@@ -125,21 +135,26 @@ function ToggleRow({
   onChange: () => void;
 }) {
   return (
-    <div className="flex items-center justify-between gap-4">
-      <div className="min-w-0">
-        <div className="text-[13px] font-bold text-ink">{title}</div>
-        {description && <div className="mt-0.5 text-[11.5px] leading-snug text-ink-muted">{description}</div>}
-      </div>
-      <button
-        type="button"
-        role="switch"
-        aria-checked={checked}
-        aria-label={title}
-        onClick={onChange}
-        className="pb-toggle shrink-0"
-        data-checked={checked}
-      />
-    </div>
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      onClick={() => {
+        triggerHaptic('light');
+        onChange();
+      }}
+      className="flex min-h-[48px] w-full items-center justify-between gap-3.5 rounded-[8px] py-1 text-left transition-colors [-webkit-tap-highlight-color:transparent] active:bg-white/[0.04] sm:min-h-[40px]"
+    >
+      <span className="min-w-0 flex-1">
+        <span className="block text-[13.5px] font-bold leading-snug text-ink sm:text-[13px]">{title}</span>
+        {description && (
+          <span className="mt-0.5 block text-[12px] leading-snug text-pretty text-ink-muted sm:text-[11.5px]">
+            {description}
+          </span>
+        )}
+      </span>
+      <span className="pb-toggle shrink-0" data-checked={checked} aria-hidden="true" />
+    </button>
   );
 }
 
@@ -192,6 +207,31 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
   }>({ busy: false, items: [] });
   const [customModelMode, setCustomModelMode] = useState(false);
   const [activeTab, setActiveTab] = useState<'engine' | 'voice' | 'coach' | 'data'>('engine');
+  const tabRefs = useRef<Record<'engine' | 'voice' | 'coach' | 'data', HTMLButtonElement | null>>({
+    engine: null,
+    voice: null,
+    coach: null,
+    data: null,
+  });
+  const settingsTabs = [
+    { id: 'engine', label: 'Engine', shortLabel: 'Engine', icon: <Cpu size={15} className="shrink-0" aria-hidden="true" /> },
+    { id: 'voice', label: 'Voice', shortLabel: 'Voice', icon: <Volume2 size={15} className="shrink-0" aria-hidden="true" /> },
+    { id: 'coach', label: 'AI Coach', shortLabel: 'AI Coach', icon: <Sparkles size={15} className="shrink-0" aria-hidden="true" /> },
+    { id: 'data', label: 'Data & privacy', shortLabel: 'Data', icon: <Database size={15} className="shrink-0" aria-hidden="true" /> },
+  ] as const;
+
+  const handleTabKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>, index: number) => {
+    let nextIdx = -1;
+    if (e.key === 'ArrowRight') nextIdx = (index + 1) % settingsTabs.length;
+    else if (e.key === 'ArrowLeft') nextIdx = (index - 1 + settingsTabs.length) % settingsTabs.length;
+    else if (e.key === 'Home') nextIdx = 0;
+    else if (e.key === 'End') nextIdx = settingsTabs.length - 1;
+    if (nextIdx === -1) return;
+    e.preventDefault();
+    const nextTab = settingsTabs[nextIdx]!;
+    setActiveTab(nextTab.id);
+    tabRefs.current[nextTab.id]?.focus();
+  };
   const [cloudTtsOpen, setCloudTtsOpen] = useState(
     () => prefs.ttsTier === 'byok' || Boolean(prefs.byokTts?.apiKey?.trim())
   );
@@ -245,11 +285,11 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
       typeof window !== 'undefined' &&
       Boolean((window as Window & { crossOriginIsolated?: boolean }).crossOriginIsolated);
     setIsIsolated(isolated);
-    setWorkerCount(getRecommendedReviewWorkerCount(isolated));
+    setWorkerCount(getRecommendedReviewWorkerCount(isolated, prefs.stockfishVariant));
     void osTts.listVoices().then(setOsVoices);
     void getStorageSummary().then(setStorageSummary);
     void getTtsCacheStats().then(setTtsCacheStats);
-  }, []);
+  }, [prefs.stockfishVariant]);
 
   useEffect(() => {
     if (activeTab === 'voice' && speechPhase === 'idle') {
@@ -342,7 +382,10 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
 
   const confirmReset = () => {
     onUpdate({
+      stockfishVariant: DEFAULT_PREFERENCES.stockfishVariant,
       depthPreset: DEFAULT_PREFERENCES.depthPreset,
+      analysisMaxTimeSec: DEFAULT_PREFERENCES.analysisMaxTimeSec,
+      analysisMultiPv: DEFAULT_PREFERENCES.analysisMultiPv,
       showBestMoveArrow: DEFAULT_PREFERENCES.showBestMoveArrow,
       ttsTier: DEFAULT_PREFERENCES.ttsTier,
       ttsEnabled: DEFAULT_PREFERENCES.ttsEnabled,
@@ -623,17 +666,17 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
   };
 
   return (
-    <div className="pb-settings mx-auto w-full max-w-[880px] px-4 pb-[calc(5.5rem+var(--pb-safe-bottom,env(safe-area-inset-bottom)))] pt-5 sm:px-8 sm:py-8 md:pb-10">
-      {/* Page header */}
-      <div className="flex flex-wrap items-start justify-between gap-4">
+    <div className="pb-settings mx-auto w-full max-w-[880px] px-3 pb-[calc(1.5rem+var(--pb-safe-bottom,0px))] pt-0 sm:px-8 sm:py-8 md:pb-10">
+      {/* Desktop page header (mobile uses MobileAppHeader for "Settings" and moves Reset below) */}
+      <div className="hidden flex-wrap items-start justify-between gap-4 sm:flex">
         <div className="flex items-start gap-3.5">
-          <span className="hidden h-11 w-11 shrink-0 items-center justify-center rounded-[12px] bg-[#34312d] sm:flex">
+          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[12px] bg-[#34312d]">
             <SettingsIcon size={28} />
           </span>
           <div>
-            <h1 className="hidden text-[25px] font-extrabold tracking-[-0.025em] text-ink sm:block">Settings</h1>
-            <p className="max-w-[62ch] text-[13px] leading-relaxed text-ink-muted sm:mt-1.5">
-              Tune the Stockfish 19 Lite engine, local voiceovers and optional AI coaching. Everything
+            <h1 className="text-[25px] font-extrabold tracking-[-0.025em] text-ink">Settings</h1>
+            <p className="mt-1.5 max-w-[62ch] text-[13px] leading-relaxed text-pretty text-ink-muted">
+              Tune the Stockfish 19 engine (Lite or Full NNUE), local voiceovers and optional AI coaching. Everything
               stays in this browser and saves automatically.
             </p>
           </div>
@@ -648,189 +691,303 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
         </button>
       </div>
 
-      {/* Segmented Settings tabs — shows one focused section at a time */}
-      <div
-        role="tablist"
-        aria-label="Settings sections"
-        className="pb-no-scrollbar mt-5 flex gap-1.5 overflow-x-auto rounded-[12px] border border-white/[0.08] bg-[#22211f] p-1.5 sm:grid sm:grid-cols-4 sm:overflow-visible"
-      >
-        {(
-          [
-            { id: 'engine', label: 'Engine', icon: <Cpu size={14} className="shrink-0" /> },
-            { id: 'voice', label: 'Voice', icon: <Volume2 size={14} className="shrink-0" /> },
-            { id: 'coach', label: 'AI Coach', icon: <Sparkles size={14} className="shrink-0" /> },
-            { id: 'data', label: 'Data & privacy', icon: <Database size={14} className="shrink-0" /> },
-          ] as const
-        ).map((s) => {
-          const active = activeTab === s.id;
-          return (
-            <button
-              key={s.id}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              aria-controls={`settings-panel-${s.id}`}
-              onClick={() => setActiveTab(s.id)}
-              className={`pb-press inline-flex min-h-[38px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-[8px] border px-3 text-[12.5px] font-bold transition-colors sm:w-full ${
-                active
-                  ? 'border-[#7fbf45]/50 bg-[#323d28] text-[#d9f0ba]'
-                  : 'border-transparent text-ink-muted hover:bg-white/[0.05] hover:text-ink'
-              }`}
-            >
-              {s.icon}
-              <span>{s.label}</span>
-            </button>
-          );
-        })}
+      {/* Sticky 4-column segmented tabs — all 4 destinations visible at once on phones down to 320px */}
+      <div className="sticky top-0 z-20 -mx-3 border-b border-white/[0.06] bg-[#2f2d2a]/95 px-3 py-2 backdrop-blur-sm sm:static sm:mx-0 sm:mt-5 sm:border-0 sm:bg-transparent sm:p-0 sm:backdrop-blur-none">
+        <div
+          role="tablist"
+          aria-label="Settings sections"
+          className="grid grid-cols-4 gap-1 rounded-[12px] border border-white/[0.08] bg-[#22211f] p-1 sm:gap-1.5 sm:p-1.5"
+        >
+          {settingsTabs.map((s, idx) => {
+            const active = activeTab === s.id;
+            return (
+              <button
+                key={s.id}
+                ref={(el) => { tabRefs.current[s.id] = el; }}
+                id={`settings-tab-${s.id}`}
+                type="button"
+                role="tab"
+                tabIndex={active ? 0 : -1}
+                aria-selected={active}
+                onKeyDown={(e) => handleTabKeyDown(e, idx)}
+                onClick={() => {
+                  triggerHaptic('light');
+                  setActiveTab(s.id);
+                }}
+                className={`pb-press flex min-h-[48px] w-full min-w-0 flex-col items-center justify-center gap-1 rounded-[8px] border px-1.5 py-1.5 text-[11px] font-bold leading-none transition-colors sm:min-h-[40px] sm:flex-row sm:gap-1.5 sm:px-3 sm:py-0 sm:text-[12.5px] ${
+                  active
+                    ? 'border-[#7fbf45]/50 bg-[#323d28] text-[#d9f0ba]'
+                    : 'border-transparent text-ink-muted hover:bg-white/[0.05] hover:text-ink'
+                }`}
+              >
+                {s.icon}
+                <span className="truncate sm:hidden">{s.shortLabel}</span>
+                <span className="hidden truncate sm:inline">{s.label}</span>
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       <div
         key={activeTab}
         id={`settings-panel-${activeTab}`}
         role="tabpanel"
-        className="pb-tab-panel-in mt-5"
+        aria-labelledby={`settings-tab-${activeTab}`}
+        className="pb-tab-panel-in mt-3.5 sm:mt-5"
       >
         {/* Engine Settings */}
         {activeTab === 'engine' && (
         <SettingsCard
           icon={<Cpu size={17} />}
-          title="Stockfish 19 Lite Engine"
-          subtitle="Choose how deeply Game Review searches each position. Higher depth is more accurate but takes longer."
+          title={STOCKFISH_VARIANT_META[prefs.stockfishVariant].label}
+          subtitle="Runs locally on your device for Game Review and live Analysis."
           right={
             <StatusChip tone={isIsolated || workerCount > 1 ? 'teal' : 'neutral'}>
-              {isIsolated
-                ? `Engine ready · ${workerCount} threads`
+              {isIsolated && prefs.stockfishVariant === 'full'
+                ? 'Multi-threaded'
                 : workerCount > 1
-                  ? `Engine ready · ${workerCount} threads`
-                  : 'Engine ready'}
+                  ? `Ready · ${workerCount} workers`
+                  : 'Ready'}
             </StatusChip>
           }
         >
-          <div className="space-y-2.5">
-            <div className="text-[11px] font-bold uppercase tracking-[0.08em] text-ink-dim">
-              Game Review
+          {/* Unified Chess Engine selector (replaces duplicate Game Review / Analysis dropdowns) */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-bold uppercase tracking-[0.08em] text-ink-dim">
+                Chess Engine
+              </span>
+              <span className="text-[11px] font-medium text-ink-dim">
+                Review &amp; Analysis
+              </span>
             </div>
-            <div className="pb-subcard divide-y divide-white/8 rounded-[10px] px-3.5">
-              <div className="flex flex-col gap-1.5 py-2.5 sm:flex-row sm:items-center sm:justify-between">
-                <span className="text-[13px] font-bold text-ink">Chess Engine</span>
-                <span className="rounded-[7px] border border-white/10 bg-[#1a1917] px-3 py-1.5 text-[12.5px] font-semibold text-ink-muted">
-                  Stockfish 19 Lite (WASM)
+            <div
+              role="radiogroup"
+              aria-label="Chess Engine version"
+              className="grid grid-cols-2 gap-2"
+            >
+              {(
+                [
+                  {
+                    id: 'lite' as const,
+                    shortTitle: 'Lite',
+                    fullTitle: 'Stockfish 19 Lite',
+                    meta: '~1.8 MB · Instant',
+                    desc: 'Fast multi-worker engine',
+                  },
+                  {
+                    id: 'full' as const,
+                    shortTitle: 'Full NNUE',
+                    fullTitle: 'Stockfish 19 Full',
+                    meta: '~99 MB · Max Elo',
+                    desc: 'Strongest full neural net',
+                  },
+                ] as const
+              ).map((opt) => {
+                const active = prefs.stockfishVariant === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    aria-label={`${opt.fullTitle} (${opt.meta})`}
+                    onClick={() => {
+                      triggerHaptic('light');
+                      onUpdate({ stockfishVariant: opt.id });
+                    }}
+                    className={`pb-card-lift flex min-h-[76px] flex-col rounded-[11px] border p-3 text-left transition-colors ${
+                      active
+                        ? 'border-[#7fbf45] bg-[#252d20]'
+                        : 'border-white/8 bg-[#201f1c] hover:border-white/20 hover:bg-[#24221f]'
+                    }`}
+                  >
+                    <div className="flex w-full items-center justify-between gap-1.5">
+                      <span className="truncate text-[13.5px] font-extrabold text-ink sm:hidden">
+                        {opt.shortTitle}
+                      </span>
+                      <span className="hidden truncate text-[14px] font-extrabold text-ink sm:inline">
+                        {opt.fullTitle}
+                      </span>
+                      <span
+                        className={`flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full border-2 transition-colors ${
+                          active ? 'pb-chip-pop border-[#7fbf45] bg-[#7fbf45] text-[#17200f]' : 'border-white/18 text-transparent'
+                        }`}
+                        aria-hidden="true"
+                      >
+                        <Check size={11} strokeWidth={3.2} />
+                      </span>
+                    </div>
+                    <div className="mt-1 font-mono text-[10.5px] font-bold uppercase tracking-[0.04em] text-[#a9d874] tabular-nums sm:text-[11px]">
+                      {opt.meta}
+                    </div>
+                    <p className="mt-1 text-[11px] leading-snug text-ink-muted sm:text-[11.5px]">
+                      {opt.desc}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+            <p className="text-[11.5px] leading-snug text-pretty text-ink-dim">
+              {STOCKFISH_VARIANT_META[prefs.stockfishVariant].description}
+            </p>
+          </div>
+
+          {/* Game Review Strength — compact 2x2 grid on mobile, 4-column on desktop */}
+          <div className="space-y-2 border-t border-white/8 pt-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-bold uppercase tracking-[0.08em] text-ink-dim">
+                Game Review Strength
+              </span>
+              <span className="font-mono text-[11px] font-semibold text-ink-muted tabular-nums">
+                {getReviewPresetTimeLabel(prefs.depthPreset, prefs.stockfishVariant)}
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-2 sm:gap-2.5 lg:grid-cols-4" role="radiogroup" aria-label="Review depth preset">
+              {(['fast', 'balanced', 'deep', 'maximum'] as ReviewDepthPresetId[]).map((id) => {
+                const p = REVIEW_DEPTH_PRESETS[id];
+                const active = prefs.depthPreset === id;
+                const timeLabel = getReviewPresetTimeLabel(id, prefs.stockfishVariant);
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    onClick={() => {
+                      triggerHaptic('light');
+                      onUpdate({ depthPreset: id });
+                    }}
+                    className={`pb-card-lift group relative flex min-h-[82px] flex-col rounded-[11px] border p-3 text-left sm:p-3.5 ${
+                      active
+                        ? 'border-[#7fbf45] bg-[#252d20]'
+                        : 'border-white/8 bg-[#201f1c] hover:border-white/20 hover:bg-[#24221f]'
+                    }`}
+                  >
+                    <div className="flex w-full items-center justify-between gap-1.5">
+                      <span className="truncate text-[13.5px] font-extrabold text-ink sm:text-[14px]">
+                        {p.label}
+                      </span>
+                      <span
+                        className={`flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full border-2 transition-colors ${
+                          active ? 'pb-chip-pop border-[#7fbf45] bg-[#7fbf45] text-[#17200f]' : 'border-white/18 text-transparent'
+                        }`}
+                        aria-hidden="true"
+                      >
+                        <Check size={11} strokeWidth={3.2} />
+                      </span>
+                    </div>
+                    <div className="mt-1 font-mono text-[10.5px] font-bold uppercase tracking-[0.04em] text-[#a9d874] tabular-nums sm:text-[11px]">
+                      <span className="sm:hidden">D{p.depth} · PV {p.multiPv}</span>
+                      <span className="hidden sm:inline">Depth {p.depth} · MultiPV {p.multiPv}</span>
+                    </div>
+                    {p.ratingLabel && (
+                      <div className="mt-1 flex flex-wrap items-baseline gap-x-1 text-[11px] font-semibold leading-tight text-ink-dim tabular-nums">
+                        <span>{timeLabel}</span>
+                        <span aria-hidden="true">·</span>
+                        <span>{p.ratingLabel.replace(' Rating', '')}</span>
+                      </div>
+                    )}
+                    <p className="mt-1.5 hidden text-[11.5px] leading-snug text-ink-muted sm:block">
+                      {p.description}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+            <p className="text-[11.5px] leading-snug text-pretty text-ink-muted sm:hidden">
+              {REVIEW_DEPTH_PRESETS[prefs.depthPreset].description}
+            </p>
+          </div>
+
+          {/* Live Analysis Controls — instant 1-tap segmented pills (zero clunky selects on mobile) */}
+          <div className="space-y-3 border-t border-white/8 pt-3.5">
+            <div className="text-[11px] font-bold uppercase tracking-[0.08em] text-ink-dim">
+              Live Analysis
+            </div>
+            <div className="space-y-3 sm:divide-y sm:divide-white/8 sm:space-y-0 sm:rounded-[10px] sm:border sm:border-white/[0.075] sm:bg-[#22211e] sm:px-3.5">
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:py-2.5">
+                <span id="pb-analysis-time-label" className="text-[13px] font-bold text-ink">
+                  Maximum Time
                 </span>
-              </div>
-              <div className="flex flex-col gap-1.5 py-2.5 sm:flex-row sm:items-center sm:justify-between">
-                <label htmlFor="pb-review-strength" className="text-[13px] font-bold text-ink">
-                  Strength
-                </label>
-                <select
-                  id="pb-review-strength"
-                  value={prefs.depthPreset}
-                  onChange={(e) => onUpdate({ depthPreset: e.target.value as ReviewDepthPresetId })}
-                  className="pb-input w-full rounded-[8px] px-2.5 py-1.5 text-[16px] sm:w-[260px] sm:text-[12.5px]"
+                <div
+                  role="radiogroup"
+                  aria-labelledby="pb-analysis-time-label"
+                  className="grid w-full grid-cols-5 gap-1 rounded-[9px] border border-white/10 bg-[#1c1b19] p-1 sm:inline-flex sm:w-auto sm:gap-0.5 sm:p-0.5"
                 >
-                  {(['fast', 'balanced', 'deep', 'maximum'] as ReviewDepthPresetId[]).map((id) => {
-                    const p = REVIEW_DEPTH_PRESETS[id];
+                  {(
+                    [
+                      { sec: 1, short: '1s', label: '1 second' },
+                      { sec: 5, short: '5s', label: '5 seconds' },
+                      { sec: 20, short: '20s', label: '20 seconds' },
+                      { sec: 90, short: '90s', label: '1 min 30 sec' },
+                      { sec: 0, short: '∞', label: 'Unlimited' },
+                    ] as const
+                  ).map((opt) => {
+                    const active = (prefs.analysisMaxTimeSec ?? 5) === opt.sec;
                     return (
-                      <option key={id} value={id}>
-                        {p.label} ({p.approxTimeLabel ?? `Depth ${p.depth}`}, {p.ratingLabel ?? `MultiPV ${p.multiPv}`})
-                      </option>
+                      <button
+                        key={opt.sec}
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        aria-label={opt.label}
+                        onClick={() => {
+                          triggerHaptic('light');
+                          onUpdate({ analysisMaxTimeSec: opt.sec });
+                        }}
+                        className={`min-h-[44px] rounded-[7px] px-2 font-mono text-[12.5px] font-bold tabular-nums transition-colors sm:min-h-[34px] sm:px-2.5 sm:text-[12px] ${
+                          active
+                            ? 'bg-[#4f7f24] text-white'
+                            : 'text-ink-muted hover:text-ink'
+                        }`}
+                      >
+                        {opt.short}
+                      </button>
                     );
                   })}
-                </select>
+                </div>
               </div>
-            </div>
-          </div>
 
-          <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4" role="radiogroup" aria-label="Review depth preset">
-            {(['fast', 'balanced', 'deep', 'maximum'] as ReviewDepthPresetId[]).map((id) => {
-              const p = REVIEW_DEPTH_PRESETS[id];
-              const active = prefs.depthPreset === id;
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  role="radio"
-                  aria-checked={active}
-                  onClick={() => onUpdate({ depthPreset: id })}
-                  className={`pb-card-lift group relative rounded-[11px] border p-3.5 text-left ${
-                    active
-                      ? 'border-[#7fbf45] bg-[#252d20]'
-                      : 'border-white/8 bg-[#201f1c] hover:border-white/20 hover:bg-[#24221f]'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[14px] font-extrabold text-ink">{p.label}</span>
-                    <span
-                      className={`flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full border-2 transition-colors ${
-                        active ? 'pb-chip-pop border-[#7fbf45] bg-[#7fbf45] text-[#17200f]' : 'border-white/18 text-transparent'
-                      }`}
-                      aria-hidden="true"
-                    >
-                      <Check size={11} strokeWidth={3.2} />
-                    </span>
-                  </div>
-                  <div className="mt-1 font-mono text-[11px] font-bold uppercase tracking-[0.04em] text-[#a9d874] tabular-nums">
-                    Depth {p.depth} · MultiPV {p.multiPv}
-                  </div>
-                  {p.ratingLabel && (
-                    <div className="mt-0.5 text-[11px] font-semibold text-ink-dim">
-                      {p.approxTimeLabel} · {p.ratingLabel}
-                    </div>
-                  )}
-                  <p className="mt-1.5 text-[11.5px] leading-snug text-ink-muted">{p.description}</p>
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="space-y-2.5 border-t border-white/8 pt-3.5">
-            <div className="text-[11px] font-bold uppercase tracking-[0.08em] text-ink-dim">
-              Analysis
-            </div>
-            <div className="pb-subcard divide-y divide-white/8 rounded-[10px] px-3.5">
-              <div className="flex flex-col gap-1.5 py-2.5 sm:flex-row sm:items-center sm:justify-between">
-                <span className="text-[13px] font-bold text-ink">Chess Engine</span>
-                <span className="rounded-[7px] border border-white/10 bg-[#1a1917] px-3 py-1.5 text-[12.5px] font-semibold text-ink-muted">
-                  Stockfish 19 Lite (WASM)
-                </span>
-              </div>
-              <div className="flex flex-col gap-1.5 py-2.5 sm:flex-row sm:items-center sm:justify-between">
-                <label htmlFor="pb-analysis-max-time" className="text-[13px] font-bold text-ink">
-                  Maximum Time
-                </label>
-                <select
-                  id="pb-analysis-max-time"
-                  value={prefs.analysisMaxTimeSec ?? 5}
-                  onChange={(e) => onUpdate({ analysisMaxTimeSec: Number(e.target.value) })}
-                  className="pb-input w-full rounded-[8px] px-2.5 py-1.5 text-[16px] sm:w-[220px] sm:text-[12.5px]"
-                >
-                  <option value={1}>1 sec</option>
-                  <option value={5}>5 sec</option>
-                  <option value={20}>20 sec</option>
-                  <option value={90}>1 min 30 sec</option>
-                  <option value={0}>Unlimited</option>
-                </select>
-              </div>
-              <div className="flex flex-col gap-1.5 py-2.5 sm:flex-row sm:items-center sm:justify-between">
-                <label htmlFor="pb-analysis-lines" className="text-[13px] font-bold text-ink">
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:py-2.5">
+                <span id="pb-analysis-lines-label" className="text-[13px] font-bold text-ink">
                   Number of Lines
-                </label>
-                <select
-                  id="pb-analysis-lines"
-                  value={prefs.analysisMultiPv ?? 3}
-                  onChange={(e) => onUpdate({ analysisMultiPv: Number(e.target.value) })}
-                  className="pb-input w-full rounded-[8px] px-2.5 py-1.5 text-[16px] sm:w-[220px] sm:text-[12.5px]"
+                </span>
+                <div
+                  role="radiogroup"
+                  aria-labelledby="pb-analysis-lines-label"
+                  className="grid w-full grid-cols-5 gap-1 rounded-[9px] border border-white/10 bg-[#1c1b19] p-1 sm:inline-flex sm:w-auto sm:gap-0.5 sm:p-0.5"
                 >
-                  {[1, 2, 3, 4, 5].map((n) => (
-                    <option key={n} value={n}>
-                      {n}
-                    </option>
-                  ))}
-                </select>
+                  {[1, 2, 3, 4, 5].map((n) => {
+                    const active = (prefs.analysisMultiPv ?? 3) === n;
+                    return (
+                      <button
+                        key={n}
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        aria-label={`${n} ${n === 1 ? 'line' : 'lines'}`}
+                        onClick={() => {
+                          triggerHaptic('light');
+                          onUpdate({ analysisMultiPv: n });
+                        }}
+                        className={`min-h-[44px] rounded-[7px] px-2 font-mono text-[13px] font-bold tabular-nums transition-colors sm:min-h-[34px] sm:px-3 sm:text-[12px] ${
+                          active
+                            ? 'bg-[#4f7f24] text-white'
+                            : 'text-ink-muted hover:text-ink'
+                        }`}
+                      >
+                        {n}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             </div>
           </div>
 
-          <div className="border-t border-white/8 pt-3.5">
+          <div className="border-t border-white/8 pt-3">
             <ToggleRow
               title="Best-move arrows"
               description="Show the engine's suggested move on the board for inaccuracies, mistakes, misses and blunders."
@@ -840,17 +997,17 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
           </div>
 
           <div className="border-t border-white/8 pt-3.5">
-            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
               <div className="min-w-0">
                 <div className="text-[13.5px] font-bold text-ink">Move animation</div>
-                <p className="mt-0.5 text-[12px] text-ink-muted">
+                <p className="mt-0.5 text-[12px] leading-snug text-pretty text-ink-muted">
                   Piece slide speed across all boards (automatically disabled when reduced motion is enabled).
                 </p>
               </div>
               <div
                 role="radiogroup"
                 aria-label="Move animation speed"
-                className="inline-flex shrink-0 rounded-[8px] border border-white/10 bg-[#1c1b19] p-0.5"
+                className="grid w-full grid-cols-3 gap-1 rounded-[9px] border border-white/10 bg-[#1c1b19] p-1 sm:inline-flex sm:w-auto sm:shrink-0 sm:gap-0.5 sm:p-0.5"
               >
                 {(
                   [
@@ -866,7 +1023,8 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
                       type="button"
                       role="radio"
                       aria-checked={active}
-                      onClick={() =>
+                      onClick={() => {
+                        triggerHaptic('light');
                         onUpdate({
                           moveAnimationSpeed: opt.id,
                           pieceAnimationsEnabled: opt.id !== 'instant',
@@ -875,9 +1033,9 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
                             : opt.id === 'normal'
                               ? { pieceAnimationStyle: prefs.pieceAnimationStyle === 'fast' ? 'medium' : (prefs.pieceAnimationStyle ?? 'medium') }
                               : {}),
-                        })
-                      }
-                      className={`rounded-[6px] px-2.5 py-1.5 text-[12px] font-bold transition-colors ${
+                        });
+                      }}
+                      className={`min-h-[44px] rounded-[7px] px-2.5 text-[12.5px] font-bold transition-colors sm:min-h-[34px] sm:text-[12px] ${
                         active
                           ? 'bg-[#4f7f24] text-white'
                           : 'text-ink-muted hover:text-ink'
@@ -898,13 +1056,13 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
         <SettingsCard
           icon={<Volume2 size={17} />}
           title="Coach Voiceover"
-          subtitle="Have the coach read its explanations aloud. Runs entirely on your device."
+          subtitle="Have the coach read explanations aloud. Runs entirely on your device."
         >
           {/* Live Coach Avatar + Voiceover Preview Card */}
           <div className="pb-subcard flex flex-col gap-3 rounded-[12px] p-3.5 sm:flex-row sm:items-center sm:justify-between sm:p-4">
             <div className="flex min-w-0 items-center gap-3.5">
-              <div className="relative flex h-[68px] w-[68px] shrink-0 items-end justify-center overflow-visible">
-                <CoachAvatar gender={activeGender} size={68} />
+              <div className="relative flex h-[64px] w-[64px] shrink-0 items-end justify-center overflow-visible sm:h-[68px] sm:w-[68px]">
+                <CoachAvatar gender={activeGender} size={64} />
                 {speechPhase === 'speaking' && (
                   <span
                     className="absolute bottom-0 right-0 inline-flex h-4 items-end gap-[2px] rounded-[5px] bg-black/75 px-1 py-0.5"
@@ -929,7 +1087,7 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
                   {activeVoiceLabel}
                 </p>
                 <div
-                  className="mt-2 inline-flex rounded-[7px] border border-white/10 bg-[#1a1917] p-0.5"
+                  className="mt-2 grid w-full max-w-[200px] grid-cols-2 gap-1 rounded-[8px] border border-white/10 bg-[#1a1917] p-1 sm:inline-flex sm:w-auto sm:max-w-none sm:gap-0 sm:p-0.5"
                   role="group"
                   aria-label="Coach voice gender"
                 >
@@ -940,8 +1098,11 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
                         key={g}
                         type="button"
                         aria-pressed={active}
-                        onClick={() => handleSwitchCoachGender(g)}
-                        className={`pb-press rounded-[5px] px-3 py-1 text-[11.5px] font-bold capitalize transition-colors ${
+                        onClick={() => {
+                          triggerHaptic('light');
+                          handleSwitchCoachGender(g);
+                        }}
+                        className={`pb-press min-h-[44px] rounded-[6px] px-3 text-[12px] font-bold capitalize transition-colors sm:min-h-[30px] sm:rounded-[5px] sm:text-[11.5px] ${
                           active
                             ? 'bg-[#374430] text-[#d3f0ad]'
                             : 'text-ink-muted hover:text-ink'
@@ -958,13 +1119,16 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
             <button
               type="button"
               disabled={speechPhase === 'generating'}
-              onClick={() => onTestSpeak('Knight takes f7, check. A bold sacrifice that opens the black king.')}
-              className="pb-btn-secondary inline-flex w-full shrink-0 items-center justify-center gap-1.5 rounded-[8px] px-3.5 py-2.5 text-[12.5px] font-bold disabled:opacity-70 sm:w-auto sm:py-2"
+              onClick={() => {
+                triggerHaptic('light');
+                onTestSpeak('Knight takes f7, check. A bold sacrifice that opens the black king.');
+              }}
+              className="pb-btn-secondary inline-flex min-h-[44px] w-full shrink-0 items-center justify-center gap-1.5 rounded-[9px] px-3.5 text-[13px] font-bold disabled:opacity-70 sm:min-h-[40px] sm:w-auto sm:rounded-[8px] sm:text-[12.5px]"
             >
               {speechPhase === 'generating' ? (
-                <Loader2 size={14} className="animate-spin" />
+                <Loader2 size={15} className="animate-spin" />
               ) : (
-                <Volume2 size={14} />
+                <Volume2 size={15} />
               )}
               <span>
                 {speechPhase === 'generating'
@@ -977,7 +1141,7 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
               </span>
             </button>
           </div>
-          <div className="pb-subcard space-y-3 rounded-[10px] p-3.5">
+          <div className="pb-subcard space-y-2.5 rounded-[10px] p-3.5 sm:space-y-3">
             <ToggleRow
               title="Coach voiceover (Speaker)"
               description="Enable spoken audio for coach explanations during Game Review."
@@ -989,7 +1153,7 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
                 })
               }
             />
-            <div className="border-t border-white/8 pt-3">
+            <div className="border-t border-white/8 pt-2.5 sm:pt-3">
               <ToggleRow
                 title="Auto-read explanations (Auto)"
                 description="Speak the coach's notes automatically when stepping through moves."
@@ -1002,10 +1166,13 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
                 }
               />
             </div>
-            <div className="flex flex-col gap-2 border-t border-white/8 pt-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
-              <div>
-                <div className="text-[13px] font-bold text-ink">Speaking speed</div>
-                <div className="mt-0.5 text-[11.5px] text-ink-muted">Applies to every voice engine.</div>
+            <div className="flex flex-col gap-1.5 border-t border-white/8 pt-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+              <div className="flex items-baseline justify-between gap-2 sm:block">
+                <div className="text-[13.5px] font-bold text-ink sm:text-[13px]">Speaking speed</div>
+                <span className="font-mono text-[12.5px] font-bold text-[#a9d874] tabular-nums sm:hidden">
+                  {prefs.ttsRate.toFixed(2)}×
+                </span>
+                <div className="mt-0.5 hidden text-[11.5px] text-ink-muted sm:block">Applies to every voice engine.</div>
               </div>
               <label className="flex w-full shrink-0 items-center gap-2.5 sm:w-auto">
                 <span className="sr-only">Speaking speed</span>
@@ -1018,7 +1185,7 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
                   onChange={(e) => onUpdate({ ttsRate: Number(e.target.value) })}
                   className="pb-range w-full sm:w-[150px]"
                 />
-                <span className="w-11 text-right font-mono text-[12px] font-bold text-ink tabular-nums">
+                <span className="hidden w-11 text-right font-mono text-[12px] font-bold text-ink tabular-nums sm:inline">
                   {prefs.ttsRate.toFixed(2)}×
                 </span>
               </label>
@@ -1038,8 +1205,11 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
                 type="button"
                 role="radio"
                 aria-checked={prefs.ttsTier === 'os'}
-                onClick={() => onUpdate({ ttsTier: 'os' })}
-                className="flex w-full items-start gap-2.5 text-left"
+                onClick={() => {
+                  triggerHaptic('light');
+                  onUpdate({ ttsTier: 'os' });
+                }}
+                className="flex min-h-[44px] w-full items-start gap-2.5 text-left"
               >
                 <span
                   className={`mt-0.5 flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full border-2 ${
@@ -1055,22 +1225,22 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
                   <span className="block truncate text-[13.5px] font-extrabold leading-tight text-ink">
                     Device Voice
                   </span>
-                  <span className="mt-1 block font-mono text-[11px] font-bold uppercase tracking-[0.06em] text-ink-dim">
-                    Default · instant · 0 MB
+                  <span className="mt-1 block font-mono text-[10.5px] font-bold uppercase tracking-[0.05em] text-ink-dim sm:text-[11px]">
+                    Default · Instant · <span className="whitespace-nowrap">0 MB</span>
                   </span>
-                  <span className="mt-2 block min-h-[49px] text-[11.5px] leading-[1.4] text-ink-muted">
+                  <span className="mt-1.5 block text-[11.5px] leading-[1.4] text-pretty text-ink-muted sm:mt-2 sm:min-h-[49px]">
                     Uses your OS speech engine. Instant, zero download; quality varies by device.
                   </span>
                 </span>
               </button>
 
-              <div className="mt-auto space-y-2 pt-4">
+              <div className="mt-auto space-y-2 pt-3 sm:pt-4">
                 {osVoices.length > 0 ? (
                   <select
                     value={prefs.ttsTier === 'os' ? (prefs.ttsVoiceId ?? '') : ''}
                     onChange={(e) => onUpdate({ ttsTier: 'os', ttsVoiceId: e.target.value || undefined })}
                     aria-label="Select device voice"
-                    className="pb-input w-full rounded-[8px] px-2.5 py-2 text-[16px] sm:text-[12.5px]"
+                    className="pb-input min-h-[44px] w-full rounded-[8px] px-3 py-2 text-[16px] sm:min-h-[38px] sm:px-2.5 sm:text-[12.5px]"
                   >
                     <option value="">Auto-select best voice</option>
                     {osVoices.map((v) => (
@@ -1078,9 +1248,9 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
                     ))}
                   </select>
                 ) : (
-                  <div className="h-[35px] rounded-[8px] bg-white/[0.04]" aria-hidden="true" />
+                  <div className="hidden h-[38px] rounded-[8px] bg-white/[0.04] sm:block" aria-hidden="true" />
                 )}
-                <div className="flex h-[34px] items-center gap-1.5 rounded-[8px] bg-white/[0.05] px-2.5 text-[11.5px] font-bold text-ink-muted">
+                <div className="flex min-h-[40px] items-center gap-1.5 rounded-[8px] bg-white/[0.05] px-2.5 text-[11.5px] font-bold text-ink-muted sm:h-[34px] sm:min-h-0">
                   <Check size={12} strokeWidth={3} className="shrink-0 text-[#a9d874]" />
                   <span className="truncate">Ready — no download needed</span>
                 </div>
@@ -1101,12 +1271,13 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
                 aria-checked={prefs.ttsTier === 'kokoro'}
                 disabled={!kokoroState.downloaded}
                 onClick={() => {
+                  triggerHaptic('light');
                   const voice = KOKORO_VOICES.some((v) => v.id === prefs.ttsVoiceId)
                     ? prefs.ttsVoiceId!
                     : kokoroState.voiceId;
                   onUpdate({ ttsTier: 'kokoro', ttsVoiceId: voice });
                 }}
-                className="flex w-full items-start gap-2.5 text-left disabled:cursor-default"
+                className="flex min-h-[44px] w-full items-start gap-2.5 text-left disabled:cursor-default"
               >
                 <span
                   className={`mt-0.5 flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full border-2 ${
@@ -1122,10 +1293,10 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
                   <span className="block truncate text-[13.5px] font-extrabold leading-tight text-ink">
                     Kokoro Neural Voice
                   </span>
-                  <span className="mt-1 block font-mono text-[11px] font-bold uppercase tracking-[0.06em] text-ink-dim">
-                    Best quality · slower on CPU · ~80 MB
+                  <span className="mt-1 block font-mono text-[10.5px] font-bold uppercase tracking-[0.05em] text-ink-dim sm:text-[11px]">
+                    Best quality · CPU · <span className="whitespace-nowrap">~80 MB</span>
                   </span>
-                  <span className="mt-2 block min-h-[49px] text-[11.5px] leading-[1.4] text-ink-muted">
+                  <span className="mt-1.5 block text-[11.5px] leading-[1.4] text-pretty text-ink-muted sm:mt-2 sm:min-h-[49px]">
                     Highest-quality local voice, but it runs on your CPU: about{' '}
                     <span className="whitespace-nowrap">5–10 s</span> before speech starts (~3–5× slower to
                     synthesize than Piper).
@@ -1133,20 +1304,20 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
                 </span>
               </button>
 
-              <div className="mt-auto space-y-2 pt-4">
+              <div className="mt-auto space-y-2 pt-3 sm:pt-4">
                 {kokoroState.downloaded ? (
                   <>
                     <select
                       value={kokoroVoiceValue}
                       onChange={(e) => onUpdate({ ttsTier: 'kokoro', ttsVoiceId: e.target.value })}
                       aria-label="Select Kokoro neural voice"
-                      className="pb-input w-full rounded-[8px] px-2.5 py-2 text-[16px] sm:text-[12.5px]"
+                      className="pb-input min-h-[44px] w-full rounded-[8px] px-3 py-2 text-[16px] sm:min-h-[38px] sm:px-2.5 sm:text-[12.5px]"
                     >
                       {KOKORO_VOICES.map((v) => (
                         <option key={v.id} value={v.id}>{v.label}</option>
                       ))}
                     </select>
-                    <div className="flex h-[34px] items-center justify-between gap-2 rounded-[8px] bg-white/[0.05] pl-2.5 pr-1">
+                    <div className="flex min-h-[44px] items-center justify-between gap-2 rounded-[8px] bg-white/[0.05] pl-3 pr-1 sm:h-[34px] sm:min-h-0 sm:pl-2.5">
                       <span className="flex min-w-0 items-center gap-1.5 text-[11.5px] font-bold text-[#c6e2a4]">
                         <Check size={12} strokeWidth={3} className="shrink-0" />
                         <span className="truncate">Downloaded</span>
@@ -1156,9 +1327,9 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
                         onClick={handleRemoveKokoro}
                         aria-label="Remove downloaded Kokoro model"
                         title="Remove downloaded model"
-                        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[6px] text-ink-muted transition-colors hover:bg-white/[0.07] hover:text-[#f27977]"
+                        className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[6px] text-ink-muted transition-colors hover:bg-white/[0.07] hover:text-[#f27977] sm:h-7 sm:w-7"
                       >
-                        <Trash2 size={13} />
+                        <Trash2 size={14} />
                       </button>
                     </div>
                   </>
@@ -1167,7 +1338,7 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
                     type="button"
                     disabled={downloading}
                     onClick={handleDownloadKokoro}
-                    className="pb-btn-primary inline-flex h-[34px] w-full items-center justify-center gap-1.5 rounded-[8px] px-3.5 text-[12px] font-extrabold disabled:opacity-60"
+                    className="pb-btn-primary inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-[8px] px-3.5 text-[12.5px] font-extrabold disabled:opacity-60 sm:h-[36px] sm:min-h-0 sm:text-[12px]"
                   >
                     {downloading ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
                     <span>{downloading ? `Downloading ${dlProgress}%` : 'Download (~80 MB)'}</span>
@@ -1200,11 +1371,12 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
                 aria-checked={prefs.ttsTier === 'piper'}
                 disabled={!piperState.downloaded}
                 onClick={() => {
+                  triggerHaptic('light');
                   const voice = piperState.voices.includes(piperPick) ? piperPick : piperState.voiceId;
                   setPiperPick(voice);
                   onUpdate({ ttsTier: 'piper', ttsVoiceId: voice });
                 }}
-                className="flex w-full items-start gap-2.5 text-left disabled:cursor-default"
+                className="flex min-h-[44px] w-full items-start gap-2.5 text-left disabled:cursor-default"
               >
                 <span
                   className={`mt-0.5 flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full border-2 ${
@@ -1220,24 +1392,24 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
                   <span className="block truncate text-[13.5px] font-extrabold leading-tight text-ink">
                     Piper Fast Voice
                   </span>
-                  <span className="mt-1 flex flex-wrap items-center gap-1.5 font-mono text-[11px] font-bold uppercase tracking-[0.06em] text-ink-dim">
-                    <span>Fastest · CPU · ~63 MB</span>
+                  <span className="mt-1 block font-mono text-[10.5px] font-bold uppercase tracking-[0.05em] text-ink-dim sm:text-[11px]">
+                    Fastest · CPU · <span className="whitespace-nowrap">~63 MB</span>
                   </span>
-                  <span className="mt-2 block min-h-[49px] text-[11.5px] leading-[1.4] text-ink-muted sm:min-h-0 xl:min-h-[49px]">
+                  <span className="mt-1.5 block text-[11.5px] leading-[1.4] text-pretty text-ink-muted sm:mt-2 xl:min-h-[49px]">
                     ~3–5× faster synthesis than Kokoro on CPU: starts in about 1–3 s. Slightly less
                     expressive than Kokoro.
                   </span>
                 </span>
               </button>
 
-              <div className="mt-auto space-y-2 pt-4">
+              <div className="mt-auto space-y-2 pt-3 sm:pt-4">
                 <div className="flex flex-col gap-2 sm:flex-row sm:items-center xl:flex-col xl:items-stretch">
                   <select
                     value={piperPick}
                     onChange={(e) => handleSelectPiperVoice(e.target.value)}
                     aria-label="Select Piper voice"
                     disabled={piperDownloading}
-                    className="pb-input w-full min-w-0 rounded-[8px] px-2.5 py-2 text-[16px] sm:text-[12.5px] sm:flex-1 xl:flex-none"
+                    className="pb-input min-h-[44px] w-full min-w-0 rounded-[8px] px-3 py-2 text-[16px] sm:min-h-[38px] sm:flex-1 sm:px-2.5 sm:text-[12.5px] xl:flex-none"
                   >
                     {PIPER_VOICES.map((v) => (
                       <option key={v.id} value={v.id}>
@@ -1248,7 +1420,7 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
                   </select>
 
                   {piperState.voices.includes(piperPick) ? (
-                    <div className="flex h-[34px] w-full items-center justify-between gap-2 rounded-[8px] bg-white/[0.05] pl-2.5 pr-1 sm:w-[230px] sm:shrink-0 xl:w-auto xl:shrink">
+                    <div className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-[8px] bg-white/[0.05] pl-3 pr-1 sm:h-[34px] sm:min-h-0 sm:w-[230px] sm:shrink-0 sm:pl-2.5 xl:w-auto xl:shrink">
                       <span className="flex min-w-0 items-center gap-1.5 text-[11.5px] font-bold text-[#c6e2a4]">
                         <Check size={12} strokeWidth={3} className="shrink-0" />
                         <span className="truncate">
@@ -1262,9 +1434,9 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
                         onClick={handleRemovePiper}
                         aria-label="Remove downloaded Piper voices"
                         title="Remove downloaded voices"
-                        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[6px] text-ink-muted transition-colors hover:bg-white/[0.07] hover:text-[#f27977]"
+                        className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[6px] text-ink-muted transition-colors hover:bg-white/[0.07] hover:text-[#f27977] sm:h-7 sm:w-7"
                       >
-                        <Trash2 size={13} />
+                        <Trash2 size={14} />
                       </button>
                     </div>
                   ) : (
@@ -1272,7 +1444,7 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
                       type="button"
                       disabled={piperDownloading}
                       onClick={() => void handleDownloadPiper(piperPick)}
-                      className="pb-btn-primary inline-flex h-[34px] w-full items-center justify-center gap-1.5 rounded-[8px] px-3.5 text-[12px] font-extrabold disabled:opacity-60 sm:w-[230px] sm:shrink-0 xl:w-full xl:shrink"
+                      className="pb-btn-primary inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-[8px] px-3.5 text-[12.5px] font-extrabold disabled:opacity-60 sm:h-[36px] sm:min-h-0 sm:w-[230px] sm:shrink-0 sm:text-[12px] xl:w-full xl:shrink"
                     >
                       {piperDownloading ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
                       <span>
@@ -1301,7 +1473,7 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
             </div>
           </div>
 
-          <div className="border-t border-white/8 pt-3.5">
+          <div className="border-t border-white/8 pt-3">
             <ToggleRow
               title="Spoken move announcements"
               description="Speak played moves aloud during Bot and Pass & Play games using your device voice."
@@ -1313,7 +1485,7 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
           <div className="pb-subcard flex flex-col gap-2.5 rounded-[10px] p-3.5 sm:flex-row sm:items-center sm:justify-between">
             <div className="min-w-0">
               <div className="text-[13px] font-bold text-ink">Cached voice lines</div>
-              <p className="mt-0.5 text-[11.5px] leading-snug text-ink-muted">
+              <p className="mt-0.5 text-[11.5px] leading-snug text-pretty text-ink-muted">
                 {ttsCacheStats && ttsCacheStats.clips > 0
                   ? `${ttsCacheStats.clips} cached ${ttsCacheStats.clips === 1 ? 'line' : 'lines'} · ${
                       ttsCacheStats.bytes >= 1024 * 1024
@@ -1328,7 +1500,7 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
                 type="button"
                 disabled={clearingVoiceCache}
                 onClick={() => void handleClearVoiceCache()}
-                className="pb-btn-secondary inline-flex h-[34px] shrink-0 items-center justify-center gap-1.5 rounded-[8px] px-3 text-[12px] font-bold text-ink hover:text-[#f59c99] disabled:opacity-60"
+                className="pb-btn-secondary inline-flex min-h-[44px] w-full shrink-0 items-center justify-center gap-1.5 rounded-[8px] px-3 text-[12.5px] font-bold text-ink hover:text-[#f59c99] disabled:opacity-60 sm:h-[34px] sm:min-h-0 sm:w-auto sm:text-[12px]"
               >
                 <Trash2 size={13} />
                 <span>{clearingVoiceCache ? 'Clearing…' : 'Clear cache'}</span>
@@ -1338,170 +1510,185 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
 
           {/* Optional BYOK Cloud TTS */}
           <div className="rounded-[11px] border border-white/8 bg-[#201f1c] p-3.5 sm:p-4">
-            <div className="flex items-center justify-between gap-2">
-              <button
-                type="button"
-                onClick={() => setCloudTtsOpen((v) => !v)}
-                aria-expanded={cloudTtsOpen}
-                className="flex min-h-[44px] min-w-0 flex-1 items-center justify-between gap-2 text-left"
-              >
-                <div className="min-w-0">
-                  <div className="text-[13.5px] font-extrabold text-ink">
-                    Cloud TTS (Bring Your Own Key)
-                  </div>
-                  <p className="mt-0.5 text-[11.5px] text-ink-muted">
-                    Optional OpenAI-compatible speech endpoint, stored locally in this browser.
-                  </p>
+            <button
+              type="button"
+              onClick={() => {
+                triggerHaptic('light');
+                setCloudTtsOpen((v) => !v);
+              }}
+              aria-expanded={cloudTtsOpen}
+              className="flex min-h-[48px] w-full items-center justify-between gap-3 text-left"
+            >
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[13.5px] font-extrabold text-ink">
+                    Cloud TTS (BYOK)
+                  </span>
+                  {prefs.ttsTier === 'byok' ? (
+                    <StatusChip tone="teal">Active</StatusChip>
+                  ) : hasTtsKey ? (
+                    <StatusChip tone="neutral">Key saved</StatusChip>
+                  ) : null}
                 </div>
-                <ChevronDown
-                  size={16}
-                  className={`shrink-0 text-ink-muted transition-transform ${cloudTtsOpen ? 'rotate-180' : ''}`}
-                />
-              </button>
-              <button
-                type="button"
-                disabled={!hasTtsKey}
-                onClick={() =>
-                  onUpdate({
-                    ttsTier: prefs.ttsTier === 'byok' ? 'os' : 'byok',
-                    ttsVoiceId: prefs.ttsTier === 'byok' ? undefined : prefs.byokTts?.voice ?? 'onyx',
-                  })
-                }
-                aria-pressed={prefs.ttsTier === 'byok'}
-                className={`min-h-[44px] shrink-0 rounded-[7px] px-2.5 py-1.5 text-[11.5px] font-bold transition-colors disabled:opacity-40 sm:min-h-[36px] ${
-                  prefs.ttsTier === 'byok'
-                    ? 'bg-[#7fbf45] text-[#142009]'
-                    : 'bg-[#34312d] text-ink-muted hover:text-ink'
-                }`}
-              >
-                {prefs.ttsTier === 'byok' ? 'Active' : 'Use BYOK TTS'}
-              </button>
-            </div>
+                <p className="mt-0.5 text-[11.5px] leading-snug text-pretty text-ink-muted">
+                  Optional OpenAI-compatible speech endpoint, stored locally in this browser.
+                </p>
+              </div>
+              <ChevronDown
+                size={18}
+                className={`shrink-0 text-ink-muted transition-transform ${cloudTtsOpen ? 'rotate-180' : ''}`}
+              />
+            </button>
 
             {cloudTtsOpen && (
-            <>
-            <div className="mt-3 grid gap-2.5 sm:grid-cols-3">
-              <label className="block">
-                <span className="mb-1 block text-[11px] font-bold uppercase tracking-[0.06em] text-ink-dim">
-                  Voice
+            <div className="mt-3 space-y-3 border-t border-white/8 pt-3">
+              <div className="flex items-center justify-between gap-3 rounded-[9px] bg-[#1a1917] px-3 py-2">
+                <span className="text-[12px] font-semibold text-ink-muted">
+                  {hasTtsKey ? 'Use Cloud TTS as active voice' : 'Add an API key below to enable'}
                 </span>
-                <select
-                  value={prefs.byokTts?.voice ?? 'onyx'}
-                  onChange={(e) => {
-                    updateByokTts({ voice: e.target.value });
-                    if (prefs.ttsTier === 'byok') onUpdate({ ttsVoiceId: e.target.value });
+                <button
+                  type="button"
+                  disabled={!hasTtsKey}
+                  onClick={() => {
+                    triggerHaptic('light');
+                    onUpdate({
+                      ttsTier: prefs.ttsTier === 'byok' ? 'os' : 'byok',
+                      ttsVoiceId: prefs.ttsTier === 'byok' ? undefined : prefs.byokTts?.voice ?? 'onyx',
+                    });
                   }}
-                  aria-label="BYOK Cloud TTS voice"
-                  className="pb-input w-full rounded-[8px] px-2.5 py-1.5 text-[16px] sm:text-[12.5px]"
+                  aria-pressed={prefs.ttsTier === 'byok'}
+                  className={`min-h-[40px] shrink-0 rounded-[8px] px-3 text-[12px] font-bold transition-colors disabled:opacity-40 sm:min-h-[34px] ${
+                    prefs.ttsTier === 'byok'
+                      ? 'bg-[#7fbf45] text-[#142009]'
+                      : 'bg-[#34312d] text-ink hover:bg-[#413d38]'
+                  }`}
                 >
-                  {['onyx', 'alloy', 'nova', 'echo', 'shimmer'].map((v) => (
-                    <option key={v} value={v}>
-                      {v[0]!.toUpperCase() + v.slice(1)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="block">
-                <span className="mb-1 block text-[11px] font-bold uppercase tracking-[0.06em] text-ink-dim">
-                  Model
-                </span>
-                <input
-                  type="text"
-                  value={prefs.byokTts?.model ?? ''}
-                  onChange={(e) => updateByokTts({ model: e.target.value || undefined })}
-                  placeholder="tts-1"
-                  className="pb-input w-full rounded-[8px] px-2.5 py-1.5 text-[16px] sm:text-[12.5px]"
-                />
-              </label>
-              <label className="block">
-                <span className="mb-1 block text-[11px] font-bold uppercase tracking-[0.06em] text-ink-dim">
-                  Endpoint URL
-                </span>
-                <input
-                  type="url"
-                  value={prefs.byokTts?.endpointUrl ?? ''}
-                  onChange={(e) => updateByokTts({ endpointUrl: e.target.value.trim() || undefined })}
-                  placeholder="https://api.openai.com/v1/audio/speech"
-                  className="pb-input w-full rounded-[8px] px-2.5 py-1.5 text-[16px] sm:text-[12.5px]"
-                />
-              </label>
-            </div>
+                  {prefs.ttsTier === 'byok' ? 'Active' : 'Enable'}
+                </button>
+              </div>
 
-            <label className="mt-2.5 block">
-              <span className="mb-1 block text-[11px] font-bold uppercase tracking-[0.06em] text-ink-dim">
-                Cloud TTS API key
-              </span>
-              <div className="flex gap-2">
-                <div className="relative min-w-0 flex-1">
-                  <KeyRound
-                    size={14}
-                    className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-dim"
-                  />
-                  <input
-                    type={showTtsKey ? 'text' : 'password'}
-                    value={prefs.byokTts?.apiKey ?? ''}
-                    onChange={(e) => updateByokTts({ apiKey: e.target.value.trim() })}
-                    placeholder="Paste TTS API key (stored locally)"
-                    autoComplete="off"
-                    spellCheck={false}
-                    className="pb-input w-full rounded-[8px] py-2 pl-9 pr-10 text-[16px] sm:text-[12.5px]"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowTtsKey((v) => !v)}
-                    aria-label={showTtsKey ? 'Hide TTS API key' : 'Show TTS API key'}
-                    className="absolute right-1.5 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-[6px] text-ink-muted hover:bg-white/[0.06] hover:text-ink"
-                  >
-                    {showTtsKey ? <EyeOff size={14} /> : <Eye size={14} />}
-                  </button>
-                </div>
-                {hasTtsKey && (
-                  <button
-                    type="button"
-                    aria-label="Clear Cloud TTS API key"
-                    onClick={() => {
-                      updateByokTts({ apiKey: '' });
-                      if (prefs.ttsTier === 'byok') onUpdate({ ttsTier: 'os', ttsVoiceId: undefined });
+              <div className="grid gap-2.5 sm:grid-cols-3">
+                <label className="block">
+                  <span className="mb-1 block text-[11px] font-bold uppercase tracking-[0.06em] text-ink-dim">
+                    Voice
+                  </span>
+                  <select
+                    value={prefs.byokTts?.voice ?? 'onyx'}
+                    onChange={(e) => {
+                      updateByokTts({ voice: e.target.value });
+                      if (prefs.ttsTier === 'byok') onUpdate({ ttsVoiceId: e.target.value });
                     }}
-                    className="pb-btn-secondary inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-[8px] px-3 text-[12px] font-bold hover:text-[#f27977] sm:min-h-[40px]"
+                    aria-label="BYOK Cloud TTS voice"
+                    className="pb-input min-h-[44px] w-full rounded-[8px] px-3 py-2 text-[16px] sm:min-h-[38px] sm:px-2.5 sm:text-[12.5px]"
                   >
-                    <Trash2 size={13} />
-                    <span className="hidden sm:inline">Clear</span>
-                  </button>
+                    {['onyx', 'alloy', 'nova', 'echo', 'shimmer'].map((v) => (
+                      <option key={v} value={v}>
+                        {v[0]!.toUpperCase() + v.slice(1)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="block">
+                  <span className="mb-1 block text-[11px] font-bold uppercase tracking-[0.06em] text-ink-dim">
+                    Model
+                  </span>
+                  <input
+                    type="text"
+                    value={prefs.byokTts?.model ?? ''}
+                    onChange={(e) => updateByokTts({ model: e.target.value || undefined })}
+                    placeholder="tts-1"
+                    className="pb-input min-h-[44px] w-full rounded-[8px] px-3 py-2 text-[16px] sm:min-h-[38px] sm:px-2.5 sm:text-[12.5px]"
+                  />
+                </label>
+                <label className="block">
+                  <span className="mb-1 block text-[11px] font-bold uppercase tracking-[0.06em] text-ink-dim">
+                    Endpoint URL
+                  </span>
+                  <input
+                    type="url"
+                    value={prefs.byokTts?.endpointUrl ?? ''}
+                    onChange={(e) => updateByokTts({ endpointUrl: e.target.value.trim() || undefined })}
+                    placeholder="https://api.openai.com/v1/audio/speech"
+                    className="pb-input min-h-[44px] w-full rounded-[8px] px-3 py-2 text-[16px] sm:min-h-[38px] sm:px-2.5 sm:text-[12.5px]"
+                  />
+                </label>
+              </div>
+
+              <label className="block">
+                <span className="mb-1 block text-[11px] font-bold uppercase tracking-[0.06em] text-ink-dim">
+                  Cloud TTS API key
+                </span>
+                <div className="flex gap-2">
+                  <div className="relative min-w-0 flex-1">
+                    <KeyRound
+                      size={14}
+                      className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-dim"
+                    />
+                    <input
+                      type={showTtsKey ? 'text' : 'password'}
+                      value={prefs.byokTts?.apiKey ?? ''}
+                      onChange={(e) => updateByokTts({ apiKey: e.target.value.trim() })}
+                      placeholder="Paste TTS API key"
+                      autoComplete="off"
+                      spellCheck={false}
+                      className="pb-input min-h-[44px] w-full rounded-[8px] py-2 pl-9 pr-11 text-[16px] sm:min-h-[40px] sm:text-[12.5px]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowTtsKey((v) => !v)}
+                      aria-label={showTtsKey ? 'Hide TTS API key' : 'Show TTS API key'}
+                      className="absolute right-0.5 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-[6px] text-ink-muted hover:bg-white/[0.06] hover:text-ink sm:right-1 sm:h-9 sm:w-9"
+                    >
+                      {showTtsKey ? <EyeOff size={15} /> : <Eye size={15} />}
+                    </button>
+                  </div>
+                  {hasTtsKey && (
+                    <button
+                      type="button"
+                      aria-label="Clear Cloud TTS API key"
+                      onClick={() => {
+                        updateByokTts({ apiKey: '' });
+                        if (prefs.ttsTier === 'byok') onUpdate({ ttsTier: 'os', ttsVoiceId: undefined });
+                      }}
+                      className="pb-btn-secondary inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center gap-1.5 rounded-[8px] px-3 text-[12px] font-bold hover:text-[#f27977] sm:min-h-[40px]"
+                    >
+                      <Trash2 size={14} />
+                      <span className="hidden sm:inline">Clear</span>
+                    </button>
+                  )}
+                </div>
+              </label>
+
+              <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:gap-2.5">
+                <button
+                  type="button"
+                  disabled={!hasTtsKey || Boolean(byokTtsTest?.busy)}
+                  onClick={() => void handleTestByokTts()}
+                  className="pb-btn-secondary inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-[8px] px-3.5 text-[12.5px] font-bold disabled:opacity-45 sm:min-h-[40px] sm:w-auto"
+                >
+                  {byokTtsTest?.busy ? <Loader2 size={15} className="animate-spin" /> : <ShieldCheck size={15} />}
+                  <span>Test connection</span>
+                </button>
+                {byokTtsTest && !byokTtsTest.busy && (
+                  <span
+                    className={`text-[12px] font-semibold ${byokTtsTest.ok ? 'text-[#a9d874]' : 'text-[#f59c99]'}`}
+                    role="status"
+                  >
+                    {byokTtsTest.text}
+                  </span>
                 )}
               </div>
-            </label>
 
-            <div className="mt-2.5 flex flex-wrap items-center gap-2.5">
-              <button
-                type="button"
-                disabled={!hasTtsKey || Boolean(byokTtsTest?.busy)}
-                onClick={() => void handleTestByokTts()}
-                className="pb-btn-secondary inline-flex min-h-[44px] items-center gap-1.5 rounded-[8px] px-3.5 text-[12.5px] font-bold disabled:opacity-45 sm:min-h-[40px]"
-              >
-                {byokTtsTest?.busy ? <Loader2 size={15} className="animate-spin" /> : <ShieldCheck size={15} />}
-                <span>Test connection</span>
-              </button>
-              {byokTtsTest && !byokTtsTest.busy && (
-                <span
-                  className={`text-[12px] font-semibold ${byokTtsTest.ok ? 'text-[#a9d874]' : 'text-[#f59c99]'}`}
-                  role="status"
-                >
-                  {byokTtsTest.text}
-                </span>
-              )}
+              <p className="text-[11.5px] leading-snug text-ink-muted">
+                Endpoint must be an OpenAI-compatible{' '}
+                <code className="break-all rounded bg-white/[0.06] px-1 py-0.5 font-mono text-[11px] text-ink">
+                  /v1/audio/speech
+                </code>{' '}
+                route (default <span className="break-all font-mono text-[11px]">https://api.openai.com/v1/audio/speech</span>).
+                Model examples: <span className="font-mono text-[11px]">tts-1</span>,{' '}
+                <span className="font-mono text-[11px]">gpt-4o-mini-tts</span>.
+              </p>
             </div>
-
-            <p className="mt-2 text-[11.5px] leading-snug text-ink-muted">
-              Endpoint must be an OpenAI-compatible{' '}
-              <code className="rounded bg-white/[0.06] px-1 py-0.5 font-mono text-[11px] text-ink">
-                /v1/audio/speech
-              </code>{' '}
-              route (default <span className="font-mono text-[11px]">https://api.openai.com/v1/audio/speech</span>).
-              Model examples: <span className="font-mono text-[11px]">tts-1</span>,{' '}
-              <span className="font-mono text-[11px]">gpt-4o-mini-tts</span>.
-            </p>
-            </>
             )}
           </div>
         </SettingsCard>
@@ -1511,11 +1698,11 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
         {activeTab === 'coach' && (
         <SettingsCard
           icon={<Sparkles size={17} />}
-          title="AI Coach (Bring Your Own Key)"
-          subtitle="The built-in coach always works offline for free. Pick a provider below — many include a free tier — and paste your key to unlock deeper explanations."
-          right={<StatusChip tone={hasKey ? 'teal' : 'neutral'}>{hasKey ? 'Key saved locally' : 'Not configured'}</StatusChip>}
+          title="AI Coach"
+          subtitle="The built-in coach works offline for free. Add a provider key below to unlock deeper AI explanations."
+          right={<StatusChip tone={hasKey ? 'teal' : 'neutral'}>{hasKey ? 'Key saved' : 'Not configured'}</StatusChip>}
         >
-          <div className="pb-subcard rounded-[10px] p-3.5">
+          <div className="pb-subcard rounded-[10px] px-3.5 py-2">
             <ToggleRow
               title="Ask AI automatically"
               description="Automatically enrich Game Review coach notes using your configured AI provider."
@@ -1526,12 +1713,12 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
 
           {/* 1. Provider presets */}
           <div>
-            <div className="mb-2 flex items-center justify-between gap-2">
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-1.5">
               <span className="text-[11.5px] font-bold uppercase tracking-[0.06em] text-ink-dim">
                 1. Choose Provider
               </span>
               <span className="text-[11px] font-medium text-ink-dim">
-                Auto-fills endpoint &amp; model list
+                Auto-fills endpoint &amp; models
               </span>
             </div>
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
@@ -1542,8 +1729,11 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
                     key={preset.id}
                     type="button"
                     aria-pressed={selected}
-                    onClick={() => handleSelectByokPreset(preset.id)}
-                    className={`flex min-h-[52px] flex-col items-start justify-center rounded-[10px] border px-3 py-2 text-left transition-colors ${
+                    onClick={() => {
+                      triggerHaptic('light');
+                      handleSelectByokPreset(preset.id);
+                    }}
+                    className={`flex min-h-[54px] flex-col items-start justify-center rounded-[10px] border px-3 py-2 text-left transition-colors last:odd:col-span-2 sm:last:odd:col-span-1 ${
                       selected
                         ? 'border-[#7fbf45] bg-[#252e1e] text-ink'
                         : 'border-white/8 bg-[#201f1c] text-ink-muted hover:border-white/18 hover:text-ink'
@@ -1587,7 +1777,7 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
                   href={activePreset.keyUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 text-[11.5px] font-bold text-[#a9d874] hover:underline"
+                  className="-mr-2 inline-flex min-h-[44px] items-center gap-1 rounded-[6px] px-2 text-[12px] font-bold text-[#a9d874] hover:underline sm:min-h-[28px] sm:text-[11.5px]"
                 >
                   <span>{activePreset.hasFreeTier ? 'Get free API key' : 'Get API key'}</span>
                   <ExternalLink size={12} aria-hidden="true" />
@@ -1606,21 +1796,21 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
                   onChange={(e) => updateByok({ apiKey: e.target.value.trim() })}
                   placeholder={
                     activePreset.apiKeyOptional
-                      ? 'Enter "ollama" (no real key needed)'
-                      : `Paste ${activePreset.name} API key (stored locally)`
+                      ? 'Enter "ollama" (no key needed)'
+                      : `Paste ${activePreset.name} API key`
                   }
                   autoComplete="off"
                   spellCheck={false}
                   aria-label="AI Coach API key"
-                  className="pb-input w-full rounded-[8px] py-2 pl-9 pr-10 text-[16px] sm:text-[13px]"
+                  className="pb-input min-h-[44px] w-full rounded-[8px] py-2 pl-9 pr-11 text-[16px] sm:min-h-[40px] sm:text-[13px]"
                 />
                 <button
                   type="button"
                   onClick={() => setShowKey((v) => !v)}
                   aria-label={showKey ? 'Hide API key' : 'Show API key'}
-                  className="absolute right-1.5 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-[6px] text-ink-muted transition-colors hover:bg-white/[0.06] hover:text-ink"
+                  className="absolute right-0.5 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-[6px] text-ink-muted transition-colors hover:bg-white/[0.06] hover:text-ink sm:right-1 sm:h-9 sm:w-9"
                 >
-                  {showKey ? <EyeOff size={14} /> : <Eye size={14} />}
+                  {showKey ? <EyeOff size={15} /> : <Eye size={15} />}
                 </button>
               </div>
               {hasKey && (
@@ -1628,15 +1818,15 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
                   type="button"
                   aria-label="Clear AI Coach API key"
                   onClick={() => updateByok({ apiKey: '' })}
-                  className="pb-btn-secondary inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-[8px] px-3 py-2 text-[12px] font-bold hover:text-[#f27977] sm:min-h-[40px]"
+                  className="pb-btn-secondary inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center gap-1.5 rounded-[8px] px-3 py-2 text-[12px] font-bold hover:text-[#f27977] sm:min-h-[40px]"
                 >
-                  <Trash2 size={13} />
+                  <Trash2 size={14} />
                   <span className="hidden sm:inline">Clear</span>
                 </button>
               )}
             </div>
             {activePreset.keyHint && (
-              <p className="mt-1.5 text-[11.5px] leading-snug text-ink-muted">
+              <p className="mt-1.5 text-[11.5px] leading-snug text-pretty text-ink-muted">
                 {activePreset.keyHint}
               </p>
             )}
@@ -1653,13 +1843,13 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
                   </span>
                 ) : null}
               </span>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5">
                 {activePreset.modelsUrl || activePresetId === 'custom' ? (
                   <button
                     type="button"
                     disabled={byokModelsState.busy}
                     onClick={() => void handleRefreshByokModels()}
-                    className="inline-flex min-h-[32px] items-center gap-1 rounded-[6px] border border-white/10 bg-[#201f1c] px-2.5 text-[11px] font-bold text-ink-muted transition-colors hover:border-white/20 hover:text-ink disabled:opacity-50"
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[7px] border border-white/10 bg-[#201f1c] px-3 text-[11.5px] font-bold text-ink-muted transition-colors hover:border-white/20 hover:text-ink disabled:opacity-50 sm:min-h-[32px] sm:px-2.5 sm:text-[11px]"
                   >
                     {byokModelsState.busy ? (
                       <Loader2 size={12} className="animate-spin" />
@@ -1668,7 +1858,7 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
                     )}
                     <span>
                       {byokModelsState.presetId === activePresetId && byokModelsState.fetched
-                        ? 'Refresh list'
+                        ? 'Refresh'
                         : 'Load live list'}
                     </span>
                   </button>
@@ -1677,9 +1867,9 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
                   <button
                     type="button"
                     onClick={() => setCustomModelMode((v) => !v)}
-                    className="text-[11px] font-bold text-ink-muted underline-offset-2 hover:text-ink hover:underline"
+                    className="inline-flex min-h-[44px] items-center rounded-[7px] border border-white/10 bg-[#201f1c] px-3 text-[11.5px] font-bold text-ink-muted transition-colors hover:border-white/20 hover:text-ink sm:min-h-[32px] sm:border-transparent sm:bg-transparent sm:px-1.5 sm:text-[11px]"
                   >
-                    {showCustomModelInput ? 'Use dropdown' : 'Custom ID'}
+                    {showCustomModelInput ? 'Dropdown' : 'Custom ID'}
                   </button>
                 )}
               </div>
@@ -1768,8 +1958,11 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
                     type="button"
                     role="radio"
                     aria-checked={active}
-                    onClick={() => updateByok({ thinkingLevel: opt.id })}
-                    className={`min-h-[40px] rounded-[8px] border px-2 text-[12px] font-bold transition-colors ${
+                    onClick={() => {
+                      triggerHaptic('light');
+                      updateByok({ thinkingLevel: opt.id });
+                    }}
+                    className={`min-h-[44px] rounded-[8px] border px-2 text-[12px] font-bold transition-colors sm:min-h-[40px] ${
                       active
                         ? 'border-[#7fbf45] bg-[#7fbf45] text-[#142009]'
                         : 'border-white/8 bg-[#1c1b19] text-ink-muted hover:border-white/20 hover:text-ink'
@@ -1780,14 +1973,14 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
                 );
               })}
             </div>
-            <p className="text-[11.5px] leading-snug text-ink-muted">
+            <p className="text-[11.5px] leading-snug text-pretty text-ink-muted">
               {activeThinkingMeta.hint} Note: not every model accepts custom thinking settings — use{' '}
               <span className="font-semibold text-ink">Default</span> if a provider rejects it.
             </p>
           </div>
 
           {/* 5. Endpoint URL (auto-filled, editable for OpenAI-compatible) */}
-          <div className="space-y-1.5">
+          <div className="min-w-0 space-y-1.5">
             <div className="flex items-center justify-between gap-2">
               <span className="text-[11.5px] font-bold uppercase tracking-[0.06em] text-ink-dim">
                 Endpoint URL
@@ -1799,14 +1992,14 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
                   <button
                     type="button"
                     onClick={() => updateByok({ endpointUrl: activePreset.endpointUrl })}
-                    className="text-[11px] font-bold text-[#a9d874] hover:underline"
+                    className="inline-flex min-h-[32px] items-center text-[11px] font-bold text-[#a9d874] hover:underline"
                   >
                     Reset to default
                   </button>
                 )}
             </div>
             {provider === 'gemini' ? (
-              <div className="rounded-[8px] border border-white/8 bg-[#1c1b19] px-3 py-2 font-mono text-[12px] text-ink-muted">
+              <div className="min-w-0 overflow-hidden rounded-[8px] border border-white/8 bg-[#1c1b19] px-3 py-2.5 font-mono text-[11.5px] leading-relaxed break-all text-ink-muted sm:text-[12px]">
                 {activePreset.endpointUrl}/models/{currentModelValue}:generateContent
               </div>
             ) : (
@@ -1821,12 +2014,12 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:gap-2.5">
             <button
               type="button"
               disabled={!hasKey || byokTest?.busy}
               onClick={() => void handleTestByok()}
-              className="pb-btn-secondary inline-flex min-h-[44px] items-center gap-1.5 rounded-[8px] px-3.5 text-[12.5px] font-bold disabled:opacity-45 sm:min-h-[40px]"
+              className="pb-btn-secondary inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-[8px] px-3.5 text-[12.5px] font-bold disabled:opacity-45 sm:min-h-[40px] sm:w-auto"
             >
               {byokTest?.busy ? <Loader2 size={15} className="animate-spin" /> : <ShieldCheck size={15} />}
               <span>Test connection</span>
@@ -1838,7 +2031,7 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
             )}
           </div>
 
-          <div className="pb-subcard flex items-start gap-2.5 rounded-[9px] px-3 py-2.5 text-[11.5px] leading-relaxed text-ink-muted">
+          <div className="pb-subcard flex items-start gap-2.5 rounded-[9px] px-3 py-2.5 text-[11.5px] leading-relaxed text-pretty text-ink-muted">
             <KeyRound size={14} className="mt-0.5 shrink-0 text-[#a9d874]" />
             <span>
               Your key never leaves this device except in direct requests to the provider you choose. Leave
@@ -1853,12 +2046,12 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
         <SettingsCard
           icon={<Database size={17} />}
           title="Data & privacy"
-          subtitle="Everything stays in this browser — no account, no cloud sync. Export a backup before clearing browser data or switching devices. API keys are never included in backups."
+          subtitle="Everything stays in this browser — no account, no cloud sync. API keys are never included in backups."
         >
           {dataNotice && (
             <div
               role="status"
-              className={`rounded-[8px] border px-3 py-2 text-[12.5px] font-semibold ${
+              className={`rounded-[8px] border px-3 py-2.5 text-[12.5px] font-semibold ${
                 dataNotice.tone === 'ok'
                   ? 'border-[#7fbf45]/40 bg-[#252e1e] text-[#d9f0ba]'
                   : 'border-[#ca3431]/40 bg-[#3a1f1e] text-[#f5b4b2]'
@@ -1868,11 +2061,11 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
             </div>
           )}
 
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="grid grid-cols-2 gap-2.5 sm:flex sm:flex-wrap sm:items-center">
             <button
               type="button"
               onClick={() => void handleExport()}
-              className="pb-btn-primary inline-flex min-h-[42px] items-center gap-2 rounded-[9px] px-4 text-[13px] font-extrabold"
+              className="pb-btn-primary inline-flex min-h-[44px] items-center justify-center gap-2 rounded-[9px] px-3.5 text-[13px] font-extrabold sm:px-4"
             >
               <Download size={16} />
               <span>Export backup</span>
@@ -1880,7 +2073,7 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="pb-btn-secondary inline-flex min-h-[42px] items-center gap-2 rounded-[9px] px-4 text-[13px] font-extrabold"
+              className="pb-btn-secondary inline-flex min-h-[44px] items-center justify-center gap-2 rounded-[9px] px-3.5 text-[13px] font-extrabold sm:px-4"
             >
               <Upload size={16} />
               <span>Import backup</span>
@@ -1895,24 +2088,24 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
             />
           </div>
 
-          <p className="text-[12px] text-ink-muted">
+          <p className="text-[12px] text-ink-muted tabular-nums">
             {storageSummary
               ? `Saved locally: ${storageSummary.games} reviewed game${storageSummary.games === 1 ? '' : 's'} · ~${(storageSummary.bytes / 1024).toFixed(1)} KB used.`
               : 'Checking local storage…'}
           </p>
 
           <div className="border-t border-white/8 pt-3.5">
-            <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div className="min-w-0">
                 <div className="text-[13px] font-bold text-ink">Clear all local data</div>
-                <div className="mt-0.5 text-[11.5px] leading-snug text-ink-muted">
+                <div className="mt-0.5 text-[11.5px] leading-snug text-pretty text-ink-muted">
                   Deletes saved games, bot stars, puzzle and lesson progress, and settings from this browser.
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setClearDialogOpen(true)}
-                className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-[8px] border border-[#ca3431]/45 bg-[#3a1f1e] px-3.5 text-[12.5px] font-extrabold text-[#f5b4b2] hover:bg-[#4a2524]"
+                className="inline-flex min-h-[44px] w-full shrink-0 items-center justify-center gap-1.5 rounded-[8px] border border-[#ca3431]/45 bg-[#3a1f1e] px-3.5 text-[12.5px] font-extrabold text-[#f5b4b2] hover:bg-[#4a2524] sm:min-h-[40px] sm:w-auto"
               >
                 <Trash2 size={15} />
                 <span>Clear data</span>
@@ -1925,7 +2118,7 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
 
       {/* Mobile-only App Updates card (under Backup & Data tab) */}
       {activeTab === 'data' && (
-      <div className="mt-5 md:hidden">
+      <div className="mt-3.5 md:hidden">
         <SettingsCard
           icon={<Download size={17} />}
           title="App updates"
@@ -1937,7 +2130,7 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
               type="button"
               disabled={updateCheck.busy}
               onClick={() => void handleCheckForUpdate()}
-              className="pb-btn-secondary inline-flex min-h-[42px] flex-1 items-center justify-center gap-2 rounded-[9px] px-4 text-[13px] font-extrabold disabled:opacity-60"
+              className="pb-btn-secondary inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-[9px] px-4 text-[13px] font-extrabold disabled:opacity-60"
             >
               <RefreshCw size={15} className={updateCheck.busy ? 'animate-spin' : ''} />
               <span>{updateCheck.busy ? 'Checking…' : 'Check for update'}</span>
@@ -1947,7 +2140,7 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
                 href={updateCheck.result.downloadUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="pb-btn-primary inline-flex min-h-[42px] flex-1 items-center justify-center gap-2 rounded-[9px] px-4 text-[13px] font-extrabold text-white"
+                className="pb-btn-primary inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-[9px] px-4 text-[13px] font-extrabold text-white"
               >
                 {updateCheck.result.apkName ? <Download size={15} /> : <ExternalLink size={15} />}
                 <span>{updateCheck.result.apkName ? 'Download APK' : 'View release'}</span>
@@ -1984,40 +2177,59 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
       </div>
       )}
 
-      {/* Reset confirmation */}
-      {resetDialogOpen && (
+      {/* Mobile footer action — Reset stays reachable from every tab without crowding the top */}
+      <div className="mt-4 flex flex-col items-center gap-2 sm:hidden">
+        <button
+          type="button"
+          onClick={() => {
+            triggerHaptic('light');
+            setResetDialogOpen(true);
+          }}
+          className="pb-btn-secondary inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-[11px] px-4 text-[13px] font-bold text-ink-muted"
+        >
+          <RedoIcon size={16} />
+          <span>Reset settings to defaults</span>
+        </button>
+        <p className="text-center text-[11px] text-ink-dim">
+          Changes save automatically on this device.
+        </p>
+      </div>
+
+      {/* Reset confirmation (portaled to body so scrim covers mobile header and tab bar) */}
+      {resetDialogOpen && typeof document !== 'undefined' && createPortal(
         <div
           role="dialog"
           aria-modal="true"
           aria-labelledby="reset-dialog-title"
           onPointerDown={() => setResetDialogOpen(false)}
-          className="pb-backdrop-enter fixed inset-0 z-[60] flex items-end justify-center bg-black/76 p-0 sm:items-center sm:p-4 sm:backdrop-blur-sm"
+          className="pb-backdrop-enter fixed inset-0 z-[70] flex items-end justify-center overflow-hidden overscroll-contain bg-black/76 p-0 sm:items-center sm:p-4 sm:backdrop-blur-sm"
         >
           <div
             ref={resetDialogRef}
             onPointerDown={(e) => e.stopPropagation()}
-            className="pb-dialog-enter w-full max-w-[400px] rounded-t-[28px] border border-white/10 bg-[#262421] p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-[0_24px_60px_rgba(0,0,0,0.65)] sm:rounded-[16px] sm:pb-5"
+            className="pb-dialog-enter w-full max-w-[400px] overscroll-contain rounded-t-[28px] border border-white/10 bg-[#262421] px-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-3 shadow-[0_24px_60px_rgba(0,0,0,0.65)] sm:rounded-[16px] sm:p-5"
           >
-            <h2 id="reset-dialog-title" className="text-[17px] font-extrabold text-ink">
+            <div className="mx-auto mb-3.5 h-1 w-9 rounded-full bg-white/18 sm:hidden" aria-hidden="true" />
+            <h2 id="reset-dialog-title" className="text-[17px] font-extrabold text-balance text-ink">
               Reset settings to defaults?
             </h2>
-            <p className="mt-2 text-[13px] leading-relaxed text-ink-muted">
+            <p className="mt-2 text-[13px] leading-relaxed text-pretty text-ink-muted">
               Your saved games, bot stars and puzzle progress are not affected. API keys are kept unless you choose otherwise.
             </p>
-            <label className="mt-4 flex cursor-pointer items-start gap-2.5 rounded-[9px] bg-[#1f1e1c] p-3 text-[12.5px] text-ink">
+            <label className="mt-4 flex min-h-[48px] cursor-pointer items-center gap-3 rounded-[10px] bg-[#1f1e1c] px-3.5 py-2.5 text-[12.5px] text-ink">
               <input
                 type="checkbox"
                 checked={resetIncludeKeys}
                 onChange={(e) => setResetIncludeKeys(e.target.checked)}
-                className="mt-0.5 h-4 w-4 shrink-0 accent-[#ca3431]"
+                className="h-4 w-4 shrink-0 accent-[#ca3431]"
               />
               <span>Also clear my AI Coach and Cloud TTS API keys</span>
             </label>
-            <div className="mt-5 flex justify-end gap-2">
+            <div className="mt-5 grid grid-cols-2 gap-2.5 sm:flex sm:justify-end sm:gap-2">
               <button
                 type="button"
                 onClick={() => { setResetDialogOpen(false); setResetIncludeKeys(false); }}
-                className="pb-btn-secondary min-h-[44px] rounded-[8px] sm:min-h-[40px] px-4 text-[13px] font-bold"
+                className="pb-btn-secondary min-h-[48px] rounded-[10px] px-4 text-[13px] font-bold sm:min-h-[40px] sm:rounded-[8px]"
               >
                 Cancel
               </button>
@@ -2025,57 +2237,60 @@ export function SettingsPanel({ prefs, onUpdate, onTestSpeak, speechPhase = 'idl
                 type="button"
                 data-autofocus
                 onClick={confirmReset}
-                className="min-h-[44px] rounded-[8px] sm:min-h-[40px] bg-[#ca3431] px-4 text-[13px] font-extrabold text-white"
+                className="min-h-[48px] rounded-[10px] bg-[#ca3431] px-4 text-[13px] font-extrabold text-white sm:min-h-[40px] sm:rounded-[8px]"
               >
                 Reset settings
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
-      {/* Clear data confirmation */}
-      {clearDialogOpen && (
+      {/* Clear data confirmation (portaled to body so scrim covers mobile header and tab bar) */}
+      {clearDialogOpen && typeof document !== 'undefined' && createPortal(
         <div
           role="alertdialog"
           aria-modal="true"
           aria-labelledby="clear-dialog-title"
           onPointerDown={() => setClearDialogOpen(false)}
-          className="pb-backdrop-enter fixed inset-0 z-[60] flex items-end justify-center bg-black/76 p-0 sm:items-center sm:p-4 sm:backdrop-blur-sm"
+          className="pb-backdrop-enter fixed inset-0 z-[70] flex items-end justify-center overflow-hidden overscroll-contain bg-black/76 p-0 sm:items-center sm:p-4 sm:backdrop-blur-sm"
         >
           <div
             ref={clearDialogRef}
             onPointerDown={(e) => e.stopPropagation()}
-            className="pb-dialog-enter w-full max-w-[400px] rounded-t-[28px] border border-white/10 bg-[#262421] p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-[0_24px_60px_rgba(0,0,0,0.65)] sm:rounded-[16px] sm:pb-5"
+            className="pb-dialog-enter w-full max-w-[400px] overscroll-contain rounded-t-[28px] border border-white/10 bg-[#262421] px-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-3 shadow-[0_24px_60px_rgba(0,0,0,0.65)] sm:rounded-[16px] sm:p-5"
           >
+            <div className="mx-auto mb-3.5 h-1 w-9 rounded-full bg-white/18 sm:hidden" aria-hidden="true" />
             <div className="flex items-center gap-2.5">
               <AlertTriangle size={20} className="shrink-0 text-[#f5b4b2]" />
-              <h2 id="clear-dialog-title" className="text-[17px] font-extrabold text-ink">
+              <h2 id="clear-dialog-title" className="text-[17px] font-extrabold text-balance text-ink">
                 Clear all local data?
               </h2>
             </div>
-            <p className="mt-2 text-[13px] leading-relaxed text-ink-muted">
+            <p className="mt-2 text-[13px] leading-relaxed text-pretty text-ink-muted">
               This permanently deletes all saved games, bot stars, puzzle and lesson progress, and settings on this device. This cannot be undone — export a backup first if you want to keep them.
             </p>
-            <div className="mt-5 flex justify-end gap-2">
+            <div className="mt-5 grid grid-cols-2 gap-2.5 sm:flex sm:justify-end sm:gap-2">
               <button
                 type="button"
                 data-autofocus
                 onClick={() => setClearDialogOpen(false)}
-                className="pb-btn-secondary min-h-[44px] rounded-[8px] sm:min-h-[40px] px-4 text-[13px] font-bold"
+                className="pb-btn-secondary min-h-[48px] rounded-[10px] px-4 text-[13px] font-bold sm:min-h-[40px] sm:rounded-[8px]"
               >
                 Cancel
               </button>
               <button
                 type="button"
                 onClick={() => void confirmClearData()}
-                className="min-h-[44px] rounded-[8px] sm:min-h-[40px] bg-[#ca3431] px-4 text-[13px] font-extrabold text-white"
+                className="min-h-[48px] rounded-[10px] bg-[#ca3431] px-4 text-[13px] font-extrabold text-white sm:min-h-[40px] sm:rounded-[8px]"
               >
                 Delete everything
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );

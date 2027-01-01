@@ -82,6 +82,7 @@ import {
   HintIcon,
   NextIcon,
   PassPlayIcon,
+  PlayFriendIcon,
   PlayIcon,
   PrevIcon,
   RematchIcon,
@@ -502,6 +503,7 @@ export function LocalPlayWorkspace({
   // Play setup & persistent bot stats (hydrated client-side to avoid SSR mismatch).
   const [hydrated, setHydrated] = useState(false);
   const [playMode, setPlayMode] = useState<PlayMode>(DEFAULT_PLAY_SETUP.mode);
+  const [friendImmersive, setFriendImmersive] = useState(false);
   const [botStage, setBotStage] = useState<BotStage>('select');
   const [selectedBotId, setSelectedBotId] = useState<string>(DEFAULT_PLAY_SETUP.botId);
   const [playAs, setPlayAs] = useState<'white' | 'random' | 'black'>(DEFAULT_PLAY_SETUP.playAs);
@@ -523,9 +525,9 @@ export function LocalPlayWorkspace({
   const isChallengeMode = isBotPlaying && !showEvalBarOpt && !allowHints && !allowUndo;
   const showEvalBar = !isBotSelect && (isBotPlaying ? showEvalBarOpt : !isChallengeMode);
 
-  // On phones, the bot picker sits inside the app shell (header + tab bar); an
-  // active match or Pass & Play takes over the whole screen (immersive).
-  const mobileImmersive = isMobile && !isBotSelect;
+  // On phones, the bot picker and Play-a-Friend lobby sit inside the app shell
+  // (header + tab bar); an active match, room wait, or Pass & Play goes immersive.
+  const mobileImmersive = isMobile && (playMode === 'friend' ? friendImmersive : !isBotSelect);
   useEffect(() => {
     onImmersiveChange?.(mobileImmersive);
   }, [mobileImmersive, onImmersiveChange]);
@@ -1847,6 +1849,8 @@ export function LocalPlayWorkspace({
         onAnalyzeGame={onAnalyzeGame}
         onGameFinished={onGameFinished}
         onOpenSettings={onOpenSettings}
+        onImmersiveChange={setFriendImmersive}
+        hideMobileHeader={hideMobileHeader}
       />
     );
   }
@@ -2358,6 +2362,17 @@ export function LocalPlayWorkspace({
                   type="button"
                   onClick={() => {
                     setOptionsOpen(false);
+                    handleChangePlayMode('friend');
+                  }}
+                  className={MOBILE_SHEET_ROW_CLASS}
+                >
+                  <PlayFriendIcon size={20} />
+                  <span>Play a Friend</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOptionsOpen(false);
                     handleChangePlayMode('local');
                   }}
                   className={MOBILE_SHEET_ROW_CLASS}
@@ -2367,14 +2382,30 @@ export function LocalPlayWorkspace({
                 </button>
               </>
             ) : (
-              <button
-                type="button"
-                onClick={() => handleChangePlayMode('bots')}
-                className={MOBILE_SHEET_ROW_CLASS}
-              >
-                <BotGlyphIcon size={21} />
-                <span>Play vs. Bots</span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOptionsOpen(false);
+                    handleChangePlayMode('bots');
+                  }}
+                  className={MOBILE_SHEET_ROW_CLASS}
+                >
+                  <BotGlyphIcon size={21} />
+                  <span>Play vs. Bots</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOptionsOpen(false);
+                    handleChangePlayMode('friend');
+                  }}
+                  className={MOBILE_SHEET_ROW_CLASS}
+                >
+                  <PlayFriendIcon size={20} />
+                  <span>Play a Friend</span>
+                </button>
+              </>
             )}
             {gameOverSummary === null && (
               <button

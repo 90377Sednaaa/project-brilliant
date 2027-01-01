@@ -38,6 +38,7 @@ interface MobileReviewSummaryProps {
 const ROWS: MoveClassification[] = [
   'brilliant',
   'great',
+  'tricky',
   'best',
   'excellent',
   'good',
@@ -98,8 +99,8 @@ export function MobileReviewSummary({
           )}
           <p className={`truncate text-ink-dim ${hideTitle ? 'text-[11px] leading-tight' : 'text-[11px]'}`}>
             {hideTitle
-              ? `Stockfish 19 · D${review.targetDepth} · ${game.moves.length}m`
-              : `Stockfish 19 · Depth ${review.targetDepth} · ${game.moves.length} moves`}
+              ? `${review.engineLabel || 'Stockfish 19'} · D${review.targetDepth} · ${game.moves.length}m`
+              : `${review.engineLabel || 'Stockfish 19'} · Depth ${review.targetDepth} · ${game.moves.length} moves`}
           </p>
         </div>
         <span
@@ -195,11 +196,19 @@ export function MobileReviewSummary({
                 {color === 'white' ? game.white.name : game.black.name}
               </span>
               {PHASES.map((p) => {
-                const val = phases[color][p.key];
-                const grade = classifyPhaseGrade(val);
+                const detail = phases.details[color][p.key];
+                const val = detail.accuracy;
+                const grade = detail.grade ?? classifyPhaseGrade(val, detail);
+                const gradeLabel = grade ? CLASSIFICATION_META[grade].label : 'Not reached';
+                const tooltip =
+                  val === null
+                    ? `${p.label}: not reached`
+                    : `${p.label}: ${val.toFixed(1)}% · ${gradeLabel} (${detail.moveCount} ${detail.bookOnly ? 'book ' : ''}${detail.moveCount === 1 ? 'move' : 'moves'})`;
                 return (
                   <span
                     key={p.key}
+                    title={tooltip}
+                    aria-label={tooltip}
                     className="flex min-w-0 items-center justify-center gap-1 whitespace-nowrap font-mono text-[11px] font-bold tabular-nums text-ink"
                   >
                     {grade ? (

@@ -368,7 +368,7 @@ body {
   height: 44px;
   background: transparent;
   cursor: pointer;
-  touch-action: none;
+  touch-action: pan-y;
   -webkit-touch-callout: none;
 }
 
@@ -907,10 +907,52 @@ body {
    Never animate `transform` on cg-board squares: Chessground positions them with
    inline `transform: translate(...)` and CSS animation fill modes would override it. */
 .pb-board-wrap cg-board square.check {
-  background-color: #e5483d;
+  background-color: rgba(229, 72, 61, 0.84);
   background-image: none;
   box-shadow: none;
   animation: none;
+}
+
+/* Chess.com-style pure colored tiles for Win, Lose, Brilliant, Tricky, and Great
+   (rendered underneath pieces with zero yellow last-move tint mixing). */
+.pb-board-wrap cg-board square.pb-tile-lastmove {
+  background-color: var(--board-last-light);
+  background-image: none;
+}
+
+.pb-board-wrap cg-board square.pb-tile-win {
+  background-color: rgba(129, 182, 76, 0.80);
+  background-image: none;
+  box-shadow: none;
+  z-index: 1;
+}
+
+.pb-board-wrap cg-board square.pb-tile-loss {
+  background-color: rgba(229, 72, 61, 0.80);
+  background-image: none;
+  box-shadow: none;
+  z-index: 1;
+}
+
+.pb-board-wrap cg-board square.pb-tile-brilliant {
+  background-color: rgba(27, 172, 166, 0.78);
+  background-image: none;
+  box-shadow: none;
+  z-index: 1;
+}
+
+.pb-board-wrap cg-board square.pb-tile-tricky {
+  background-color: rgba(168, 85, 247, 0.78);
+  background-image: none;
+  box-shadow: none;
+  z-index: 1;
+}
+
+.pb-board-wrap cg-board square.pb-tile-great {
+  background-color: rgba(92, 139, 176, 0.78);
+  background-image: none;
+  box-shadow: none;
+  z-index: 1;
 }
 
 .pb-board-wrap .cg-wrap coords {

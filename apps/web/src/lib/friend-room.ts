@@ -1,6 +1,9 @@
+import { Capacitor } from '@capacitor/core';
 import type { Color, PromotionPiece } from '@project-brilliant/chess-core';
 import type Peer from 'peerjs';
 import type { DataConnection } from 'peerjs';
+
+const PUBLIC_WEB_ORIGIN = 'https://project-brilliant-chess.web.app';
 
 const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const ROOM_PREFIX = 'pb-chess-';
@@ -72,8 +75,20 @@ export function normalizeRoomCode(raw: string): string {
 
 export function buildRoomShareUrl(code: string): string {
   const clean = normalizeRoomCode(code);
-  if (typeof window === 'undefined') return `https://project-brilliant-chess.web.app/#play?room=${clean}`;
+  if (typeof window === 'undefined') return `${PUBLIC_WEB_ORIGIN}/#play?room=${clean}`;
+  // Capacitor Android/iOS webviews run on https://localhost or capacitor://;
+  // always generate the public hosted invite URL so friends can open it directly.
+  const isNative = Capacitor.isNativePlatform();
   const origin = window.location.origin;
+  const isCapacitorOrigin =
+    isNative ||
+    !origin ||
+    origin === 'null' ||
+    origin.startsWith('capacitor://') ||
+    origin.startsWith('file://');
+  if (isCapacitorOrigin) {
+    return `${PUBLIC_WEB_ORIGIN}/#play?room=${clean}`;
+  }
   const pathname = window.location.pathname && window.location.pathname !== '/' ? window.location.pathname : '/';
   return `${origin}${pathname}#play?room=${clean}`;
 }

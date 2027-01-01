@@ -119,12 +119,12 @@ const EVAL_SHUFFLE_FRAMES: ReadonlyArray<
   readonly [MoveClassification, MoveClassification, MoveClassification]
 > = [
   ['great', 'best', 'excellent'],
-  ['brilliant', 'great', 'best'],
+  ['brilliant', 'tricky', 'best'],
   ['excellent', 'brilliant', 'best'],
-  ['best', 'great', 'excellent'],
+  ['best', 'great', 'tricky'],
   ['great', 'excellent', 'brilliant'],
   ['inaccuracy', 'mistake', 'blunder'],
-  ['excellent', 'best', 'great'],
+  ['tricky', 'best', 'great'],
   ['brilliant', 'excellent', 'best'],
   ['best', 'brilliant', 'great'],
 ];
@@ -132,6 +132,7 @@ const EVAL_SHUFFLE_FRAMES: ReadonlyArray<
 const PILL_ORDER: MoveClassification[] = [
   'brilliant',
   'great',
+  'tricky',
   'best',
   'excellent',
   'good',

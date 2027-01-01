@@ -1,7 +1,7 @@
 /* Project Brilliant offline shell. Cache-first for immutable hashed/engine assets,
  * stale-while-revalidate for unhashed static assets (icons, badges, pieces, avatars, sounds),
  * network-first for HTML navigations, never cache cross-origin API/dataset calls. */
-const CACHE = 'pb-shell-v17';
+const CACHE = 'pb-shell-v18';
 const IS_LOCAL_HOST =
   self.location.hostname === 'localhost' || self.location.hostname === '127.0.0.1';
 
@@ -72,7 +72,7 @@ self.addEventListener('fetch', (event) => {
         return fetch(req).then((res) => {
           if (res.ok && res.type === 'basic') {
             const copy = res.clone();
-            caches.open(CACHE).then((c) => c.put(req, copy));
+            caches.open(CACHE).then((c) => c.put(req, copy).catch(() => undefined)).catch(() => undefined);
           }
           return res;
         });
@@ -96,7 +96,7 @@ self.addEventListener('fetch', (event) => {
         return fetch(req).then((res) => {
           if (res.ok && res.type === 'basic') {
             const copy = res.clone();
-            caches.open(CACHE).then((c) => c.put(req, copy));
+            caches.open(CACHE).then((c) => c.put(req, copy).catch(() => undefined)).catch(() => undefined);
           }
           return res;
         });

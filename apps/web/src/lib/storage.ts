@@ -24,6 +24,7 @@ import type {
   PieceSetId,
   ReviewDepthPresetId,
   SoundPackId,
+  StockfishVariant,
   TtsTierId,
 } from '@project-brilliant/chess-core';
 import type { ByokTtsConfig } from './tts-engine';
@@ -46,6 +47,8 @@ export interface UserPreferences {
   customDarkHex: string;
   pieceSetId: PieceSetId;
   soundPackId: SoundPackId;
+  /** Stockfish 19 engine binary used for Game Review and Live Analysis ('lite' or 'full'). */
+  stockfishVariant: StockfishVariant;
   depthPreset: ReviewDepthPresetId;
   /** Maximum live analysis search time in seconds (0 = unlimited). */
   analysisMaxTimeSec?: number;
@@ -98,6 +101,7 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   customDarkHex: '#769656',
   pieceSetId: 'brilliant-hd',
   soundPackId: 'classic',
+  stockfishVariant: 'lite',
   depthPreset: 'balanced',
   analysisMaxTimeSec: 5,
   analysisMultiPv: 3,
@@ -191,6 +195,9 @@ export function loadPreferences(): UserPreferences {
     if (!VALID_SOUND_PACKS.has(next.soundPackId)) {
       next.soundPackId = 'classic';
       migrated = true;
+    }
+    if (next.stockfishVariant !== 'lite' && next.stockfishVariant !== 'full') {
+      next.stockfishVariant = 'lite';
     }
     next.arrowHue = normalizeArrowHue(next.arrowHue);
     next.arrowOpacity = normalizeArrowOpacity(next.arrowOpacity);

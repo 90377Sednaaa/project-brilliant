@@ -34,3 +34,7 @@ Thumbs.db
 .impeccable/questions/
 .impeccable/config.local.json
 .impeccable/hook.cache.json
+
+# Large Stockfish 19 Full NNUE WASM binaries (~99 MB each; copied from node_modules/stockfish during web CI/setup)
+apps/web/public/engine/stockfish-19.wasm
+apps/web/public/engine/stockfish-19-single.wasm

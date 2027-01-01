@@ -189,6 +189,7 @@ export const EvalGraph = React.memo(function EvalGraph({ review, currentPly, onS
     (m) =>
       m.classification === 'brilliant' ||
       m.classification === 'great' ||
+      m.classification === 'tricky' ||
       m.classification === 'blunder' ||
       m.classification === 'miss'
   );

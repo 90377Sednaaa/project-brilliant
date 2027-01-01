@@ -241,6 +241,58 @@ export function needsMultiPvRefinement(input: {
   return isCandidateTopOrSave || isCandidateMiss;
 }
 
+/**
+ * Returns true when the position immediately AFTER `move` warrants a MultiPV >= 2
+ * search so `classifyMove` can detect `Tricky (!?)` moves (where the opponent has
+ * only one narrow saving reply).
+ */
+export function needsAfterMoveTrickyRefinement(input: {
+  move: ParsedMove;
+  evalBefore: EngineEvalResult;
+  evalAfter: EngineEvalResult;
+  isBook: boolean;
+  minRefinedDepth?: number;
+}): boolean {
+  const { move, evalBefore, evalAfter, isBook, minRefinedDepth } = input;
+  if (isBook || move.isCheckmate) return false;
+  if (
+    evalAfter.lines.length >= 2 &&
+    (minRefinedDepth === undefined || evalAfter.depth >= minRefinedDepth)
+  ) {
+    return false;
+  }
+
+  const line1Before = evalBefore.lines[0];
+  const line1After = evalAfter.lines[0];
+  if (!line1Before || !line1After) return false;
+
+  // Skip already-decided positions or forced mates against mover
+  if (isForcedMateAgainst(line1After.score, move.color)) return false;
+  if (line1After.score.type === 'cp' && Math.abs(line1After.score.value) >= 750) return false;
+
+  const winProbBefore = wdlToWinProbability(line1Before.wdl, line1Before.score);
+  const winProbAfter = wdlToWinProbability(line1After.wdl, line1After.score);
+  const moverBefore = winProbForColor(winProbBefore, move.color);
+  const moverAfter = winProbForColor(winProbAfter, move.color);
+  const winProbLoss = Math.max(0, Math.round((moverBefore - moverAfter) * 10) / 10);
+
+  // Tricky applies to playable/sharp non-best moves (0.6 < loss <= 10.5) where mover isn't lost
+  const bestMoveUci = line1Before.pv[0];
+  const playedTopMove = bestMoveUci ? normalizeUci(bestMoveUci) === normalizeUci(move.uci) : false;
+  if (playedTopMove || winProbLoss <= 0.6 || winProbLoss > 10.5 || moverAfter < 25) {
+    return false;
+  }
+
+  // Skip obvious same-square recaptures after captures and forced 1-2 move replies
+  if (move.isCapture && line1After.pv[0]?.slice(2, 4) === move.to) {
+    return false;
+  }
+  const legalAfter = countLegalMoves(move.fenAfter, 4);
+  if (legalAfter >= 0 && legalAfter <= 2) return false;
+
+  return true;
+}
+
 function emptyCounts(): ClassificationCounts {
   return Object.fromEntries(CLASSIFICATION_ORDER.map((k) => [k, 0])) as ClassificationCounts;
 }
@@ -258,6 +310,8 @@ export function moveAccuracyFromWinLoss(winProbLoss: number): number {
 export interface PlayerAccuracyEntry {
   accuracy: number;
   winProbBeforeWhite: number;
+  /** Optional White win-probability [0..100] after this move so the final move's volatility window is exact. */
+  winProbAfterWhite?: number;
   isBook?: boolean;
 }
 
@@ -326,8 +380,13 @@ export function aggregatePlayerAccuracy(
   );
   if (valid.length === 0) return 100;
 
+  const series = valid.map((e) => e.winProbBeforeWhite);
+  const lastEntry = valid[valid.length - 1];
+  if (lastEntry && typeof lastEntry.winProbAfterWhite === 'number' && Number.isFinite(lastEntry.winProbAfterWhite)) {
+    series.push(lastEntry.winProbAfterWhite);
+  }
   const volWeights = computeVolatilityWeights(
-    valid.map((e) => e.winProbBeforeWhite),
+    series,
     options.totalPlies ?? valid.length
   );
 
@@ -1102,7 +1161,8 @@ export function classifyMove(input: ClassifyMoveInput): {
   }
 
   // Tricky (!?): playable/sharp move where the opponent has only ONE narrow reply
-  // (large win-probability gap between opponent's #1 and #2 responses in `evalAfterResult`).
+  // (large win-probability gap between opponent's #1 and #2 responses in `evalAfterResult`),
+  // excluding trivial 1-2 legal move replies and obvious same-square recaptures.
   if (
     !allowedForcedMate &&
     evalAfterResult &&
@@ -1114,7 +1174,9 @@ export function classifyMove(input: ClassifyMoveInput): {
     const oppColor = opposite(move.color);
     const oppLine1 = evalAfterResult.lines[0];
     const oppLine2 = evalAfterResult.lines[1];
-    if (oppLine1 && oppLine2) {
+    const oppLegalCount = countLegalMoves(move.fenAfter, 4);
+    const isRoutineRecapture = Boolean(move.isCapture && oppLine1?.pv[0]?.slice(2, 4) === move.to);
+    if (oppLine1 && oppLine2 && !isRoutineRecapture && (oppLegalCount < 0 || oppLegalCount > 2)) {
       const oppWp1 = winProbForColor(wdlToWinProbability(oppLine1.wdl, oppLine1.score), oppColor);
       const oppWp2 = winProbForColor(wdlToWinProbability(oppLine2.wdl, oppLine2.score), oppColor);
       const oppReplyGap = oppWp1 - oppWp2;
@@ -1168,6 +1230,7 @@ export function selectKeyMomentPlies(moves: AnalyzedMove[], lastBookPly: number)
     const isCandidate =
       m.classification === 'brilliant' ||
       m.classification === 'great' ||
+      m.classification === 'tricky' ||
       m.classification === 'miss' ||
       m.classification === 'blunder' ||
       (m.classification === 'mistake' && m.winProbLoss >= 14) ||
@@ -1183,6 +1246,8 @@ export function selectKeyMomentPlies(moves: AnalyzedMove[], lastBookPly: number)
       force = true;
     } else if (m.classification === 'great') {
       score += 28 + (m.secondBestGap ?? 0) * 0.5;
+    } else if (m.classification === 'tricky') {
+      score += 22;
     } else if (m.classification === 'miss') {
       score += 18;
     } else if (m.classification === 'blunder') {
@@ -1317,6 +1382,7 @@ export function buildGameReview(
     const accEntry: PlayerAccuracyEntry = {
       accuracy: cls.moveAccuracy,
       winProbBeforeWhite: cls.winProbBefore,
+      winProbAfterWhite: cls.winProbAfter,
       isBook: cls.classification === 'book',
     };
 
@@ -1428,6 +1494,7 @@ export function buildGameReview(
 export const REVIEW_STOP_CLASSIFICATIONS: ReadonlySet<MoveClassification> = new Set([
   'brilliant',
   'great',
+  'tricky',
   'inaccuracy',
   'mistake',
   'miss',
@@ -1562,6 +1629,7 @@ export function classifyVariationMove(
     evalBefore,
     evalAfterScore: effectiveAfterScore,
     evalAfterWdl: move.isCheckmate ? undefined : afterLine?.wdl,
+    evalAfterResult: move.isCheckmate ? undefined : evalAfter,
     prevMaterialDiff,
     isBook,
     prevMoveWasBlunderOrMistake,

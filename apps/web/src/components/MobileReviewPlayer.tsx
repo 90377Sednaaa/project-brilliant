@@ -12,6 +12,7 @@ import {
   type ImportedGame,
   type MoveClassification,
   type ParsedMove,
+  type StockfishVariant,
 } from '@project-brilliant/chess-core';
 import { GitBranch, Loader2, MoreHorizontal } from 'lucide-react';
 import { formatClassificationHeadline, isRetryableClassification } from '@/lib/review-insights';
@@ -93,6 +94,8 @@ export interface MobileReviewPlayerProps {
   onOpenMore?: () => void;
   onStartReview: () => void;
   onCancelReview: () => void;
+  stockfishVariant?: StockfishVariant;
+  onChangeStockfishVariant?: (variant: StockfishVariant) => void;
 }
 
 /** Inline currentColor Lightbulb icon for Explain dock button. */
@@ -193,6 +196,8 @@ export function MobileReviewPlayer({
   onOpenMore,
   onStartReview,
   onCancelReview,
+  stockfishVariant = 'lite',
+  onChangeStockfishVariant,
 }: MobileReviewPlayerProps) {
   const [skillsOpen, setSkillsOpen] = useState(false);
   const [boardPx, setBoardPx] = useState<number | null>(null);
@@ -504,12 +509,39 @@ export function MobileReviewPlayer({
       <div className="min-w-0">
         <div className="flex items-center justify-between gap-1.5">
           <span className="truncate text-[12.5px] font-extrabold text-[#1f1e1c]">
-            Ready to review your game
+            Ready to review
           </span>
-          {evalChip}
+          <div className="flex shrink-0 items-center gap-1">
+            {onChangeStockfishVariant && (
+              <div
+                role="radiogroup"
+                aria-label="Stockfish engine"
+                className="inline-flex rounded-[6px] bg-[#e7e4dc] p-[2px]"
+              >
+                {(['lite', 'full'] as StockfishVariant[]).map((v) => {
+                  const active = stockfishVariant === v;
+                  return (
+                    <button
+                      key={v}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      onClick={() => onChangeStockfishVariant(v)}
+                      className={`rounded-[4px] px-1.5 py-[2px] text-[10px] font-extrabold leading-none transition-colors ${
+                        active ? 'bg-[#365314] text-white' : 'text-[#5a5751]'
+                      }`}
+                    >
+                      {v === 'lite' ? 'Lite' : 'Full'}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+            {evalChip}
+          </div>
         </div>
         <p className="mt-0.5 line-clamp-2 text-[11.5px] leading-snug text-[#3a3833]">
-          Tap Game Review to analyze every move with Stockfish.
+          Tap Game Review to analyze every move with Stockfish 19 {stockfishVariant === 'full' ? 'Full' : 'Lite'}.
         </p>
       </div>
     );

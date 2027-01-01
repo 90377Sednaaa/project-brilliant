@@ -278,14 +278,31 @@ export class HumanizedStockfishBot implements BotEngine {
     const bookMove = pickBookMove(this.profile, fen, moveHistoryUci, this.rng);
     if (bookMove) return bookMove;
 
+    const useNativeUciElo = this.profile.rating >= 1320 && this.profile.rating <= 3190;
     const res = await this.engine.analyze({
       fen,
       depth: this.profile.searchDepth,
-      multiPv: this.profile.multiPv,
-      skillLevel: this.profile.skillLevel,
+      multiPv: useNativeUciElo && this.profile.blunderRate === 0 && this.profile.temperatureCp === 0
+        ? 1
+        : this.profile.multiPv,
+      skillLevel: useNativeUciElo ? this.profile.skillLevel : 20,
+      limitStrength: useNativeUciElo,
+      uciElo: useNativeUciElo ? this.profile.rating : undefined,
       signal,
     });
     if (signal?.aborted) throw new Error('Bot move cancelled');
+
+    // When Stockfish's native UCI_LimitStrength / UCI_Elo produced a legal bestmove,
+    // honor it directly (respecting any optional blunder roll for lower-master humanized bots).
+    if (useNativeUciElo && res.bestMoveUci) {
+      const normalized = normalizeCandidateUci(fen, res.bestMoveUci);
+      if (normalized) {
+        if (this.profile.blunderRate <= 0 || this.rng() >= this.profile.blunderRate) {
+          return normalized;
+        }
+      }
+    }
+
     return selectHumanizedMove(this.profile, fen, res.lines, this.rng);
   }
 

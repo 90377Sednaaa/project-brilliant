@@ -10,6 +10,28 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [0.6.0] — 2027-01-01
+
+### Added
+- **Stockfish 19 Full NNUE engine choice** (`stockfish-engine.ts`, `engine.ts`, `SettingsPanel.tsx`, `BrilliantApp.tsx`, `setup-assets.mjs`):
+  - Choose between **Stockfish 19 Lite** (~1.8 MB, instant multi-worker review) and **Stockfish 19 Full** (~99 MB NNUE, maximum precision) in Settings → Engine, with live download progress reporting (`MessageChannel`) and on-demand CDN fallback so Android APKs stay lean (~5.6 MB).
+  - Engine-aware Game Review strength time estimates (`getReviewPresetTimeLabel`) dynamically update between Lite (`~1 sec` / `~2 sec` / `~8 sec` / `~30 sec`) and Full (`~3 sec` / `~9 sec` / `~30 sec` / `~1 min 30 sec`).
+- **Complete mobile Play a Friend experience** (`PlayFriendWorkspace.tsx`, `LocalPlayWorkspace.tsx`, `friend-room.ts`):
+  - Added mobile lobby switcher, move-browsing filmstrip, captured material & material diff, checkmate reveal animations (`kingBadges`), shareable Capacitor Android room links, and direct mid-game & post-game **Game Review** handoff.
+
+### Changed
+- **Adaptive two-pass Game Review engine optimization** (`stockfish-engine.ts`, `engine.ts`, `review.ts`, `bots.ts`):
+  - Rebuilt client Game Review with a persistent 2,500-entry LRU evaluation cache, parallel MultiPV=1 reverse-order TT-warm sweeps, decided-position short-circuits, and targeted MultiPV=2/3 refinement (including after-move **Tricky (`!?`)** refinement).
+  - Wired `analysisMaxTimeSec`, `analysisMultiPv`, and calibrated `UCI_LimitStrength` + `UCI_Elo` bot strength end-to-end, fixed **Maximum** depth tracking (Depth 26), and added **Tricky (`!?`)** support across EvalGraph, MobileReviewSummary, GameOverOverlay, and board callouts (`#A855F7`).
+- **Chess.com-style Win / Loss / Brilliant / Tricky / Great board tiles** (`BrilliantMoveOverlay.tsx`, `MateResultOverlay.tsx`, `ChessBoardStage.tsx`, `globals.css`):
+  - Removed yellow `last-move` tinting behind special classification/outcome squares and tuned translucent tile opacity (`0.80`) so pieces remain subtly visible underneath.
+- **Hardened OPEN / MID / END phase detection & grading** (`review-insights.ts`):
+  - Hardened opening/middlegame/endgame boundaries with home-color `isBackrankSparse`, Lichess 2×2 `computeBoardMixedness`, Stockfish tapered endgame scoring, custom FEN support, honest `book` grading for book-only openings, and blunder-capped phase grades.
+- **Mobile Settings UI/UX overhaul** (`SettingsPanel.tsx`, `BrilliantApp.tsx`, `globals.css`):
+  - Replaced overflowing mobile tabs with a sticky 4-column segmented bar (`Engine`, `Voice`, `AI Coach`, `Data`), unified duplicate engine/strength selectors into 2-column engine cards + a 2×2 strength grid + 1-tap Live Analysis segmented pills, upgraded all toggles to full-row 48px switches and all controls to ≥44px touch targets, fixed AI Coach horizontal overflow and range-slider vertical scroll (`touch-action: pan-y`), and portaled mobile confirmation sheets to `document.body`.
+
+---
+
 ## [0.5.1] — 2026-12-31
 
 ### Fixed

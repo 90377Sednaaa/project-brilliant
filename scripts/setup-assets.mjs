@@ -43,7 +43,7 @@ async function copyStockfishAssets() {
       const full = path.join(dir, entry.name);
       if (entry.isDirectory()) {
         await walk(full);
-      } else if (/\.(js|wasm)$/i.test(entry.name) && /lite/i.test(entry.name)) {
+      } else if (/^stockfish-\d+(?:-lite)?(?:-single)?\.(js|wasm)$/i.test(entry.name)) {
         found.push(full);
       }
     }
@@ -76,7 +76,7 @@ async function copyStockfishAssets() {
     const stat = await fs.stat(dest);
     copied.push({ name, bytes: stat.size });
   }
-  console.log('Stockfish Lite assets copied:', copied);
+  console.log('Stockfish assets copied:', copied);
   return copied;
 }
 
@@ -173,7 +173,12 @@ async function buildEcoOpenings() {
 }
 
 async function main() {
+  const engineOnly = process.argv.includes('--engine');
   await copyStockfishAssets();
+  if (engineOnly) {
+    console.log('Stockfish engine asset setup complete.');
+    return;
+  }
   await downloadPieces();
   await downloadSounds();
   await buildEcoOpenings();

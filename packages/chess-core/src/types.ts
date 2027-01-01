@@ -119,10 +119,14 @@ export interface EngineLine {
   wdl?: EngineWdl;
 }
 
+export type StockfishVariant = 'lite' | 'full';
+
 export interface EngineEvalResult {
   fen: string;
   depth: number;
   lines: EngineLine[];
+  /** Raw UCI move returned by the engine's `bestmove` line (reflects Skill Level / UCI_Elo when strength-limited). */
+  bestMoveUci?: string;
 }
 
 export type ReviewDepthPresetId = 'fast' | 'balanced' | 'deep' | 'maximum';
@@ -134,8 +138,16 @@ export interface ReviewDepthPreset {
   multiPv: number;
   /** Optional node cap paired with `depth` to bound worst-case positions cleanly. */
   nodesCap?: number;
-  /** Approximate search time per position (e.g. "~1 sec"). */
+  /** Fast Pass-1 MultiPV=1 sweep depth used by adaptive Game Review. */
+  sweepDepth?: number;
+  /** Fast Pass-1 MultiPV=1 node cap used by adaptive Game Review. */
+  sweepNodes?: number;
+  /** Targeted Pass-2 MultiPV refinement node cap for critical/brilliant/great/tricky positions. */
+  refineNodes?: number;
+  /** Approximate review time for a typical game with Stockfish 19 Lite (e.g. "~2 sec"). */
   approxTimeLabel?: string;
+  /** Approximate review time for a typical game with Stockfish 19 Full (e.g. "~9 sec"). */
+  approxTimeLabelFull?: string;
   /** Approximate engine playing strength label (e.g. "3270 Rating"). */
   ratingLabel?: string;
   description: string;
@@ -271,8 +283,16 @@ export interface AnalysisRequest {
   multiPv?: number;
   /** Optional maximum node budget for the search (`go depth D nodes N`). */
   nodes?: number;
+  /** Optional wall-clock search cap in milliseconds (`go movetime M` or paired with `depth`). */
+  movetimeMs?: number;
   /** Stockfish Skill Level (0–20). Defaults to 20 (full strength). */
   skillLevel?: number;
+  /** Enable Stockfish UCI_LimitStrength with UCI_Elo (1320–3190). */
+  limitStrength?: boolean;
+  /** Target UCI_Elo when `limitStrength` is enabled (clamped to 1320–3190). */
+  uciElo?: number;
+  /** Send `ucinewgame` before searching to clear stale transposition table entries. */
+  clearHash?: boolean;
   onProgress?: (line: EngineLine) => void;
   signal?: AbortSignal;
 }

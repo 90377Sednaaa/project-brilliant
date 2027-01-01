@@ -22,7 +22,9 @@ import { ClassificationBadge } from './ClassificationBadge';
 import {
   BRILLIANT_CALLOUT_HOLD_MS,
   GREAT_CALLOUT_HOLD_MS,
+  TRICKY_CALLOUT_HOLD_MS,
   BrilliantMoveOverlay,
+  type MoveCalloutVariant,
 } from './BrilliantMoveOverlay';
 import {
   CHECKMATE_CALLOUT_HOLD_MS,
@@ -490,7 +492,11 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
     arcade: boolean;
     lastMoveFrom?: string;
     lastMoveTo?: string;
-  }>({ highlights: {}, arcade: false });
+    calloutVariant: MoveCalloutVariant | null;
+    badgeSquare?: string;
+    winSquare?: string;
+    lossSquare?: string;
+  }>({ highlights: {}, arcade: false, calloutVariant: null });
   // Mobile/touch GPU fast-path: skips per-frame CSS `filter: drop-shadow` blur rasterization
   // so touch drags and piece flights stay on the GPU compositor thread at 60/120fps.
   const isCoarsePointerRef = useRef(false);
@@ -1026,14 +1032,16 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
   const settledMate = isMateSequence && effectiveMatePhase === 'settled';
   const effectiveCheckColor: Color | false = settledMate ? false : checkColor;
 
-  // Brilliant / Great move sequence: matches the Checkmate / Winner two-stage morph
-  // (flat square wash + popping "!!"/"!" glyph + callout pill -> corner medallion).
-  const calloutVariant: 'brilliant' | 'great' | null =
+  // Brilliant / Tricky / Great move sequence: matches the Checkmate / Winner two-stage morph
+  // (translucent colored tile wash + popping "!!"/"!?"/"!" glyph + callout pill -> corner medallion).
+  const calloutVariant: MoveCalloutVariant | null =
     badge?.classification === 'brilliant'
       ? 'brilliant'
-      : badge?.classification === 'great'
-        ? 'great'
-        : null;
+      : badge?.classification === 'tricky'
+        ? 'tricky'
+        : badge?.classification === 'great'
+          ? 'great'
+          : null;
   const collidesWithMateKing = Boolean(
     isMateSequence &&
       badge &&
@@ -1072,7 +1080,12 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
       return;
     }
 
-    const holdMs = calloutVariant === 'great' ? GREAT_CALLOUT_HOLD_MS : BRILLIANT_CALLOUT_HOLD_MS;
+    const holdMs =
+      calloutVariant === 'great'
+        ? GREAT_CALLOUT_HOLD_MS
+        : calloutVariant === 'tricky'
+          ? TRICKY_CALLOUT_HOLD_MS
+          : BRILLIANT_CALLOUT_HOLD_MS;
     setBrilliantSequence({ key: brilliantPositionKey, phase: 'intro', showPill: true });
     const holdTimer = window.setTimeout(() => {
       brilliantPlayedRef.current.add(brilliantPositionKey);
@@ -1119,30 +1132,65 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
     // Right-click tiles and the active drop-target tile are native Chessground
     // <square> highlights so they always sit underneath pieces (even when
     // cg-container creates a stacking context via `transform`).
+    const appendSquareClass = (map: Map<Key, string>, sq: string, cls: string) => {
+      const existing = map.get(sq as Key);
+      map.set(sq as Key, existing ? `${existing} ${cls}` : cls);
+    };
+    const winSq = winBadge?.square;
+    const lossSq = lossBadge?.square;
+    const outcomeOverridesLastMove = Boolean(
+      calloutVariant ||
+        (lastMoveFrom && (lastMoveFrom === winSq || lastMoveFrom === lossSq)) ||
+        (lastMoveTo && (lastMoveTo === winSq || lastMoveTo === lossSq))
+    );
+
     const customSquares = new Map<Key, string>();
+    // Pure colored move tiles for Brilliant, Tricky, Great (replaces yellow last-move tint completely).
+    if (calloutVariant) {
+      const cls = `pb-tile-${calloutVariant}`;
+      const moveSquares = new Set<string>();
+      if (lastMoveFrom) moveSquares.add(lastMoveFrom);
+      if (lastMoveTo) moveSquares.add(lastMoveTo);
+      if (badge?.square) moveSquares.add(badge.square);
+      for (const sq of moveSquares) {
+        if (sq !== winSq && sq !== lossSq) {
+          appendSquareClass(customSquares, sq, cls);
+        }
+      }
+    } else if (outcomeOverridesLastMove) {
+      // Preserve last-move highlight on whichever square is NOT a win/loss king tile.
+      if (lastMoveFrom && lastMoveFrom !== winSq && lastMoveFrom !== lossSq) {
+        appendSquareClass(customSquares, lastMoveFrom, 'pb-tile-lastmove');
+      }
+      if (lastMoveTo && lastMoveTo !== winSq && lastMoveTo !== lossSq) {
+        appendSquareClass(customSquares, lastMoveTo, 'pb-tile-lastmove');
+      }
+    }
+    // Pure green/red tiles for Win & Lose king squares (no yellow tint bleed).
+    if (winSq) appendSquareClass(customSquares, winSq, 'pb-tile-win');
+    if (lossSq) appendSquareClass(customSquares, lossSq, 'pb-tile-loss');
+
     for (const [sq, color] of Object.entries(renderedHighlights)) {
-      customSquares.set(sq as Key, HIGHLIGHT_CLASS_MAP[color]);
+      appendSquareClass(customSquares, sq, HIGHLIGHT_CLASS_MAP[color]);
     }
     if (dropHoverRef.current) {
-      const existing = customSquares.get(dropHoverRef.current as Key);
-      customSquares.set(
-        dropHoverRef.current as Key,
-        existing ? `${existing} pb-drop-target` : 'pb-drop-target'
-      );
+      appendSquareClass(customSquares, dropHoverRef.current, 'pb-drop-target');
     }
     if (expressiveActive && resolvedPreset.cyanOutlineHighlights && lastMoveFrom && lastMoveTo) {
       for (const sq of [lastMoveFrom, lastMoveTo]) {
-        const existing = customSquares.get(sq as Key);
-        customSquares.set(sq as Key, existing ? `${existing} pb-arcade-outline` : 'pb-arcade-outline');
+        appendSquareClass(customSquares, sq, 'pb-arcade-outline');
       }
     }
     const config: Config = {
       fen,
       orientation,
       turnColor,
-      lastMove: lastMoveFrom && lastMoveTo ? ([lastMoveFrom, lastMoveTo] as Key[]) : undefined,
+      lastMove:
+        !outcomeOverridesLastMove && lastMoveFrom && lastMoveTo
+          ? ([lastMoveFrom, lastMoveTo] as Key[])
+          : undefined,
       check: effectiveCheckColor || false,
-      highlight: { lastMove: true, check: true, custom: customSquares },
+      highlight: { lastMove: !outcomeOverridesLastMove, check: true, custom: customSquares },
       animation: { enabled: effectiveAnimMs > 0, duration: effectiveAnimMs },
       movable: {
         free: false,
@@ -1197,6 +1245,10 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
     lastMoveTo,
     effectiveCheckColor,
     renderedHighlights,
+    calloutVariant,
+    badge?.square,
+    winBadge?.square,
+    lossBadge?.square,
     interactive,
     movableColor,
     dests,
@@ -1209,26 +1261,60 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
   const applyCustomSquaresToBoard = React.useCallback((hoverSq: string | null) => {
     const api = apiRef.current;
     if (!api) return;
-    const { highlights, arcade, lastMoveFrom: lmFrom, lastMoveTo: lmTo } = customHighlightDepsRef.current;
+    const {
+      highlights,
+      arcade,
+      lastMoveFrom: lmFrom,
+      lastMoveTo: lmTo,
+      calloutVariant: cv,
+      badgeSquare,
+      winSquare: wSq,
+      lossSquare: lSq,
+    } = customHighlightDepsRef.current;
+    const appendSquareClass = (map: Map<Key, string>, sq: string, cls: string) => {
+      const existing = map.get(sq as Key);
+      map.set(sq as Key, existing ? `${existing} ${cls}` : cls);
+    };
+    const outcomeOverridesLastMove = Boolean(
+      cv ||
+        (lmFrom && (lmFrom === wSq || lmFrom === lSq)) ||
+        (lmTo && (lmTo === wSq || lmTo === lSq))
+    );
     const customSquares = new Map<Key, string>();
+    if (cv) {
+      const cls = `pb-tile-${cv}`;
+      const moveSquares = new Set<string>();
+      if (lmFrom) moveSquares.add(lmFrom);
+      if (lmTo) moveSquares.add(lmTo);
+      if (badgeSquare) moveSquares.add(badgeSquare);
+      for (const sq of moveSquares) {
+        if (sq !== wSq && sq !== lSq) {
+          appendSquareClass(customSquares, sq, cls);
+        }
+      }
+    } else if (outcomeOverridesLastMove) {
+      if (lmFrom && lmFrom !== wSq && lmFrom !== lSq) {
+        appendSquareClass(customSquares, lmFrom, 'pb-tile-lastmove');
+      }
+      if (lmTo && lmTo !== wSq && lmTo !== lSq) {
+        appendSquareClass(customSquares, lmTo, 'pb-tile-lastmove');
+      }
+    }
+    if (wSq) appendSquareClass(customSquares, wSq, 'pb-tile-win');
+    if (lSq) appendSquareClass(customSquares, lSq, 'pb-tile-loss');
     for (const [sq, color] of Object.entries(highlights)) {
-      customSquares.set(sq as Key, HIGHLIGHT_CLASS_MAP[color]);
+      appendSquareClass(customSquares, sq, HIGHLIGHT_CLASS_MAP[color]);
     }
     if (hoverSq) {
-      const existing = customSquares.get(hoverSq as Key);
-      customSquares.set(
-        hoverSq as Key,
-        existing ? `${existing} pb-drop-target` : 'pb-drop-target'
-      );
+      appendSquareClass(customSquares, hoverSq, 'pb-drop-target');
     }
     if (arcade && lmFrom && lmTo) {
       for (const sq of [lmFrom, lmTo]) {
-        const existing = customSquares.get(sq as Key);
-        customSquares.set(sq as Key, existing ? `${existing} pb-arcade-outline` : 'pb-arcade-outline');
+        appendSquareClass(customSquares, sq, 'pb-arcade-outline');
       }
     }
     api.set({
-      highlight: { lastMove: true, check: true, custom: customSquares },
+      highlight: { lastMove: !outcomeOverridesLastMove, check: true, custom: customSquares },
     });
   }, []);
 
@@ -1241,16 +1327,31 @@ export const ChessBoardStage = React.memo(function ChessBoardStage({
     [applyCustomSquaresToBoard]
   );
 
-  // Sync non-drag highlight inputs (right-click tiles, arcade outlines) into Chessground.
+  // Sync non-drag highlight inputs (right-click tiles, arcade outlines, classification/outcome tiles) into Chessground.
   useEffect(() => {
     customHighlightDepsRef.current = {
       highlights: renderedHighlights,
       arcade: Boolean(expressiveActive && resolvedPreset.cyanOutlineHighlights),
       lastMoveFrom,
       lastMoveTo,
+      calloutVariant,
+      badgeSquare: badge?.square,
+      winSquare: winBadge?.square,
+      lossSquare: lossBadge?.square,
     };
     applyCustomSquaresToBoard(dropHoverRef.current);
-  }, [renderedHighlights, expressiveActive, resolvedPreset.cyanOutlineHighlights, lastMoveFrom, lastMoveTo, applyCustomSquaresToBoard]);
+  }, [
+    renderedHighlights,
+    expressiveActive,
+    resolvedPreset.cyanOutlineHighlights,
+    lastMoveFrom,
+    lastMoveTo,
+    calloutVariant,
+    badge?.square,
+    winBadge?.square,
+    lossBadge?.square,
+    applyCustomSquaresToBoard,
+  ]);
 
   // Explicit resets (new game, rematch, undo, resign, history view, promotion cancel)
   // discard any armed premove and its pending auto-play timer.

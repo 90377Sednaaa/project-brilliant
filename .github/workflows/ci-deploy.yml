@@ -33,6 +33,9 @@ jobs:
       - name: Run unit tests
         run: npm test
 
+      - name: Copy Stockfish 19 Lite & Full WASM assets
+        run: node scripts/setup-assets.mjs --engine
+
       - name: Build monorepo
         run: npm run build
 

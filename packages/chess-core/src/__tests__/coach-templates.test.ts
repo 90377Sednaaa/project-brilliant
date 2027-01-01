@@ -1,17 +1,24 @@
 import { describe, expect, it } from 'vitest';
 import {
+  HumanizedStockfishBot,
   REVIEW_DEPTH_PRESETS,
   SPOKEN_COACH_CATALOG,
+  aggregatePlayerAccuracy,
   buildCoachFeedback,
   buildParsedMoveFromFen,
   classifyMove,
+  classifyVariationMove,
   formatRefutationReadable,
   formatRetryPieceHint,
   formatSanReadable,
+  getBotProfile,
+  getReviewStopPlies,
+  needsAfterMoveTrickyRefinement,
   parsePgnGame,
   resolveSpokenCoachLine,
+  selectKeyMomentPlies,
 } from '../index.js';
-import type { MoveClassification, ParsedMove, TacticalMotif } from '../types.js';
+import type { AnalysisRequest, EngineAdapter, GameReviewSummary, MoveClassification, ParsedMove, TacticalMotif } from '../types.js';
 
 const ALL_CLASSIFICATIONS: MoveClassification[] = [
   'brilliant',
@@ -248,5 +255,154 @@ describe('Predetermined spoken coach catalog & dynamic templates', () => {
     expect(REVIEW_DEPTH_PRESETS.maximum.depth).toBe(26);
     expect(REVIEW_DEPTH_PRESETS.maximum.multiPv).toBe(3);
     expect(REVIEW_DEPTH_PRESETS.maximum.ratingLabel).toBe('3560 Rating');
+
+    // What-If variation classification also detects tricky moves
+    const varRes = classifyVariationMove({
+      move: mv,
+      evalBefore: {
+        fen: mv.fenBefore,
+        depth: 18,
+        lines: [
+          { multipv: 1, depth: 18, score: { type: 'cp', value: 40 }, pv: ['c2c3'] },
+          { multipv: 2, depth: 18, score: { type: 'cp', value: 10 }, pv: ['d2d3'] },
+        ],
+      },
+      evalAfter: {
+        fen: mv.fenAfter,
+        depth: 18,
+        lines: [
+          { multipv: 1, depth: 18, score: { type: 'cp', value: -30 }, pv: ['g8f6'] },
+          { multipv: 2, depth: 18, score: { type: 'cp', value: 180 }, pv: ['h7h6'] },
+        ],
+      },
+    });
+    expect(varRes.classification).toBe('tricky');
+
+    // Routine same-square recapture after a capture should NOT falsely trigger tricky
+    const tradeMv = moveFromPgn('1. e4 d5 2. exd5 *');
+    const tradeRes = classifyMove({
+      move: tradeMv,
+      evalBefore: {
+        fen: tradeMv.fenBefore,
+        depth: 16,
+        lines: [
+          { multipv: 1, depth: 16, score: { type: 'cp', value: 70 }, pv: ['b1c3'] },
+          { multipv: 2, depth: 16, score: { type: 'cp', value: 40 }, pv: ['e4d5'] },
+        ],
+      },
+      evalAfterScore: { type: 'cp', value: 20 },
+      evalAfterResult: {
+        fen: tradeMv.fenAfter,
+        depth: 16,
+        lines: [
+          { multipv: 1, depth: 16, score: { type: 'cp', value: 20 }, pv: ['d8d5'] },
+          { multipv: 2, depth: 16, score: { type: 'cp', value: 240 }, pv: ['a7a6'] },
+        ],
+      },
+      prevMaterialDiff: 0,
+      isBook: false,
+      prevMoveWasBlunderOrMistake: false,
+    });
+    expect(tradeRes.classification).not.toBe('tricky');
+
+    // Post-move tricky refinement helper flags sharp non-book moves and skips recaptures
+    expect(
+      needsAfterMoveTrickyRefinement({
+        move: mv,
+        evalBefore: {
+          fen: mv.fenBefore,
+          depth: 13,
+          lines: [{ multipv: 1, depth: 13, score: { type: 'cp', value: 40 }, pv: ['c2c3'] }],
+        },
+        evalAfter: {
+          fen: mv.fenAfter,
+          depth: 13,
+          lines: [{ multipv: 1, depth: 13, score: { type: 'cp', value: -30 }, pv: ['g8f6'] }],
+        },
+        isBook: false,
+      })
+    ).toBe(true);
+
+    // Key moments and Game Review auto-stop both include tricky moves
+    const trickyMove = {
+      ply: 7,
+      moveNumber: 4,
+      color: 'white' as const,
+      san: 'd3',
+      uci: 'd2d3',
+      from: 'd2',
+      to: 'd3',
+      classification: 'tricky' as const,
+      evalBefore: { type: 'cp' as const, value: 40 },
+      evalAfter: { type: 'cp' as const, value: -30 },
+      winProbBefore: 54,
+      winProbAfter: 47,
+      winProbLoss: 7,
+      bestLineSan: ['c3'],
+      moveAccuracy: 73,
+      isKeyMoment: false,
+      coach: { headline: 'd3 is tricky!', explanation: 'Sharp.', bestLineSan: ['c3'], spokenText: 'A tricky move.' },
+    };
+    expect(selectKeyMomentPlies([trickyMove], 0)).toContain(7);
+    const mockSummary = { moves: [trickyMove] } as unknown as GameReviewSummary;
+    expect(getReviewStopPlies(mockSummary)).toContain(7);
+  });
+
+  it('uses UCI_LimitStrength and honors Stockfish bestMoveUci for calibrated bots while keeping Apex unrestricted', async () => {
+    const requests: AnalysisRequest[] = [];
+    const fakeEngine: EngineAdapter = {
+      id: 'mock',
+      label: 'Mock SF',
+      isMultiThreaded: false,
+      async init() {},
+      async analyze(req) {
+        requests.push(req);
+        return {
+          fen: req.fen,
+          depth: req.depth,
+          bestMoveUci: req.limitStrength ? 'a2a3' : 'e2e4',
+          lines: [{ multipv: 1, depth: req.depth, score: { type: 'cp', value: 25 }, pv: ['e2e4'] }],
+        };
+      },
+      stop() {},
+      dispose() {},
+    };
+
+    const startFen = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+    const voltBot = new HumanizedStockfishBot(getBotProfile('volt'), fakeEngine, () => 0.5);
+    const voltMove = await voltBot.selectMove(startFen, ['e2e4', 'e7e5', 'g1f3', 'b8c6', 'f1b5', 'a7a6']);
+    expect(requests[0]?.limitStrength).toBe(true);
+    expect(requests[0]?.uciElo).toBe(2650);
+    expect(voltMove).toBe('a2a3');
+
+    const apexBot = new HumanizedStockfishBot(getBotProfile('apex'), fakeEngine, () => 0.5);
+    const apexMove = await apexBot.selectMove(startFen, []);
+    expect(requests[1]?.limitStrength).toBe(false);
+    expect(requests[1]?.uciElo).toBeUndefined();
+    expect(apexMove).toBe('e2e4');
+  });
+
+  it('weights the final volatile move properly when winProbAfterWhite is provided', () => {
+    // Stable early moves + volatile final blunder (90 -> 20) weighs the final move accurately
+    const withoutAfter = aggregatePlayerAccuracy(
+      [
+        { accuracy: 100, winProbBeforeWhite: 50 },
+        { accuracy: 100, winProbBeforeWhite: 50 },
+        { accuracy: 100, winProbBeforeWhite: 50 },
+        { accuracy: 10, winProbBeforeWhite: 90 },
+      ],
+      { totalPlies: 20 }
+    );
+    const withAfter = aggregatePlayerAccuracy(
+      [
+        { accuracy: 100, winProbBeforeWhite: 50, winProbAfterWhite: 50 },
+        { accuracy: 100, winProbBeforeWhite: 50, winProbAfterWhite: 50 },
+        { accuracy: 100, winProbBeforeWhite: 50, winProbAfterWhite: 50 },
+        { accuracy: 10, winProbBeforeWhite: 90, winProbAfterWhite: 20 },
+      ],
+      { totalPlies: 20 }
+    );
+    expect(withAfter).toBeLessThan(50);
+    expect(withAfter).toBeLessThan(withoutAfter - 15);
   });
 });

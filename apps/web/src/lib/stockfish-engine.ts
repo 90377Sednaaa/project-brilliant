@@ -4,10 +4,10 @@ import {
   deriveForcedPositionEval,
   getBookPliesByFens,
   inspectPositionForReview,
+  needsAfterMoveTrickyRefinement,
+  needsMultiPvRefinement,
   normalizeFenPositionKey,
   parseUciInfoLine,
-  wdlToWinProbability,
-  winProbForColor,
   type AnalysisRequest,
   type Color,
   type EngineAdapter,
@@ -18,16 +18,54 @@ import {
   type GameReviewSummary,
   type ImportedGame,
   type ReviewDepthPresetId,
+  type StockfishVariant,
 } from '@project-brilliant/chess-core';
 
 const STANDARD_START_KEY = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -';
 
+export interface EngineLoadProgress {
+  percent: number;
+  loaded: number;
+  total: number;
+  speedText?: string;
+  etaText?: string;
+}
+
 export interface StockfishEngineOptions {
-  /** Transposition table size in MB (default 32; auxiliary pool workers use 16). */
+  /** Stockfish binary flavor: `'lite'` (~1.8 MB fast NNUE) or `'full'` (~99 MB Grandmaster NNUE). */
+  variant?: StockfishVariant;
+  /** Transposition table size in MB (default 32; auxiliary Lite pool workers use 16). */
   hashMb?: number;
   /** Force single-threaded WASM even when crossOriginIsolated is true (used by pool workers). */
   forceSingleThreaded?: boolean;
+  /** Optional download progress callback emitted while fetching the WASM binary. */
+  onLoadProgress?: (progress: EngineLoadProgress) => void;
 }
+
+export interface StockfishVariantMeta {
+  id: StockfishVariant;
+  label: string;
+  shortLabel: string;
+  sizeLabel: string;
+  description: string;
+}
+
+export const STOCKFISH_VARIANT_META: Record<StockfishVariant, StockfishVariantMeta> = {
+  lite: {
+    id: 'lite',
+    label: 'Stockfish 19 Lite',
+    shortLabel: 'SF 19 Lite',
+    sizeLabel: '~1.8 MB',
+    description: 'Instant startup and ultra-fast multi-worker Game Review (~3400+ Elo).',
+  },
+  full: {
+    id: 'full',
+    label: 'Stockfish 19 Full',
+    shortLabel: 'SF 19 Full',
+    sizeLabel: '~99 MB',
+    description: 'Full NNUE neural network for maximum evaluation precision (downloads once, then cached).',
+  },
+};
 
 export interface ReviewProgress {
   completedPositions: number;
@@ -36,39 +74,56 @@ export interface ReviewProgress {
   currentSan?: string;
   latestLine?: EngineLine;
   partialEval?: EngineEvalResult;
-  phase?: 'analyzing' | 'refining';
+  phase?: 'loading' | 'analyzing' | 'refining';
   /** Monotonic progress fraction in [0..1]. */
   progressRatio?: number;
   workerCount?: number;
+  /** Download percentage [0..100] while loading Stockfish 19 Full WASM. */
+  loadPercent?: number;
+  loadDetail?: string;
 }
 
 /**
  * Returns the recommended number of parallel Stockfish WASM workers for Game Review.
- * Multi-threaded builds already parallelize internally via UCI `Threads`, so they use 1 worker.
+ * - Lite (~1.8 MB WASM): scales horizontally across single-threaded workers for near-linear
+ *   speedup across independent game positions (faster than Lazy SMP on a single worker).
+ * - Full (~99 MB WASM): memory-bounded (1 multi-threaded worker when isolated, or 1–2 single-threaded
+ *   workers on desktop, always 1 on mobile/low-memory devices to avoid OOM).
  */
-export function getRecommendedReviewWorkerCount(isMultiThreaded: boolean): number {
-  if (isMultiThreaded) return 1;
+export function getRecommendedReviewWorkerCount(
+  isMultiThreaded: boolean,
+  variant: StockfishVariant = 'lite'
+): number {
   if (typeof navigator === 'undefined') return 1;
   const cores = Math.max(1, navigator.hardwareConcurrency || 4);
   const deviceMemory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
   const compactViewport = typeof window !== 'undefined' && window.innerWidth < 768;
   const veryLowMemory = typeof deviceMemory === 'number' && deviceMemory <= 3;
   const lowMemory = typeof deviceMemory === 'number' && deviceMemory <= 4;
-  // Keep phones responsive during Game Review: avoid saturating big/little cores and RAM.
-  if (compactViewport) {
-    if (veryLowMemory || cores <= 4) return 1;
-    // Only high-end phones (8+ cores, 8 GB class memory) get a third worker.
-    if (cores >= 8 && typeof deviceMemory === 'number' && deviceMemory >= 6) return 3;
+
+  if (variant === 'full') {
+    if (isMultiThreaded) return 1;
+    if (compactViewport || lowMemory || cores <= 4) return 1;
+    if (cores >= 12 && (deviceMemory === undefined || deviceMemory >= 16)) return 3;
     return 2;
   }
-  const cap = lowMemory ? 2 : cores >= 12 && typeof deviceMemory === 'number' && deviceMemory >= 8 ? 6 : 4;
-  return Math.max(1, Math.min(cap, Math.max(2, Math.floor(cores * 0.75))));
+
+  // Lite (~1.8 MB WASM): keep phones responsive while saturating desktop cores cleanly.
+  if (compactViewport) {
+    if (veryLowMemory || cores <= 4) return 1;
+    if (cores >= 8 && (deviceMemory === undefined || deviceMemory >= 6)) return 3;
+    return 2;
+  }
+  if (lowMemory) return Math.max(1, Math.min(3, cores - 1));
+  const cap = cores >= 12 ? 8 : cores >= 8 ? 6 : 4;
+  return Math.max(1, Math.min(cap, Math.max(2, cores - 1)));
 }
 
 function buildStartingPositionEval(fen: string, depth: number): EngineEvalResult {
   return {
     fen,
     depth,
+    bestMoveUci: 'e2e4',
     lines: [
       {
         multipv: 1,
@@ -86,12 +141,25 @@ function buildStartingPositionEval(fen: string, depth: number): EngineEvalResult
   };
 }
 
+/**
+ * Fallback parser for `lowerbound`/`upperbound` info lines used ONLY if Stockfish
+ * terminates early (tight node/movetime limit) before emitting an exact score.
+ */
+function parseBoundFallbackLine(line: string, sideToMove: Color): EngineLine | null {
+  if (!line.includes(' lowerbound') && !line.includes(' upperbound')) return null;
+  const cleaned = line.replace(/\s+(?:lowerbound|upperbound)\b/g, '');
+  return parseUciInfoLine(cleaned, sideToMove);
+}
+
 export class StockfishWasmEngine implements EngineAdapter {
-  readonly id = 'stockfish-19-lite-wasm';
+  readonly id: string;
+  readonly variant: StockfishVariant;
   readonly isMultiThreaded: boolean;
   readonly label: string;
   private readonly hashMb: number;
+  private readonly onLoadProgress?: (progress: EngineLoadProgress) => void;
   private worker: Worker | null = null;
+  private progressPort: MessagePort | null = null;
   private readyPromise: Promise<void> | null = null;
   private activeReject: ((err: Error) => void) | null = null;
   private queue: Promise<void> = Promise.resolve();
@@ -99,6 +167,20 @@ export class StockfishWasmEngine implements EngineAdapter {
   private isSearching = false;
   private lastSkillLevel: number | null = null;
   private lastMultiPv: number | null = null;
+  private lastLimitStrength: boolean | null = null;
+  private lastUciElo: number | null = null;
+
+  private closeProgressPort(): void {
+    if (this.progressPort) {
+      try {
+        this.progressPort.onmessage = null;
+        this.progressPort.close();
+      } catch {
+        // ignore
+      }
+      this.progressPort = null;
+    }
+  }
 
   private resetWorker(reason?: Error): void {
     const rejectActive = this.activeReject;
@@ -108,6 +190,9 @@ export class StockfishWasmEngine implements EngineAdapter {
     this.isSearching = false;
     this.lastSkillLevel = null;
     this.lastMultiPv = null;
+    this.lastLimitStrength = null;
+    this.lastUciElo = null;
+    this.closeProgressPort();
     if (this.worker) {
       try {
         this.worker.terminate();
@@ -119,7 +204,7 @@ export class StockfishWasmEngine implements EngineAdapter {
     if (reason) rejectActive?.(reason);
   }
 
-  private waitForReady(timeoutMs = 10_000): Promise<void> {
+  private waitForReady(timeoutMs = 15_000): Promise<void> {
     return new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.messageHandler = null;
@@ -137,17 +222,19 @@ export class StockfishWasmEngine implements EngineAdapter {
   }
 
   constructor(options?: StockfishEngineOptions) {
+    this.variant = options?.variant === 'full' ? 'full' : 'lite';
+    this.id = this.variant === 'full' ? 'stockfish-19-full-wasm' : 'stockfish-19-lite-wasm';
     this.hashMb = Math.max(8, Math.min(128, Math.round(options?.hashMb ?? 32)));
+    this.onLoadProgress = options?.onLoadProgress;
     const isolated =
       typeof window !== 'undefined' &&
       Boolean((window as Window & { crossOriginIsolated?: boolean }).crossOriginIsolated);
     this.isMultiThreaded = options?.forceSingleThreaded ? false : isolated;
-    this.label = this.isMultiThreaded
-      ? 'Stockfish 19 Lite (Multi-Threaded)'
-      : 'Stockfish 19 Lite';
+    const baseLabel = STOCKFISH_VARIANT_META[this.variant].label;
+    this.label = this.isMultiThreaded ? `${baseLabel} (Multi-Threaded)` : baseLabel;
   }
 
-  async init(): Promise<void> {
+  async init(loadProgressOverride?: (progress: EngineLoadProgress) => void): Promise<void> {
     if (this.worker && this.readyPromise) return this.readyPromise;
     if (typeof Worker === 'undefined') {
       throw new Error('Web Workers are not available in this environment.');
@@ -156,18 +243,41 @@ export class StockfishWasmEngine implements EngineAdapter {
     this.isSearching = false;
     this.lastSkillLevel = null;
     this.lastMultiPv = null;
+    this.lastLimitStrength = null;
+    this.lastUciElo = null;
 
-    const scriptPath = this.isMultiThreaded
-      ? '/engine/stockfish-19-lite.js'
-      : '/engine/stockfish-19-lite-single.js';
+    const baseName =
+      this.variant === 'full'
+        ? this.isMultiThreaded
+          ? 'stockfish-19'
+          : 'stockfish-19-single'
+        : this.isMultiThreaded
+          ? 'stockfish-19-lite'
+          : 'stockfish-19-lite-single';
 
-    const wasmPath = this.isMultiThreaded
-      ? '/engine/stockfish-19-lite.wasm'
-      : '/engine/stockfish-19-lite-single.wasm';
+    const scriptPath = `/engine/${baseName}.js`;
+    const wasmPath = `/engine/${baseName}.wasm`;
+    let resolvedWasmHref = new URL(wasmPath, window.location.origin).href;
+
+    // Lean mobile APK builds omit the ~99 MB Full NNUE WASM binary to keep APK size small;
+    // when absent locally, stream it on-demand from the hosted immutable CDN endpoint.
+    if (this.variant === 'full') {
+      try {
+        const probe = await fetch(resolvedWasmHref, { method: 'HEAD' });
+        if (!probe.ok) {
+          resolvedWasmHref = `https://project-brilliant-chess.web.app${wasmPath}`;
+        }
+      } catch {
+        resolvedWasmHref = `https://project-brilliant-chess.web.app${wasmPath}`;
+      }
+    }
 
     // Emscripten stockfish.js reads location.hash to locate its paired .wasm binary
-    const workerUrl = `${scriptPath}#${encodeURIComponent(new URL(wasmPath, window.location.origin).href)}`;
+    const workerUrl = `${scriptPath}#${encodeURIComponent(resolvedWasmHref)}`;
     this.worker = new Worker(workerUrl);
+
+    const progressCb = loadProgressOverride ?? this.onLoadProgress;
+    const initTimeoutMs = this.variant === 'full' ? 120_000 : 25_000;
 
     this.worker.onmessage = (event: MessageEvent<string>) => {
       const line = typeof event.data === 'string' ? event.data.trim() : '';
@@ -177,11 +287,38 @@ export class StockfishWasmEngine implements EngineAdapter {
 
     this.readyPromise = new Promise<void>((resolve, reject) => {
       let initialized = false;
-      const timeout = setTimeout(() => {
-        const error = new Error('Stockfish 19 Lite timed out while initializing.');
-        this.resetWorker(error);
-        reject(error);
-      }, 25_000);
+      let timeout: ReturnType<typeof setTimeout>;
+      const armTimeout = () => {
+        clearTimeout(timeout);
+        timeout = setTimeout(() => {
+          const error = new Error(
+            this.variant === 'full'
+              ? 'Stockfish 19 Full timed out while downloading or initializing. Try Stockfish 19 Lite or check your connection.'
+              : 'Stockfish 19 Lite timed out while initializing.'
+          );
+          this.resetWorker(error);
+          reject(error);
+        }, initTimeoutMs);
+      };
+      armTimeout();
+
+      // Hook into Stockfish.js v19's native MessageChannel WASM download progress stream
+      if (typeof MessageChannel !== 'undefined' && this.worker) {
+        try {
+          const channel = new MessageChannel();
+          this.progressPort = channel.port1;
+          channel.port1.onmessage = (ev: MessageEvent<EngineLoadProgress>) => {
+            if (initialized) return;
+            armTimeout();
+            if (ev.data && typeof ev.data.percent === 'number') {
+              progressCb?.(ev.data);
+            }
+          };
+          this.worker.postMessage({ progressPort: channel.port2 }, [channel.port2]);
+        } catch {
+          // Non-fatal: WASM still streams normally without progress notifications
+        }
+      }
 
       let uciOk = false;
       this.messageHandler = (line) => {
@@ -191,13 +328,17 @@ export class StockfishWasmEngine implements EngineAdapter {
           this.send('setoption name UCI_ShowWDL value true');
           if (this.isMultiThreaded) {
             const cores = typeof navigator !== 'undefined' ? navigator.hardwareConcurrency || 4 : 4;
-            const threads = Math.min(8, Math.max(2, Math.floor(cores / 2)));
+            const threads =
+              this.variant === 'full'
+                ? Math.min(8, Math.max(2, cores - 1))
+                : Math.min(8, Math.max(2, Math.floor(cores / 2)));
             this.send(`setoption name Threads value ${threads}`);
           }
           this.send('isready');
         } else if (line === 'readyok' && uciOk) {
           initialized = true;
           clearTimeout(timeout);
+          this.closeProgressPort();
           this.messageHandler = null;
           resolve();
         }
@@ -205,7 +346,12 @@ export class StockfishWasmEngine implements EngineAdapter {
 
       this.worker!.onerror = (err) => {
         clearTimeout(timeout);
-        const error = new Error(err.message || 'Stockfish Web Worker crashed.');
+        const error = new Error(
+          err.message ||
+            (this.variant === 'full'
+              ? 'Stockfish 19 Full failed to load (may exceed available memory or network).'
+              : 'Stockfish Web Worker crashed.')
+        );
         this.resetWorker(error);
         if (!initialized) reject(error);
       };
@@ -229,7 +375,12 @@ export class StockfishWasmEngine implements EngineAdapter {
       if (request.signal?.aborted) {
         throw new Error('Analysis cancelled');
       }
-      const multiPv = Math.max(1, Math.round(request.multiPv ?? 2));
+      const multiPv = Math.max(1, Math.min(256, Math.round(request.multiPv ?? 2)));
+      const limitStrength = Boolean(request.limitStrength);
+      const uciElo =
+        limitStrength && typeof request.uciElo === 'number' && Number.isFinite(request.uciElo)
+          ? Math.max(1320, Math.min(3190, Math.round(request.uciElo)))
+          : null;
       const skillLevel = Math.max(0, Math.min(20, Math.round(request.skillLevel ?? 20)));
       const fenParts = request.fen.trim().split(/\s+/);
       if (fenParts.length < 2 || (fenParts[1] !== 'w' && fenParts[1] !== 'b')) {
@@ -247,9 +398,23 @@ export class StockfishWasmEngine implements EngineAdapter {
         }
       }
 
-      // Only send setoption when values actually change.
+      // Only send setoption / ucinewgame when values actually change.
       let optionsChanged = false;
-      if (skillLevel !== this.lastSkillLevel) {
+      if (request.clearHash) {
+        this.send('ucinewgame');
+        optionsChanged = true;
+      }
+      if (limitStrength !== this.lastLimitStrength) {
+        this.send(`setoption name UCI_LimitStrength value ${limitStrength ? 'true' : 'false'}`);
+        this.lastLimitStrength = limitStrength;
+        optionsChanged = true;
+      }
+      if (limitStrength && uciElo !== null && uciElo !== this.lastUciElo) {
+        this.send(`setoption name UCI_Elo value ${uciElo}`);
+        this.lastUciElo = uciElo;
+        optionsChanged = true;
+      }
+      if (!limitStrength && skillLevel !== this.lastSkillLevel) {
         this.send(`setoption name Skill Level value ${skillLevel}`);
         this.lastSkillLevel = skillLevel;
         optionsChanged = true;
@@ -266,8 +431,31 @@ export class StockfishWasmEngine implements EngineAdapter {
         }
       }
 
+      const depthVal =
+        typeof request.depth === 'number' && Number.isFinite(request.depth) && request.depth > 0
+          ? Math.round(request.depth)
+          : 0;
+      const nodesLimit =
+        typeof request.nodes === 'number' && Number.isFinite(request.nodes) && request.nodes > 0
+          ? Math.round(request.nodes)
+          : 0;
+      const movetimeMs =
+        typeof request.movetimeMs === 'number' &&
+        Number.isFinite(request.movetimeMs) &&
+        request.movetimeMs > 0
+          ? Math.round(request.movetimeMs)
+          : 0;
+
+      // Dynamic watchdog so deep/maximum or 90s live analysis never gets killed prematurely.
+      const watchdogMs = Math.max(
+        60_000,
+        movetimeMs > 0 ? movetimeMs + 30_000 : 0,
+        depthVal >= 24 ? 180_000 : 90_000
+      );
+
       return new Promise<EngineEvalResult>((resolve, reject) => {
         const byPv = new Map<number, EngineLine>();
+        const boundFallbackByPv = new Map<number, EngineLine>();
         let settled = false;
 
         const watchdog = setTimeout(() => {
@@ -277,7 +465,7 @@ export class StockfishWasmEngine implements EngineAdapter {
           const err = new Error('Stockfish search timed out.');
           this.resetWorker(err);
           reject(err);
-        }, 60_000);
+        }, watchdogMs);
 
         const cleanup = () => {
           clearTimeout(watchdog);
@@ -288,14 +476,33 @@ export class StockfishWasmEngine implements EngineAdapter {
           }
         };
 
-        const finish = () => {
+        const finish = (bestMoveUci?: string) => {
           if (settled) return;
           settled = true;
           this.isSearching = false;
           cleanup();
+          // Backfill any multipv slot that only emitted a bound line before cutoff.
+          for (const [pvIdx, boundLine] of boundFallbackByPv.entries()) {
+            if (!byPv.has(pvIdx)) {
+              byPv.set(pvIdx, boundLine);
+            }
+          }
           const lines = Array.from(byPv.values()).sort((a, b) => a.multipv - b.multipv);
+          if (lines.length === 0 && bestMoveUci) {
+            lines.push({
+              multipv: 1,
+              depth: 1,
+              score: { type: 'cp', value: 0 },
+              pv: [bestMoveUci],
+            });
+          }
           const maxDepth = lines.reduce((acc, l) => Math.max(acc, l.depth), 0);
-          resolve({ fen: request.fen, depth: maxDepth || request.depth, lines });
+          resolve({
+            fen: request.fen,
+            depth: maxDepth || depthVal || 1,
+            lines,
+            ...(bestMoveUci ? { bestMoveUci } : {}),
+          });
         };
 
         const onAbort = () => {
@@ -329,20 +536,30 @@ export class StockfishWasmEngine implements EngineAdapter {
                 byPv.set(parsed.multipv, parsed);
               }
               request.onProgress?.(parsed);
+            } else {
+              const bound = parseBoundFallbackLine(line, sideToMove);
+              if (bound) {
+                const existingBound = boundFallbackByPv.get(bound.multipv);
+                if (!existingBound || bound.depth >= existingBound.depth) {
+                  boundFallbackByPv.set(bound.multipv, bound);
+                }
+              }
             }
           } else if (line.startsWith('bestmove ')) {
-            finish();
+            const tok = line.split(/\s+/)[1];
+            const cleanBest = tok && tok !== '(none)' && tok !== '0000' ? tok : undefined;
+            finish(cleanBest);
           }
         };
 
         this.isSearching = true;
         this.send(`position fen ${request.fen}`);
-        const nodesLimit =
-          typeof request.nodes === 'number' && Number.isFinite(request.nodes) && request.nodes > 0
-            ? Math.round(request.nodes)
-            : 0;
-        const goCmd = nodesLimit > 0 ? `go depth ${request.depth} nodes ${nodesLimit}` : `go depth ${request.depth}`;
-        this.send(goCmd);
+        const goParts = ['go'];
+        if (depthVal > 0) goParts.push('depth', String(depthVal));
+        if (nodesLimit > 0) goParts.push('nodes', String(nodesLimit));
+        if (movetimeMs > 0) goParts.push('movetime', String(movetimeMs));
+        if (goParts.length === 1) goParts.push('depth', '14');
+        this.send(goParts.join(' '));
       });
     };
 
@@ -352,9 +569,11 @@ export class StockfishWasmEngine implements EngineAdapter {
   }
 
   stop(): void {
-    this.isSearching = true;
-    this.send('stop');
+    if (this.isSearching) {
+      this.send('stop');
+    }
     this.activeReject?.(new Error('Analysis stopped'));
+    this.activeReject = null;
   }
 
   /** Whether this worker has been initialized and holds a live Web Worker. */
@@ -386,27 +605,36 @@ export class StockfishWasmEngine implements EngineAdapter {
 }
 
 /* ------------------------------------------------------------------ */
-/*  Shared warm Stockfish worker pool (avoids WASM re-compile on nav) */
+/*  Variant-aware warm Stockfish worker pools                         */
 /* ------------------------------------------------------------------ */
 
-const WARM_ENGINE_POOL: StockfishWasmEngine[] = [];
+const WARM_ENGINE_POOL: Record<StockfishVariant, StockfishWasmEngine[]> = {
+  lite: [],
+  full: [],
+};
 
-function getMaxWarmEngines(): number {
+function getMaxWarmEngines(variant: StockfishVariant): number {
   if (typeof window === 'undefined') return 1;
+  if (variant === 'full') return 1;
   return window.innerWidth < 768 ? 1 : 2;
 }
 
-/** Acquire a warm Stockfish WASM engine if one is parked, otherwise create a new one. */
+/** Acquire a warm Stockfish WASM engine matching the requested variant if parked, else create one. */
 export function acquireStockfishWorker(options?: StockfishEngineOptions): StockfishWasmEngine {
-  const canReuse = !options?.forceSingleThreaded && (options?.hashMb === undefined || options.hashMb === 32);
-  if (canReuse && WARM_ENGINE_POOL.length > 0) {
-    const reused = WARM_ENGINE_POOL.pop();
+  const variant: StockfishVariant = options?.variant === 'full' ? 'full' : 'lite';
+  const canReuse =
+    !options?.forceSingleThreaded &&
+    !options?.onLoadProgress &&
+    (options?.hashMb === undefined || options.hashMb === 32);
+  const pool = WARM_ENGINE_POOL[variant];
+  if (canReuse && pool.length > 0) {
+    const reused = pool.pop();
     if (reused) return reused;
   }
-  return new StockfishWasmEngine(options);
+  return new StockfishWasmEngine({ ...options, variant });
 }
 
-/** Return an engine to the warm pool so view switches avoid re-compiling Stockfish WASM. */
+/** Return an engine to its variant's warm pool so view switches avoid re-compiling Stockfish WASM. */
 export function releaseStockfishWorker(engine: StockfishWasmEngine | null | undefined): void {
   if (!engine) return;
   if (!engine.isInitialized()) {
@@ -414,28 +642,37 @@ export function releaseStockfishWorker(engine: StockfishWasmEngine | null | unde
     return;
   }
   engine.park();
-  if (WARM_ENGINE_POOL.length >= getMaxWarmEngines()) {
+  const pool = WARM_ENGINE_POOL[engine.variant];
+  if (pool.length >= getMaxWarmEngines(engine.variant)) {
     engine.dispose();
     return;
   }
-  if (!WARM_ENGINE_POOL.includes(engine)) {
-    WARM_ENGINE_POOL.push(engine);
+  if (!pool.includes(engine)) {
+    pool.push(engine);
   }
 }
 
-/* Warm pool for the single-threaded auxiliary Game Review workers. Reusing them
-   across reviews skips repeated WASM compilation / worker startup. */
-const AUX_ENGINE_POOL: StockfishWasmEngine[] = [];
+/* Warm pool for the single-threaded auxiliary Game Review workers (per variant). */
+const AUX_ENGINE_POOL: Record<StockfishVariant, StockfishWasmEngine[]> = {
+  lite: [],
+  full: [],
+};
 
-function getMaxWarmAuxEngines(): number {
+function getMaxWarmAuxEngines(variant: StockfishVariant): number {
   if (typeof window === 'undefined') return 0;
-  return window.innerWidth < 768 ? 1 : 3;
+  if (variant === 'full') return window.innerWidth < 768 ? 0 : 1;
+  return window.innerWidth < 768 ? 2 : 7;
 }
 
-function acquireAuxReviewWorker(): StockfishWasmEngine {
-  const reused = AUX_ENGINE_POOL.pop();
+function acquireAuxReviewWorker(variant: StockfishVariant): StockfishWasmEngine {
+  const pool = AUX_ENGINE_POOL[variant];
+  const reused = pool.pop();
   if (reused) return reused;
-  return new StockfishWasmEngine({ hashMb: 16, forceSingleThreaded: true });
+  return new StockfishWasmEngine({
+    variant,
+    hashMb: variant === 'full' ? 24 : 16,
+    forceSingleThreaded: true,
+  });
 }
 
 function releaseAuxReviewWorker(engine: StockfishWasmEngine): void {
@@ -444,12 +681,70 @@ function releaseAuxReviewWorker(engine: StockfishWasmEngine): void {
     return;
   }
   engine.park();
-  if (AUX_ENGINE_POOL.length >= getMaxWarmAuxEngines()) {
+  const pool = AUX_ENGINE_POOL[engine.variant];
+  if (pool.length >= getMaxWarmAuxEngines(engine.variant)) {
     engine.dispose();
     return;
   }
-  if (!AUX_ENGINE_POOL.includes(engine)) {
-    AUX_ENGINE_POOL.push(engine);
+  if (!pool.includes(engine)) {
+    pool.push(engine);
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/*  Persistent LRU Position Evaluation Cache across Game Reviews      */
+/* ------------------------------------------------------------------ */
+
+interface CachedReviewEval {
+  eval: EngineEvalResult;
+  depth: number;
+  multiPv: number;
+}
+
+const REVIEW_EVAL_CACHE = new Map<string, CachedReviewEval>();
+const REVIEW_EVAL_CACHE_MAX = 2500;
+
+function cacheKeyForPos(variant: StockfishVariant, posKey: string): string {
+  return `${variant}|${posKey}`;
+}
+
+function getCachedReviewEval(
+  variant: StockfishVariant,
+  posKey: string,
+  minDepth: number,
+  minMultiPv: number
+): EngineEvalResult | undefined {
+  const key = cacheKeyForPos(variant, posKey);
+  const hit = REVIEW_EVAL_CACHE.get(key);
+  if (!hit) return undefined;
+  if (hit.depth < minDepth || hit.multiPv < minMultiPv) return undefined;
+  // Refresh LRU recency
+  REVIEW_EVAL_CACHE.delete(key);
+  REVIEW_EVAL_CACHE.set(key, hit);
+  return hit.eval;
+}
+
+function setCachedReviewEval(
+  variant: StockfishVariant,
+  posKey: string,
+  ev: EngineEvalResult
+): void {
+  const key = cacheKeyForPos(variant, posKey);
+  const existing = REVIEW_EVAL_CACHE.get(key);
+  const multiPv = ev.lines.length;
+  if (
+    existing &&
+    existing.depth >= ev.depth &&
+    existing.multiPv >= multiPv
+  ) {
+    return;
+  }
+  REVIEW_EVAL_CACHE.delete(key);
+  REVIEW_EVAL_CACHE.set(key, { eval: ev, depth: ev.depth, multiPv });
+  while (REVIEW_EVAL_CACHE.size > REVIEW_EVAL_CACHE_MAX) {
+    const oldest = REVIEW_EVAL_CACHE.keys().next().value;
+    if (oldest === undefined) break;
+    REVIEW_EVAL_CACHE.delete(oldest);
   }
 }
 
@@ -460,17 +755,10 @@ interface ReviewTask {
   isBookShallow: boolean;
 }
 
-/**
- * Evaluates every position in an ImportedGame client-side using Stockfish 19 Lite WASM
- * with instant fast-paths (cached start, terminal states, forced moves, book interior,
- * transposition deduplication), a parallel worker pool with reverse-ordered TT-warm chunks
- * running MultiPV 2/3 at the preset depth in a single pass (providing the second-best line
- * needed for Brilliant/Great detection without a slower second refinement pass).
- */
 export interface ReviewRemoteCacheOptions {
   enableCloudEval?: boolean;
   enableTablebase?: boolean;
-  /** Per-request timeout in ms (default 1500). */
+  /** Per-request timeout in ms (default 1200). */
   timeoutMs?: number;
 }
 
@@ -481,6 +769,12 @@ function countBoardPieces(fen: string): number {
     if ((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z')) count++;
   }
   return count;
+}
+
+function isDecidedScore(score: EngineScore | undefined): boolean {
+  if (!score) return false;
+  if (score.type === 'mate') return score.value !== 0;
+  return Math.abs(score.value) >= 900;
 }
 
 async function fetchJsonWithTimeout<T>(
@@ -579,6 +873,16 @@ async function tryLichessCloudEval(
   };
 }
 
+/**
+ * Evaluates every position in an ImportedGame client-side using Stockfish 19 (Lite or Full)
+ * with ultra-fast adaptive two-pass analysis:
+ *  - Stage A: Instant fast-paths (cached start, persistent LRU cache, terminal mates/draws,
+ *    forced single legal moves, shallow book interior, transposition deduplication).
+ *  - Stage B: High-throughput parallel worker pool with reverse-ordered TT-warm chunks
+ *    running fast MultiPV=1 sweeps (3x–4x faster than MultiPV=2/3) + decided-position short-circuits.
+ *  - Stage C: Targeted MultiPV=2/3 refinement ONLY on critical candidates (Brilliant, Great,
+ *    Miss, defensive saves, and post-move Tricky checks) across the same TT-warmed workers.
+ */
 export async function runClientGameReview(
   engine: StockfishWasmEngine,
   game: ImportedGame,
@@ -588,6 +892,11 @@ export async function runClientGameReview(
   remoteOptions?: ReviewRemoteCacheOptions
 ): Promise<GameReviewSummary> {
   const preset = REVIEW_DEPTH_PRESETS[depthPreset];
+  const variant = engine.variant;
+  const sweepDepth = preset.sweepDepth ?? Math.min(14, preset.depth);
+  const sweepNodes = preset.sweepNodes ?? Math.min(80_000, preset.nodesCap ?? 80_000);
+  const refineNodes = preset.refineNodes ?? preset.nodesCap ?? 300_000;
+
   const totalPositions = game.moves.length + 1;
   const positionEvals: Array<EngineEvalResult | undefined> = new Array(totalPositions);
   const fens: string[] = new Array(totalPositions);
@@ -604,7 +913,7 @@ export async function runClientGameReview(
     onProgress({ ...rest, progressRatio: ratio });
   };
 
-  // Stage A: Pre-scan & instant fast-paths
+  // Stage A: Pre-scan, persistent cache hits & instant fast-paths
   const taskByKey = new Map<string, ReviewTask>();
   for (let i = 0; i < totalPositions; i++) {
     if (signal?.aborted) {
@@ -627,7 +936,7 @@ export async function runClientGameReview(
         currentPly: i,
         partialEval: startEval,
         phase: 'analyzing',
-        rawRatio: (completedPositions / Math.max(1, totalPositions)),
+        rawRatio: (completedPositions / Math.max(1, totalPositions)) * 0.78,
       });
       continue;
     }
@@ -649,7 +958,7 @@ export async function runClientGameReview(
         currentSan: prevMove.san,
         partialEval: terminalEval,
         phase: 'analyzing',
-        rawRatio: (completedPositions / Math.max(1, totalPositions)),
+        rawRatio: (completedPositions / Math.max(1, totalPositions)) * 0.78,
       });
       continue;
     }
@@ -673,7 +982,7 @@ export async function runClientGameReview(
         currentSan: prevMove?.san,
         partialEval: terminalEval,
         phase: 'analyzing',
-        rawRatio: (completedPositions / Math.max(1, totalPositions)),
+        rawRatio: (completedPositions / Math.max(1, totalPositions)) * 0.78,
       });
       continue;
     }
@@ -693,7 +1002,7 @@ export async function runClientGameReview(
         currentSan: prevMove?.san,
         partialEval: drawEval,
         phase: 'analyzing',
-        rawRatio: (completedPositions / Math.max(1, totalPositions)),
+        rawRatio: (completedPositions / Math.max(1, totalPositions)) * 0.78,
       });
       continue;
     }
@@ -704,8 +1013,27 @@ export async function runClientGameReview(
       continue;
     }
 
-    // 5. Book interior uses shallow search; ply === bookPlies stays full depth for the exit move
+    // 5. Book interior uses ultra-shallow search; ply === bookPlies stays full depth for the exit move
     const isBookShallow = i > 0 && i < bookPlies;
+
+    // 6. Check persistent cross-review LRU cache before scheduling engine work
+    const neededCacheDepth = isBookShallow ? 8 : sweepDepth;
+    const cached = getCachedReviewEval(variant, posKey, neededCacheDepth, 1);
+    if (cached) {
+      positionEvals[i] = { ...cached, fen };
+      completedPositions++;
+      emitProgress({
+        completedPositions,
+        totalPositions,
+        currentPly: i,
+        currentSan: prevMove?.san,
+        partialEval: positionEvals[i],
+        phase: 'analyzing',
+        rawRatio: (completedPositions / Math.max(1, totalPositions)) * 0.78,
+      });
+      continue;
+    }
+
     const existing = taskByKey.get(posKey);
     if (existing) {
       existing.plies.push(i);
@@ -720,9 +1048,9 @@ export async function runClientGameReview(
     }
   }
 
-  // Optional serial Lichess 7-man Syzygy & Cloud Eval prefetch with 429 circuit breaker
+  // Optional remote Lichess 7-man Syzygy & Cloud Eval prefetch with 429 circuit breaker
   if (remoteOptions?.enableTablebase || remoteOptions?.enableCloudEval) {
-    const timeoutMs = remoteOptions.timeoutMs ?? 1500;
+    const timeoutMs = remoteOptions.timeoutMs ?? 1200;
     let tbRateLimited = false;
     let cloudRateLimited = false;
     for (const [key, task] of Array.from(taskByKey.entries())) {
@@ -739,6 +1067,7 @@ export async function runClientGameReview(
         else if (cloud.eval) remoteEval = cloud.eval;
       }
       if (remoteEval) {
+        setCachedReviewEval(variant, task.posKey, remoteEval);
         taskByKey.delete(key);
         for (const ply of task.plies) {
           positionEvals[ply] = { ...remoteEval, fen: fens[ply]! };
@@ -751,7 +1080,7 @@ export async function runClientGameReview(
             currentSan: prevMove?.san,
             partialEval: positionEvals[ply],
             phase: 'analyzing',
-            rawRatio: (completedPositions / Math.max(1, totalPositions)),
+            rawRatio: (completedPositions / Math.max(1, totalPositions)) * 0.78,
           });
         }
       }
@@ -759,26 +1088,61 @@ export async function runClientGameReview(
   }
 
   const uniqueTasks = Array.from(taskByKey.values()).sort((a, b) => a.plies[0]! - b.plies[0]!);
+  const recommendedWorkers = getRecommendedReviewWorkerCount(engine.isMultiThreaded, variant);
   const workerCount = Math.min(
-    getRecommendedReviewWorkerCount(engine.isMultiThreaded),
+    recommendedWorkers,
     Math.max(1, Math.ceil(uniqueTasks.length / 2))
   );
 
   const auxWorkers: StockfishWasmEngine[] = [];
   for (let w = 1; w < workerCount; w++) {
-    auxWorkers.push(acquireAuxReviewWorker());
+    auxWorkers.push(acquireAuxReviewWorker(variant));
   }
   const workers: StockfishWasmEngine[] = [engine, ...auxWorkers];
 
   try {
-    await Promise.all(workers.map((w) => w.init()));
+    // Initialize workers (reporting download progress cleanly if Full WASM is being fetched)
+    const needsLoadFeedback = !engine.isInitialized() && variant === 'full';
+    if (needsLoadFeedback) {
+      emitProgress({
+        completedPositions,
+        totalPositions,
+        currentPly: 0,
+        phase: 'loading',
+        workerCount,
+        loadPercent: 0,
+        loadDetail: 'Downloading Stockfish 19 Full (99 MB)…',
+        rawRatio: 0.01,
+      });
+    }
+    await Promise.all(
+      workers.map((w, idx) =>
+        idx === 0
+          ? w.init((lp) => {
+              const pct = Math.max(0, Math.min(100, Math.round(lp.percent * 100)));
+              const detail = lp.speedText
+                ? `Downloading Stockfish 19 Full… ${pct}% (${lp.speedText})`
+                : `Downloading Stockfish 19 Full… ${pct}%`;
+              emitProgress({
+                completedPositions,
+                totalPositions,
+                currentPly: 0,
+                phase: 'loading',
+                workerCount,
+                loadPercent: pct,
+                loadDetail: detail,
+                rawRatio: Math.min(0.08, (pct / 100) * 0.08),
+              });
+            })
+          : w.init()
+      )
+    );
     if (signal?.aborted) {
       throw new Error('Analysis cancelled');
     }
 
-    // Stage B: Parallel reverse-ordered contiguous mini-chunks at the preset MultiPV.
-    // Running MultiPV 2/3 at the target depth in this single pass is both faster and
-    // more consistent than a MultiPV 1 pass plus a deeper refinement pass.
+    // Stage B: Fast parallel MultiPV=1 sweep across reverse-ordered contiguous mini-chunks.
+    // Reversing each chunk keeps Stockfish's transposition table warm from ply k+1 -> ply k.
     if (uniqueTasks.length > 0) {
       const numChunks = Math.min(uniqueTasks.length, Math.max(1, workerCount * 2));
       const baseSize = Math.floor(uniqueTasks.length / numChunks);
@@ -787,7 +1151,6 @@ export async function runClientGameReview(
       let cursor = 0;
       for (let c = 0; c < numChunks; c++) {
         const size = baseSize + (c < remainder ? 1 : 0);
-        // Reverse within each chunk (high ply -> low ply) so each worker benefits from TT hits
         chunks.push(uniqueTasks.slice(cursor, cursor + size).reverse());
         cursor += size;
       }
@@ -795,24 +1158,39 @@ export async function runClientGameReview(
       let nextChunkIdx = 0;
       const evalByKey = new Map<string, EngineEvalResult>();
 
-      const runWorkerPass1 = async (worker: StockfishWasmEngine) => {
+      const runWorkerSweep = async (worker: StockfishWasmEngine) => {
         while (true) {
           if (signal?.aborted) throw new Error('Analysis cancelled');
           const chunkIdx = nextChunkIdx++;
           if (chunkIdx >= chunks.length) break;
           const chunk = chunks[chunkIdx]!;
+          let prevChunkScore: EngineScore | undefined;
+
           for (const task of chunk) {
             if (signal?.aborted) throw new Error('Analysis cancelled');
-            const depth = task.isBookShallow ? Math.min(10, preset.depth) : preset.depth;
-            const nodes = task.isBookShallow ? 15_000 : preset.nodesCap;
+            const isDecidedNeighborhood = !task.isBookShallow && isDecidedScore(prevChunkScore);
+            const depth = task.isBookShallow
+              ? Math.min(8, sweepDepth)
+              : isDecidedNeighborhood
+                ? Math.min(10, sweepDepth)
+                : sweepDepth;
+            const nodes = task.isBookShallow
+              ? 6_000
+              : isDecidedNeighborhood
+                ? Math.min(18_000, sweepNodes)
+                : sweepNodes;
+
             const evalRes = await worker.analyze({
               fen: task.fen,
               depth,
-              multiPv: preset.multiPv,
+              multiPv: 1,
               nodes,
               signal,
             });
+            prevChunkScore = evalRes.lines[0]?.score;
             evalByKey.set(task.posKey, evalRes);
+            setCachedReviewEval(variant, task.posKey, evalRes);
+
             for (const ply of task.plies) {
               positionEvals[ply] =
                 ply === task.plies[0] ? evalRes : { ...evalRes, fen: fens[ply]! };
@@ -826,16 +1204,15 @@ export async function runClientGameReview(
                 partialEval: positionEvals[ply],
                 phase: 'analyzing',
                 workerCount,
-                rawRatio: (completedPositions / Math.max(1, totalPositions)),
+                rawRatio: (completedPositions / Math.max(1, totalPositions)) * 0.78,
               });
             }
           }
         }
       };
 
-      await Promise.all(workers.map((w) => runWorkerPass1(w)));
+      await Promise.all(workers.map((w) => runWorkerSweep(w)));
 
-      // Fill any duplicated plies defensively (in case a key matched)
       for (const task of uniqueTasks) {
         const res = evalByKey.get(task.posKey);
         if (!res) continue;
@@ -847,26 +1224,154 @@ export async function runClientGameReview(
       }
     }
 
-    // Stage C: Backward forced-move resolution
-    for (let ply = game.moves.length - 1; ply >= 0; ply--) {
-      const forcedUci = forcedUciByPly.get(ply);
-      if (!forcedUci) continue;
-      const nextEval = positionEvals[ply + 1];
-      if (!nextEval) continue;
-      const derived = deriveForcedPositionEval(nextEval, fens[ply]!, forcedUci);
-      positionEvals[ply] = derived;
-      completedPositions++;
-      const prevMove = ply > 0 ? game.moves[ply - 1] : undefined;
-      emitProgress({
-        completedPositions,
-        totalPositions,
-        currentPly: ply,
-        currentSan: prevMove?.san,
-        partialEval: derived,
-        phase: 'analyzing',
-        workerCount,
-        rawRatio: (completedPositions / Math.max(1, totalPositions)),
-      });
+    // Resolve forced single-legal-move plies backward so Stage C sees complete baseline evals
+    const resolveForcedPlies = (emit: boolean) => {
+      for (let ply = game.moves.length - 1; ply >= 0; ply--) {
+        const forcedUci = forcedUciByPly.get(ply);
+        if (!forcedUci) continue;
+        const nextEval = positionEvals[ply + 1];
+        if (!nextEval) continue;
+        const alreadyFilled = Boolean(positionEvals[ply]);
+        const derived = deriveForcedPositionEval(nextEval, fens[ply]!, forcedUci);
+        positionEvals[ply] = derived;
+        if (emit && !alreadyFilled) {
+          completedPositions++;
+          const prevMove = ply > 0 ? game.moves[ply - 1] : undefined;
+          emitProgress({
+            completedPositions,
+            totalPositions,
+            currentPly: ply,
+            currentSan: prevMove?.san,
+            partialEval: derived,
+            phase: 'analyzing',
+            workerCount,
+            rawRatio: (completedPositions / Math.max(1, totalPositions)) * 0.78,
+          });
+        }
+      }
+    };
+    resolveForcedPlies(true);
+
+    // Stage C: Targeted MultiPV=2/3 refinement ONLY on critical candidates
+    // (Brilliant, Great, defensive saves, Miss, and post-move Tricky checks).
+    if (preset.multiPv >= 2) {
+      const refinePliesByKey = new Map<string, { posKey: string; fen: string; plies: number[] }>();
+      const scheduleRefinePly = (ply: number) => {
+        if (ply <= 0 && normalizeFenPositionKey(fens[0]!) === STANDARD_START_KEY) return;
+        if (forcedUciByPly.has(ply)) return;
+        const fen = fens[ply];
+        const existingEval = positionEvals[ply];
+        if (!fen || !existingEval) return;
+        // Skip terminal or overwhelmingly decided positions
+        if (existingEval.lines[0]?.pv.length === 0) return;
+        if (isDecidedScore(existingEval.lines[0]?.score)) return;
+        const posKey = normalizeFenPositionKey(fen);
+        // Reuse cached MultiPV eval if already available at required depth
+        const cachedRefine = getCachedReviewEval(variant, posKey, preset.depth, preset.multiPv);
+        if (cachedRefine) {
+          positionEvals[ply] = { ...cachedRefine, fen };
+          return;
+        }
+        const entry = refinePliesByKey.get(posKey);
+        if (entry) {
+          if (!entry.plies.includes(ply)) entry.plies.push(ply);
+        } else {
+          refinePliesByKey.set(posKey, { posKey, fen, plies: [ply] });
+        }
+      };
+
+      let prevMoveLargeDrop = false;
+      for (let i = 0; i < game.moves.length; i++) {
+        const move = game.moves[i]!;
+        const evalBefore = positionEvals[i];
+        const evalAfter = positionEvals[i + 1];
+        const isBook = move.ply <= bookPlies;
+
+        if (evalBefore && evalAfter?.lines[0]) {
+          if (
+            needsMultiPvRefinement({
+              move,
+              evalBefore,
+              evalAfterScore: evalAfter.lines[0].score,
+              isBook,
+              prevMoveWasBlunderOrMistake: prevMoveLargeDrop,
+              minRefinedDepth: preset.depth,
+            })
+          ) {
+            scheduleRefinePly(i);
+          }
+          if (
+            needsAfterMoveTrickyRefinement({
+              move,
+              evalBefore,
+              evalAfter,
+              isBook,
+              minRefinedDepth: Math.min(preset.depth, sweepDepth + 2),
+            })
+          ) {
+            scheduleRefinePly(i + 1);
+          }
+
+          // Rough quick drop check for next ply's Miss candidate detection
+          const bScore = evalBefore.lines[0]?.score;
+          const aScore = evalAfter.lines[0]?.score;
+          if (bScore && aScore && bScore.type === 'cp' && aScore.type === 'cp') {
+            const sign = move.color === 'white' ? 1 : -1;
+            prevMoveLargeDrop = (bScore.value - aScore.value) * sign >= 150;
+          } else {
+            prevMoveLargeDrop = bScore?.type !== aScore?.type;
+          }
+        } else {
+          prevMoveLargeDrop = false;
+        }
+      }
+
+      const refineTasks = Array.from(refinePliesByKey.values()).sort(
+        (a, b) => b.plies[0]! - a.plies[0]!
+      );
+
+      if (refineTasks.length > 0) {
+        let nextRefineIdx = 0;
+        let refinedCount = 0;
+        const refineTotal = refineTasks.length;
+
+        const runWorkerRefine = async (worker: StockfishWasmEngine) => {
+          while (true) {
+            if (signal?.aborted) throw new Error('Analysis cancelled');
+            const idx = nextRefineIdx++;
+            if (idx >= refineTasks.length) break;
+            const task = refineTasks[idx]!;
+            const refined = await worker.analyze({
+              fen: task.fen,
+              depth: preset.depth,
+              multiPv: preset.multiPv,
+              nodes: refineNodes,
+              signal,
+            });
+            setCachedReviewEval(variant, task.posKey, refined);
+            refinedCount++;
+            for (const ply of task.plies) {
+              positionEvals[ply] = ply === task.plies[0] ? refined : { ...refined, fen: fens[ply]! };
+            }
+            const leadPly = task.plies[0]!;
+            const prevMove = leadPly > 0 ? game.moves[leadPly - 1] : undefined;
+            emitProgress({
+              completedPositions: totalPositions,
+              totalPositions,
+              currentPly: leadPly,
+              currentSan: prevMove?.san,
+              partialEval: positionEvals[leadPly],
+              phase: 'refining',
+              workerCount,
+              rawRatio: 0.78 + (refinedCount / Math.max(1, refineTotal)) * 0.21,
+            });
+          }
+        };
+
+        await Promise.all(workers.map((w) => runWorkerRefine(w)));
+        // Propagate any refined ply + 1 evals into forced moves
+        resolveForcedPlies(false);
+      }
     }
 
     emitProgress({
@@ -883,7 +1388,7 @@ export async function runClientGameReview(
     }
   }
 
-  // Stage E: Build full GameReviewSummary
+  // Stage D: Build full GameReviewSummary
   const finalEvals: EngineEvalResult[] = positionEvals.map((ev, idx) =>
     ev ?? {
       fen: fens[idx]!,

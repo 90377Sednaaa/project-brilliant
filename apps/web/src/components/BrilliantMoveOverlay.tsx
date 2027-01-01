@@ -11,17 +11,30 @@ import {
 
 /** Stage 1 hold duration (ms) for the "Brilliant" board callout. */
 export const BRILLIANT_CALLOUT_HOLD_MS = 1150;
+/** Stage 1 hold duration (ms) for the "Tricky" board callout. */
+export const TRICKY_CALLOUT_HOLD_MS = 960;
 /** Stage 1 hold duration (ms) for the "Great" board callout (slightly brisker than Brilliant). */
 export const GREAT_CALLOUT_HOLD_MS = 920;
 /** Duration (ms) for the glyph to glide from square center into the corner badge. */
 export const BRILLIANT_MORPH_MS = CHECKMATE_MORPH_MS;
 
-const VARIANT_CONFIG = {
+export type MoveCalloutVariant = 'brilliant' | 'great' | 'tricky';
+
+const VARIANT_CONFIG: Record<
+  MoveCalloutVariant,
+  { bg: string; pillColor: string; label: string; halfWidthSquares: number }
+> = {
   brilliant: {
     bg: '#1BACA6',
     pillColor: '#13948f',
     label: 'Brilliant',
     halfWidthSquares: 0.7,
+  },
+  tricky: {
+    bg: '#A855F7',
+    pillColor: '#8B3FD9',
+    label: 'Tricky',
+    halfWidthSquares: 0.62,
   },
   great: {
     bg: '#5C8BB0',
@@ -29,7 +42,7 @@ const VARIANT_CONFIG = {
     label: 'Great',
     halfWidthSquares: 0.58,
   },
-} as const;
+};
 
 /**
  * Exact white "!!" glyph from public/badges/brilliant.svg on the same
@@ -59,8 +72,26 @@ function GreatGlyphGroup() {
   );
 }
 
+/**
+ * Exact white "!?" glyph from public/badges/tricky.svg on the same
+ * `-4 -4 108 108` viewBox so it never clips and never shifts during the morph.
+ */
+function TrickyGlyphGroup() {
+  return (
+    <g transform="translate(6.8 6.8) scale(3.6)">
+      <rect x="4.6" y="4.2" width="3.7" height="10.2" rx="1.3" fill="#FFFFFF" />
+      <rect x="4.6" y="16.2" width="3.7" height="3.7" rx="1.3" fill="#FFFFFF" />
+      <path
+        d="M11.6 7.8C11.6 5.4 13.4 3.9 15.9 3.9C18.3 3.9 20.0 5.3 20.0 7.5C20.0 9.4 18.8 10.6 17.3 11.4C16.3 12.0 16.0 12.6 16.0 13.6V14.4H13.1V13.2C13.1 11.4 13.8 10.2 15.4 9.3C16.5 8.7 16.9 8.2 16.9 7.5C16.9 6.8 16.4 6.3 15.6 6.3C14.8 6.3 14.3 6.9 14.3 7.8H11.6Z"
+        fill="#FFFFFF"
+      />
+      <rect x="12.7" y="16.2" width="3.7" height="3.7" rx="1.3" fill="#FFFFFF" />
+    </g>
+  );
+}
+
 interface BrilliantMoveOverlayProps {
-  variant?: 'brilliant' | 'great';
+  variant?: MoveCalloutVariant;
   square: string;
   orientation: Color;
   phase: 'intro' | 'settled';
@@ -71,13 +102,13 @@ interface BrilliantMoveOverlayProps {
 }
 
 /**
- * Two-stage brilliant / great move board animation matching MateResultOverlay:
- * 1. 'intro': flat tile wash (#1BACA6 for Brilliant, #5C8BB0 for Great) + popping
- *    white "!!" / "!" glyph centered on the destination square, with a floating
- *    callout pill above.
+ * Two-stage brilliant / tricky / great move board animation matching Chess.com:
+ * 1. 'intro': rich translucent tile wash (#1BACA6 Brilliant, #A855F7 Tricky,
+ *    #5C8BB0 Great) at ~80% opacity so the piece silhouette stays vaguely visible
+ *    underneath, plus popping white "!!" / "!?" / "!" glyph and floating callout pill.
  * 2. 'settled': the glyph glides into the top-right square corner inside its
- *    circular medallion as the tile wash fades out, rendered as pure inline
- *    vector <svg> with no persistent CSS transform or filter.
+ *    circular medallion while the over-piece wash fades out to reveal the pure
+ *    classification-colored tile underneath the piece (zero yellow tint).
  */
 export const BrilliantMoveOverlay = React.memo(function BrilliantMoveOverlay({
   variant = 'brilliant',
@@ -105,10 +136,11 @@ export const BrilliantMoveOverlay = React.memo(function BrilliantMoveOverlay({
 
   return (
     <>
-      {/* Solid flat tile wash on the destination square (above sliding piece.anim z-8, fades out when settled) */}
+      {/* Translucent colored wash above the piece (0.80 opacity so piece remains vaguely visible, like Chess.com) */}
       <div
         aria-hidden="true"
         data-brilliant-wash={variant === 'brilliant' ? 'true' : undefined}
+        data-tricky-wash={variant === 'tricky' ? 'true' : undefined}
         data-great-wash={variant === 'great' ? 'true' : undefined}
         className="pb-mate-wash pointer-events-none absolute z-[12]"
         style={{
@@ -118,7 +150,7 @@ export const BrilliantMoveOverlay = React.memo(function BrilliantMoveOverlay({
           height: '12.5%',
           backgroundColor: cfg.bg,
           backgroundImage: 'none',
-          opacity: isIntro ? 1 : 0,
+          opacity: isIntro ? 0.8 : 0,
           transition: reducedMotion ? 'none' : 'opacity 460ms ease',
         }}
       />
@@ -127,6 +159,7 @@ export const BrilliantMoveOverlay = React.memo(function BrilliantMoveOverlay({
       <div
         data-move-badge="true"
         data-brilliant-badge={variant === 'brilliant' ? 'true' : undefined}
+        data-tricky-badge={variant === 'tricky' ? 'true' : undefined}
         data-great-badge={variant === 'great' ? 'true' : undefined}
         className="pb-mate-badge-morph pointer-events-none absolute z-20 leading-none"
         style={{
@@ -154,7 +187,13 @@ export const BrilliantMoveOverlay = React.memo(function BrilliantMoveOverlay({
                 transition: reducedMotion ? 'none' : 'opacity 380ms ease 90ms',
               }}
             />
-            {variant === 'great' ? <GreatGlyphGroup /> : <BrilliantGlyphGroup />}
+            {variant === 'great' ? (
+              <GreatGlyphGroup />
+            ) : variant === 'tricky' ? (
+              <TrickyGlyphGroup />
+            ) : (
+              <BrilliantGlyphGroup />
+            )}
           </svg>
         </div>
       </div>

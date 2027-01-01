@@ -5,6 +5,7 @@ import type {
   EngineWdl,
   ReviewDepthPreset,
   ReviewDepthPresetId,
+  StockfishVariant,
 } from './types.js';
 
 export const REVIEW_DEPTH_PRESETS: Record<ReviewDepthPresetId, ReviewDepthPreset> = {
@@ -13,18 +14,26 @@ export const REVIEW_DEPTH_PRESETS: Record<ReviewDepthPresetId, ReviewDepthPreset
     label: 'Fast',
     depth: 14,
     multiPv: 2,
-    nodesCap: 1_500_000,
+    nodesCap: 150_000,
+    sweepDepth: 11,
+    sweepNodes: 25_000,
+    refineNodes: 90_000,
     approxTimeLabel: '~1 sec',
+    approxTimeLabelFull: '~3 sec',
     ratingLabel: '3270 Rating',
-    description: 'Quick pass ideal for phones and rapid review',
+    description: 'Ultra-fast pass ideal for phones and instant review',
   },
   balanced: {
     id: 'balanced',
     label: 'Standard',
     depth: 18,
     multiPv: 2,
-    nodesCap: 4_000_000,
-    approxTimeLabel: '~5 sec',
+    nodesCap: 350_000,
+    sweepDepth: 13,
+    sweepNodes: 60_000,
+    refineNodes: 220_000,
+    approxTimeLabel: '~2 sec',
+    approxTimeLabelFull: '~9 sec',
     ratingLabel: '3430 Rating',
     description: 'Recommended accuracy and speed balance',
   },
@@ -33,8 +42,12 @@ export const REVIEW_DEPTH_PRESETS: Record<ReviewDepthPresetId, ReviewDepthPreset
     label: 'Deep',
     depth: 22,
     multiPv: 3,
-    nodesCap: 12_000_000,
-    approxTimeLabel: '~20 sec',
+    nodesCap: 1_200_000,
+    sweepDepth: 15,
+    sweepNodes: 150_000,
+    refineNodes: 750_000,
+    approxTimeLabel: '~8 sec',
+    approxTimeLabelFull: '~30 sec',
     ratingLabel: '3500 Rating',
     description: 'Deeper tactical search for critical games',
   },
@@ -43,12 +56,25 @@ export const REVIEW_DEPTH_PRESETS: Record<ReviewDepthPresetId, ReviewDepthPreset
     label: 'Maximum',
     depth: 26,
     multiPv: 3,
-    nodesCap: 35_000_000,
-    approxTimeLabel: '~1 min 30 sec',
+    nodesCap: 4_000_000,
+    sweepDepth: 18,
+    sweepNodes: 400_000,
+    refineNodes: 2_500_000,
+    approxTimeLabel: '~30 sec',
+    approxTimeLabelFull: '~1 min 30 sec',
     ratingLabel: '3560 Rating',
     description: 'Maximum strength search for decisive analysis',
   },
 };
+
+/** Returns the measured per-game time estimate for a preset and Stockfish variant. */
+export function getReviewPresetTimeLabel(
+  presetId: ReviewDepthPresetId,
+  variant: StockfishVariant = 'lite'
+): string {
+  const p = REVIEW_DEPTH_PRESETS[presetId];
+  return (variant === 'full' ? p.approxTimeLabelFull : p.approxTimeLabel) ?? `Depth ${p.depth}`;
+}
 
 /**
  * Converts a Stockfish score (White's perspective) into White's expected win probability [0..100].

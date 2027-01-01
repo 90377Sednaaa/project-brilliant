@@ -6,6 +6,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import dynamic from 'next/dynamic';
 import {
   CLASSIFICATION_META,
+  REVIEW_DEPTH_PRESETS,
   SAMPLE_GAME_PGN,
   applyMoveToFen,
   buildParsedMoveFromFen,
@@ -33,12 +34,14 @@ import {
   type MoveClassification,
   type ParsedMove,
   type PromotionPiece,
+  type StockfishVariant,
 } from '@project-brilliant/chess-core';
 import {
   BarChart3,
   Check,
   ChevronDown,
   Copy,
+  Cpu,
   Crosshair,
   Download,
   GitBranch,
@@ -54,6 +57,7 @@ import {
 import { RELEASES_PAGE_URL, REPO_URL } from '@/lib/app-update';
 import { audioEngine } from '@/lib/audio-engine';
 import {
+  STOCKFISH_VARIANT_META,
   StockfishWasmEngine,
   acquireStockfishWorker,
   releaseStockfishWorker,
@@ -299,11 +303,11 @@ interface RetrySolvedMove {
 }
 
 /** Interval (ms) between animated moves while Game Review is analyzing. */
-const REVIEW_ANIM_STEP_MS = 140;
+const REVIEW_ANIM_STEP_MS = 95;
 /** Faster catch-up interval once analysis is done and the board is finishing its playthrough. */
-const REVIEW_ANIM_FAST_MS = 35;
+const REVIEW_ANIM_FAST_MS = 18;
 /** Pause (ms) at the final position before returning to the starting position. */
-const REVIEW_ANIM_RESET_PAUSE_MS = 220;
+const REVIEW_ANIM_RESET_PAUSE_MS = 110;
 
 /**
  * Board side Game Review should open on: the reviewer's own color, never the
@@ -496,6 +500,17 @@ export function BrilliantApp() {
       const next = { ...prev, ...patch };
       savePreferences(next);
       if (patch.soundPackId) audioEngine.setPack(patch.soundPackId);
+      if (patch.stockfishVariant && patch.stockfishVariant !== prev.stockfishVariant) {
+        if (engineRef.current && engineRef.current.variant !== patch.stockfishVariant) {
+          releaseStockfishWorker(engineRef.current);
+          engineRef.current = null;
+        }
+        if (liveEngineRef.current && liveEngineRef.current.variant !== patch.stockfishVariant) {
+          releaseStockfishWorker(liveEngineRef.current);
+          liveEngineRef.current = null;
+        }
+        evalCacheRef.current.clear();
+      }
       return next;
     });
   }, []);
@@ -986,9 +1001,16 @@ export function BrilliantApp() {
       if (ctrl.signal.aborted) return;
       void (async () => {
         try {
-          if (!liveEngineRef.current) {
-            liveEngineRef.current = acquireStockfishWorker();
+          const activeVariant = prefsRef.current.stockfishVariant;
+          if (!liveEngineRef.current || liveEngineRef.current.variant !== activeVariant) {
+            if (liveEngineRef.current) releaseStockfishWorker(liveEngineRef.current);
+            liveEngineRef.current = acquireStockfishWorker({ variant: activeVariant });
           }
+
+          const liveMultiPv = Math.max(1, Math.min(5, Math.round(prefsRef.current.analysisMultiPv ?? 3)));
+          const liveMaxSec = prefsRef.current.analysisMaxTimeSec ?? 5;
+          const liveMovetimeMs = liveMaxSec > 0 ? liveMaxSec * 1000 : undefined;
+          const liveTargetDepth = liveMaxSec === 0 ? 24 : 20;
 
           if (varSnap) {
             const { move: targetVarMove } = varSnap;
@@ -1106,8 +1128,9 @@ export function BrilliantApp() {
           let lastProgressEmit = 0;
           const res = await liveEngineRef.current.analyze({
             fen: activeFen,
-            depth: 14,
-            multiPv: 2,
+            depth: liveTargetDepth,
+            multiPv: liveMultiPv,
+            movetimeMs: liveMovetimeMs,
             signal: ctrl.signal,
             onProgress: (line) => {
               if (ctrl.signal.aborted || line.multipv !== 1) return;
@@ -1178,6 +1201,9 @@ export function BrilliantApp() {
     currentVarMove?.classification,
     variation?.basePly,
     variation?.index,
+    prefs.stockfishVariant,
+    prefs.analysisMaxTimeSec,
+    prefs.analysisMultiPv,
   ]);
 
   const goToPly = useCallback(
@@ -1437,7 +1463,7 @@ export function BrilliantApp() {
     }
     const total = game.moves.length;
     if (animPly < total) {
-      const stride = analysisDone ? Math.max(1, Math.ceil((total - animPly) / 8)) : 1;
+      const stride = analysisDone ? Math.max(1, Math.ceil((total - animPly) / 4)) : 1;
       const delay = analysisDone ? REVIEW_ANIM_FAST_MS : REVIEW_ANIM_STEP_MS;
       const timer = window.setTimeout(() => {
         setAnimPly((p) => Math.min(total, p + stride));
@@ -1499,12 +1525,14 @@ export function BrilliantApp() {
       try {
         // Hand the warm live-eval worker over to the review instead of compiling a
         // second WASM instance while the first one sits parked.
+        const selectedVariant = prefsRef.current.stockfishVariant;
         if (liveEngineRef.current) {
           releaseStockfishWorker(liveEngineRef.current);
           liveEngineRef.current = null;
         }
-        if (!engineRef.current) {
-          engineRef.current = acquireStockfishWorker();
+        if (!engineRef.current || engineRef.current.variant !== selectedVariant) {
+          if (engineRef.current) releaseStockfishWorker(engineRef.current);
+          engineRef.current = acquireStockfishWorker({ variant: selectedVariant });
         }
         const summary = await runClientGameReview(
           engineRef.current,
@@ -1696,11 +1724,16 @@ export function BrilliantApp() {
       const evalTimer = window.setTimeout(() => evalCtrl.abort(), 5000);
       void (async () => {
         try {
-          if (!liveEngineRef.current) liveEngineRef.current = acquireStockfishWorker();
+          const activeVariant = prefsRef.current.stockfishVariant;
+          if (!liveEngineRef.current || liveEngineRef.current.variant !== activeVariant) {
+            if (liveEngineRef.current) releaseStockfishWorker(liveEngineRef.current);
+            liveEngineRef.current = acquireStockfishWorker({ variant: activeVariant });
+          }
           const out = await liveEngineRef.current.analyze({
             fen: res.fen,
             depth: 12,
             multiPv: 1,
+            nodes: 60_000,
             signal: evalCtrl.signal,
           });
           window.clearTimeout(evalTimer);
@@ -1999,6 +2032,7 @@ export function BrilliantApp() {
   const PILL_ORDER: MoveClassification[] = [
     'brilliant',
     'great',
+    'tricky',
     'best',
     'excellent',
     'good',
@@ -2200,20 +2234,27 @@ export function BrilliantApp() {
     : 0;
 
   const progressLabelText = progress
-    ? progress.phase === 'refining'
-      ? 'Checking key tactics…'
-      : `Analyzing ${Math.min(progress.totalPositions, progress.completedPositions)} / ${progress.totalPositions} positions`
+    ? progress.phase === 'loading'
+      ? progress.loadDetail || 'Loading Stockfish 19 Full…'
+      : progress.phase === 'refining'
+        ? 'Checking key tactics…'
+        : `Analyzing ${Math.min(progress.totalPositions, progress.completedPositions)} / ${progress.totalPositions} positions`
     : 'Analyzing your game…';
 
-  const settingsDepth =
-    prefs.depthPreset === 'fast' ? 14 : prefs.depthPreset === 'deep' ? 22 : 18;
+  const settingsDepth = REVIEW_DEPTH_PRESETS[prefs.depthPreset].depth;
+  const activeEngineMeta = STOCKFISH_VARIANT_META[prefs.stockfishVariant];
   const depthShown = review?.targetDepth ?? settingsDepth;
-  const hasDepthMismatch =
-    Boolean(review && !reviewing && review.targetDepth !== settingsDepth);
+  const reviewUsedFull = Boolean(review?.engineLabel?.toLowerCase().includes('full'));
+  const hasEngineMismatch = Boolean(
+    review && !reviewing && ((prefs.stockfishVariant === 'full') !== reviewUsedFull)
+  );
+  const hasDepthMismatch = Boolean(
+    review && !reviewing && (review.targetDepth !== settingsDepth || hasEngineMismatch)
+  );
 
   const panelSubtitle = reviewing
-    ? 'Stockfish 19 Lite · analyzing…'
-    : `Stockfish 19 Lite · Depth ${depthShown}`;
+    ? `${activeEngineMeta.label} · analyzing…`
+    : `${review?.engineLabel ?? activeEngineMeta.label} · Depth ${depthShown}`;
 
   const coachGender = resolveCoachGender(prefs);
   const canGoFirst = !reviewing && (inVariation || currentPly > 0);
@@ -2915,7 +2956,7 @@ export function BrilliantApp() {
             : view === 'play'
               ? 'flex min-h-0 flex-col overflow-hidden pb-0 md:block md:overflow-visible'
               : isCompact
-                ? 'min-h-0 overflow-y-auto overscroll-contain pb-5'
+                ? `min-h-0 overflow-y-auto overscroll-contain ${view === 'settings' ? 'scroll-pt-[76px] pb-2' : 'pb-5'}`
                 : ''
         }`}
       >
@@ -2953,7 +2994,9 @@ export function BrilliantApp() {
           {hasDepthMismatch && review && !reviewing && (
             <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/8 bg-[#22201d] px-3 py-1.5 text-[11px] text-ink-dim">
               <span className="truncate font-mono tabular-nums">
-                Reviewed at depth {review.targetDepth}
+                {hasEngineMismatch
+                  ? `Reviewed with ${reviewUsedFull ? 'SF 19 Full' : 'SF 19 Lite'} · Selected: ${activeEngineMeta.shortLabel}`
+                  : `Reviewed at depth ${review.targetDepth} · Settings: ${settingsDepth}`}
               </span>
               <button
                 type="button"
@@ -3087,6 +3130,8 @@ export function BrilliantApp() {
             onOpenMore={() => setMobileReviewMoreOpen(true)}
             onStartReview={() => void startGameReview()}
             onCancelReview={cancelReview}
+            stockfishVariant={prefs.stockfishVariant}
+            onChangeStockfishVariant={(v) => updatePrefs({ stockfishVariant: v })}
           />
           </div>
         )}
@@ -3309,6 +3354,30 @@ export function BrilliantApp() {
                             <span>Re-run Game Review</span>
                           </button>
                         )}
+                        <div className="my-1 border-t border-white/8 pt-1 px-2 pb-1">
+                          <div className="mb-1 text-[10px] font-bold uppercase tracking-[0.06em] text-ink-dim">
+                            Analysis Engine
+                          </div>
+                          <div className="grid grid-cols-2 gap-1 rounded-[7px] bg-[#1c1b19] p-0.5" role="radiogroup" aria-label="Stockfish engine variant">
+                            {(['lite', 'full'] as StockfishVariant[]).map((v) => {
+                              const active = prefs.stockfishVariant === v;
+                              return (
+                                <button
+                                  key={v}
+                                  type="button"
+                                  role="radio"
+                                  aria-checked={active}
+                                  onClick={() => updatePrefs({ stockfishVariant: v })}
+                                  className={`rounded-[5px] px-2 py-1 text-[11px] font-bold transition-colors ${
+                                    active ? 'bg-[#3c4a2f] text-[#d9f0ba]' : 'text-ink-muted hover:text-ink'
+                                  }`}
+                                >
+                                  {v === 'lite' ? 'SF 19 Lite' : 'SF 19 Full'}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
                         <button
                           type="button"
                           role="menuitem"
@@ -3342,11 +3411,13 @@ export function BrilliantApp() {
                 </div>
               </div>
 
-              {/* Depth mismatch indicator */}
+              {/* Depth / engine mismatch indicator */}
               {hasDepthMismatch && review && (
                 <div className="flex items-center justify-between gap-2 border-b border-white/8 bg-[#22201d] px-4 py-1.5 text-[11px] text-ink-dim">
                   <span className="truncate font-mono tabular-nums">
-                    Depth {review.targetDepth} · Settings: {settingsDepth}
+                    {hasEngineMismatch
+                      ? `${reviewUsedFull ? 'SF 19 Full' : 'SF 19 Lite'} · Settings: ${activeEngineMeta.shortLabel}`
+                      : `Depth ${review.targetDepth} · Settings: ${settingsDepth}`}
                   </span>
                   <button
                     type="button"
@@ -3451,15 +3522,43 @@ export function BrilliantApp() {
                       </div>
                     </div>
                   ) : !review ? (
-                    <button
-                      type="button"
-                      onClick={() => void startGameReview()}
-                      disabled={game.moves.length === 0}
-                      className="pb-btn-primary inline-flex h-[46px] w-full items-center justify-center gap-2.5 rounded-[10px] px-4 text-[16px] font-extrabold tracking-[-0.015em] disabled:opacity-45"
-                    >
-                      <GameReviewCtaIcon size={25} />
-                      <span>Game Review</span>
-                    </button>
+                    <div className="flex h-full items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => void startGameReview()}
+                        disabled={game.moves.length === 0}
+                        className="pb-btn-primary inline-flex h-[46px] flex-1 items-center justify-center gap-2 rounded-[10px] px-3 text-[15.5px] font-extrabold tracking-[-0.015em] disabled:opacity-45"
+                      >
+                        <GameReviewCtaIcon size={24} />
+                        <span>Game Review</span>
+                      </button>
+                      <div
+                        role="radiogroup"
+                        aria-label="Stockfish engine for Game Review"
+                        className="flex h-[46px] shrink-0 items-center rounded-[10px] border border-white/10 bg-[#1a1917] p-1"
+                      >
+                        {(['lite', 'full'] as StockfishVariant[]).map((v) => {
+                          const active = prefs.stockfishVariant === v;
+                          return (
+                            <button
+                              key={v}
+                              type="button"
+                              role="radio"
+                              aria-checked={active}
+                              title={STOCKFISH_VARIANT_META[v].description}
+                              onClick={() => updatePrefs({ stockfishVariant: v })}
+                              className={`h-full rounded-[7px] px-2.5 text-[11.5px] font-extrabold transition-colors ${
+                                active
+                                  ? 'bg-[#364429] text-[#d9f0ba]'
+                                  : 'text-ink-muted hover:text-ink'
+                              }`}
+                            >
+                              {v === 'lite' ? 'Lite' : 'Full'}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
                   ) : inVariation ? (
                     <button
                       type="button"
@@ -4041,6 +4140,36 @@ export function BrilliantApp() {
                 <span>Re-run Game Review</span>
               </button>
             )}
+
+            <div className="flex min-h-[52px] w-full items-center justify-between gap-3 px-3 py-2">
+              <span className="flex items-center gap-3.5 text-[14.5px] font-bold text-ink">
+                <Cpu size={20} className="shrink-0 text-ink-muted" aria-hidden="true" />
+                <span>Engine</span>
+              </span>
+              <div
+                role="radiogroup"
+                aria-label="Stockfish engine variant"
+                className="inline-flex rounded-[9px] border border-white/10 bg-[#1a1917] p-0.5"
+              >
+                {(['lite', 'full'] as StockfishVariant[]).map((v) => {
+                  const active = prefs.stockfishVariant === v;
+                  return (
+                    <button
+                      key={v}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      onClick={() => updatePrefs({ stockfishVariant: v })}
+                      className={`min-h-[34px] rounded-[7px] px-3 text-[12px] font-extrabold transition-colors ${
+                        active ? 'bg-[#364429] text-[#d9f0ba]' : 'text-ink-muted'
+                      }`}
+                    >
+                      {v === 'lite' ? 'SF 19 Lite' : 'SF 19 Full'}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
 
             <button
               type="button"

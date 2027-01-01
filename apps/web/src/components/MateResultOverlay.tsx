@@ -224,7 +224,7 @@ export const MateResultOverlay = React.memo(function MateResultOverlay({
 
   return (
     <>
-      {/* Solid red wash on the mated king's square (above piece.anim z-8, fades out as check highlight clears) */}
+      {/* High-opacity translucent red wash on the mated king's square (king stays vaguely visible, like Chess.com) */}
       {lossCr && (
         <div
           aria-hidden="true"
@@ -236,13 +236,13 @@ export const MateResultOverlay = React.memo(function MateResultOverlay({
             width: '12.5%',
             height: '12.5%',
             backgroundColor: '#e5483d',
-            opacity: isIntro ? 1 : 0,
+            opacity: isIntro ? 0.8 : 0,
             transition: reducedMotion ? 'none' : 'opacity 460ms ease',
           }}
         />
       )}
 
-      {/* Full flat green tile on the winner's square (above piece.anim z-8, fades out in settled stage) */}
+      {/* High-opacity translucent green wash on the winner's square (king stays vaguely visible, like Chess.com) */}
       {winCr && (
         <div
           aria-hidden="true"
@@ -255,7 +255,7 @@ export const MateResultOverlay = React.memo(function MateResultOverlay({
             height: '12.5%',
             backgroundColor: WIN_BADGE_BG,
             backgroundImage: 'none',
-            opacity: isIntro ? 1 : 0,
+            opacity: isIntro ? 0.8 : 0,
             transition: reducedMotion ? 'none' : 'opacity 480ms ease',
           }}
         />
